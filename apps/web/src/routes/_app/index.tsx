@@ -11,13 +11,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type * as React from "react";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { RepoId } from "@/components/bits.tsx";
 import { EmptyState, Page, SectionTitle } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Progress, placeholders, Skeleton } from "@/components/ui/misc.tsx";
-import { ArchiveDialog } from "@/features/archive/archive-dialog.tsx";
 import { modelParams } from "@/features/discover/catalogue.tsx";
 import { RepoSearchBox } from "@/features/discover/repo-search-box.tsx";
 import { TrendingStrip } from "@/features/discover/trending-strip.tsx";
@@ -92,7 +91,6 @@ function Overview() {
   const summary = useQuery(summaryQuery);
   const jobs = useQuery(jobsQuery);
   const archives = useQuery(archivesQuery);
-  const [archiveRepo, setArchiveRepo] = useState<string | null>(null);
 
   const onQuery = useCallback(
     (q: string) => void navigate({ to: "/discover", search: q ? { q } : {} }),
@@ -161,7 +159,7 @@ function Overview() {
         )}
       </section>
 
-      <TrendingStrip onArchive={setArchiveRepo} />
+      <TrendingStrip />
 
       <section className="grid gap-3">
         <SectionTitle
@@ -248,16 +246,6 @@ function Overview() {
           )}
         </section>
       </div>
-
-      {archiveRepo ? (
-        <ArchiveDialog
-          repoId={archiveRepo}
-          open
-          onOpenChange={(o) => {
-            if (!o) setArchiveRepo(null);
-          }}
-        />
-      ) : null}
     </Page>
   );
 }

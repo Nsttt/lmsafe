@@ -1,6 +1,7 @@
 /**
- * The Discover catalogue sheet: Hub models as ruled spec lines, each ending in
- * the IN SAFE readout that says whether the model is already on your disks.
+ * The Discover catalogue: Hub models as two-line entries the way huggingface.co
+ * lists them (avatar + id, then one meta line), on LMSafe's ruled sheet. Models
+ * already in the safe (or on their way) carry the IN SAFE readout.
  */
 import {
   type Archive,
@@ -14,10 +15,12 @@ import {
   taskLabel,
 } from "@hf-cloner/shared";
 import { Link } from "@tanstack/react-router";
-import { Download, Lock } from "lucide-react";
-import type { ReactNode } from "react";
+import { Download, Heart, Lock } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
+import { AuthorAvatar } from "@/components/author-avatar.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import { cn } from "@/lib/utils.ts";
+import { taskIcon } from "./facets.tsx";
 
 export function modelParams(repoId: string): { owner: string; name: string } {
   const i = repoId.indexOf("/");
@@ -25,10 +28,6 @@ export function modelParams(repoId: string): { owner: string; name: string } {
     ? { owner: repoId, name: "" }
     : { owner: repoId.slice(0, i), name: repoId.slice(i + 1) };
 }
-
-/* Column template shared by heads and rows (cells at least 32rem wide):
-   task | params | updated | downloads | likes | in safe */
-const COLS = "@lg:grid-cols-[6.25rem_2.75rem_4.75rem_3.5rem_3rem_minmax(8rem,1fr)]";
 
 /** Formats worth naming when the Hub has no parameter count for a model. */
 const FORMATS: [RegExp, string][] = [
@@ -42,17 +41,18 @@ const FORMATS: [RegExp, string][] = [
 ];
 
 /** Parameter count, else the packaging format named by the library or the repo itself. */
-export function sizeOrFormat(model: HubModel): string {
+export function sizeOrFormat(model: HubModel): string | null {
   const params = formatParams(model.parameters);
   if (params) return params;
   const haystack = `${model.libraryName ?? ""} ${model.id}`;
-  return FORMATS.find(([re]) => re.test(haystack))?.[1] ?? "—";
+  return FORMATS.find(([re]) => re.test(haystack))?.[1] ?? null;
 }
 
 function Dot({ className }: { className?: string }) {
   return <i aria-hidden className={cn("size-[9px] shrink-0 rounded-full not-italic", className)} />;
 }
 
+/** Links inside a whole-row link sit above it so they stay clickable. */
 function SafeLink({
   repoId,
   className,
@@ -67,7 +67,7 @@ function SafeLink({
       to="/archives/$"
       params={{ _splat: repoId }}
       className={cn(
-        "font-semibold underline decoration-[1.5px] underline-offset-[3px] hover:decoration-current",
+        "relative z-10 font-semibold underline decoration-[1.5px] underline-offset-[3px] hover:decoration-current",
         className,
       )}
     >
@@ -78,35 +78,27 @@ function SafeLink({
 
 const JOB_VERB = { download: "Fetching", verify: "Verifying", move: "Moving" } as const;
 
-/** Where a model stands in the safe: in a job, archived (and how well), or absent. */
-export function InSafe({
-  repoId,
-  archive,
-  job,
-  onArchive,
-}: {
-  repoId: string;
-  archive?: Archive;
-  job?: Job;
-  onArchive: (repoId: string) => void;
-}) {
+/**
+ * Where a model stands in the safe. Renders nothing for models you don't have:
+ * the list stays as clean as the Hub's, and what you own stands out.
+ */
+export function InSafe({ repoId, archive, job }: { repoId: string; archive?: Archive; job?: Job }) {
   if (job?.status === "running") {
     return (
-      <div className="flex min-w-0 items-start gap-2.5 text-info">
-        <Dot className="mt-[3px] bg-info" />
-        <div className="grid min-w-0 flex-1 gap-1.5">
-          <span className="block h-[3px] w-full max-w-28 overflow-hidden rounded-full bg-info-soft">
-            <span
-              className="block h-full bg-info transition-[width] duration-700 ease-out"
-              style={{ width: `${job.percent}%` }}
-            />
-          </span>
-          <span className="num truncate text-[11px] tracking-[-0.02em]">
-            {job.type === "download"
-              ? `${job.percent}% · ${formatRate(job.rate)}`
-              : `${JOB_VERB[job.type]} ${job.percent}%`}
-          </span>
-        </div>
+      <div className="flex min-w-0 items-center gap-2.5 text-info">
+        <Dot className="bg-info" />
+        <span className="truncate text-[12px] tracking-[-0.01em]">
+          {job.type === "download" ? (
+            <>
+              <span className="num">{job.percent}%</span> ·{" "}
+              <span className="num">{formatRate(job.rate)}</span>
+            </>
+          ) : (
+            <>
+              {JOB_VERB[job.type]} <span className="num">{job.percent}%</span>
+            </>
+          )}
+        </span>
       </div>
     );
   }
@@ -124,190 +116,177 @@ export function InSafe({
       </div>
     );
   }
-  if (archive) {
-    if (archive.badFiles.length > 0) {
-      return (
-        <div className="flex items-center gap-2.5">
-          <Dot className="bg-danger" />
-          <span className="font-semibold">In safe</span>
-          <span className="text-muted-foreground">·</span>
-          <SafeLink repoId={repoId} className="text-danger decoration-danger/35">
-            {archive.badFiles.length} failed
-          </SafeLink>
-        </div>
-      );
-    }
-    if (archive.updateAvailable) {
-      return (
-        <div className="flex items-center gap-2.5">
-          <Dot className="bg-warning" />
-          <span className="font-semibold">In safe</span>
-          <span className="text-muted-foreground">·</span>
-          <SafeLink repoId={repoId} className="text-warning decoration-warning/35">
-            update
-          </SafeLink>
-        </div>
-      );
-    }
-    if (!archive.complete) {
-      return (
-        <div className="flex items-center gap-2.5">
-          <Dot className="border-[1.5px] border-success" />
-          <SafeLink repoId={repoId} className="decoration-border">
-            Partial
-          </SafeLink>
-          <span className="num text-[11px] text-muted-foreground">
-            {archive.nDownloaded}/{archive.nFiles}
-          </span>
-        </div>
-      );
-    }
+  if (!archive) return null;
+  if (archive.badFiles.length > 0) {
     return (
       <div className="flex items-center gap-2.5">
-        <Dot className="bg-success" />
-        <SafeLink repoId={repoId} className="text-success no-underline hover:underline">
-          In safe
-        </SafeLink>
+        <Dot className="bg-danger" />
+        <span className="font-semibold">In safe</span>
         <span className="text-muted-foreground">·</span>
-        <span className="num text-[11px] tracking-[-0.02em]">{formatBytes(archive.sizeBytes)}</span>
+        <SafeLink repoId={repoId} className="text-danger decoration-danger/35">
+          <span className="num">{archive.badFiles.length}</span> failed
+        </SafeLink>
+      </div>
+    );
+  }
+  if (archive.updateAvailable) {
+    return (
+      <div className="flex items-center gap-2.5">
+        <Dot className="bg-warning" />
+        <span className="font-semibold">In safe</span>
+        <span className="text-muted-foreground">·</span>
+        <SafeLink repoId={repoId} className="text-warning decoration-warning/35">
+          update
+        </SafeLink>
+      </div>
+    );
+  }
+  if (!archive.complete) {
+    return (
+      <div className="flex items-center gap-2.5">
+        <Dot className="border-[1.5px] border-success" />
+        <SafeLink repoId={repoId} className="decoration-border">
+          Partial
+        </SafeLink>
+        <span className="num text-[11px] text-muted-foreground">
+          {archive.nDownloaded}/{archive.nFiles}
+        </span>
       </div>
     );
   }
   return (
     <div className="flex items-center gap-2.5">
-      <Dot className="border-[1.5px] border-muted-foreground" />
-      <button
-        type="button"
-        onClick={() => onArchive(repoId)}
-        aria-label={`Add ${repoId} to the safe`}
-        className="font-semibold underline decoration-border decoration-[1.5px] underline-offset-[3px] transition-colors hover:decoration-current"
-      >
-        Add to safe
-      </button>
+      <Dot className="bg-success" />
+      <SafeLink repoId={repoId} className="text-success no-underline hover:underline">
+        In safe
+      </SafeLink>
+      <span className="text-muted-foreground">·</span>
+      <span className="num text-[11px] tracking-[-0.02em]">{formatBytes(archive.sizeBytes)}</span>
     </div>
   );
 }
 
-function ColumnHeads({ className }: { className?: string }) {
-  const head = "label-caps text-muted-foreground";
+/**
+ * One entry on the meta line. Every item carries its own leading dot; the line is shifted left by
+ * one dot plus its gap and clipped, so whichever item starts a wrapped line hides its dot instead
+ * of leaving a stray separator at the end of the line above. The dot has empty alt text.
+ */
+function Meta({ className, ...props }: ComponentProps<"span">) {
   return (
-    <div
+    <span
       className={cn(
-        "hidden h-9 items-end gap-x-2.5 border-b border-foreground px-4 pb-2 @lg:grid",
-        COLS,
+        "inline-flex items-center gap-1 before:w-4 before:text-center before:text-border before:content-['·'_/_'']",
         className,
       )}
-    >
-      <span className={head}>Task</span>
-      <span className={head}>Params</span>
-      <span className={head}>Updated</span>
-      <span className={cn(head, "text-right")}>Downloads</span>
-      <span className={cn(head, "text-right")}>Likes</span>
-      <span className={cn(head, "pl-3")}>In safe</span>
-    </div>
+      {...props}
+    />
   );
 }
 
+/** One model: avatar and id, then the meta line. The whole entry opens the model page. */
 export function CatalogueRow({
   model,
   archive,
   job,
-  onArchive,
 }: {
   model: HubModel;
   archive?: Archive;
   job?: Job;
-  onArchive: (repoId: string) => void;
 }) {
   const { owner, name } = modelParams(model.id);
-  const params = sizeOrFormat(model);
-  const meta = "truncate text-[12.5px] text-muted-foreground";
-  const num = "num text-[11.5px] tracking-[-0.02em] text-foreground";
+  const size = sizeOrFormat(model);
+  const TaskIcon = taskIcon(model.pipelineTag);
+  const tracked = Boolean(archive || job);
+
+  const running = job?.status === "running";
+
   return (
-    <div className="@container border-b border-border">
-      <article
-        className={cn(
-          "grid gap-x-2.5 gap-y-1.5 px-4 py-3.5 transition-colors hover:bg-surface-2/70",
-          "grid-cols-1 @sm:grid-cols-[minmax(0,1fr)_auto]",
-          COLS,
-          "@lg:grid-rows-[auto_auto]",
-        )}
-      >
-        <h3 className="col-start-1 min-w-0 truncate text-[14.5px] leading-5 font-semibold @lg:col-end-6">
-          <Link
-            to="/models/$owner/$name"
-            params={{ owner, name }}
-            className="rounded-sm hover:underline hover:decoration-[1.5px] hover:underline-offset-[3px]"
-          >
-            <span className="font-normal text-muted-foreground">{owner}/</span>
-            {name}
-          </Link>
-          {model.gated ? (
-            <Lock
-              className="ml-1.5 inline size-3.5 -translate-y-px text-warning"
-              aria-label="Gated: needs an HF token with access"
-            />
-          ) : null}
-        </h3>
+    <article className="relative border-b border-border transition-colors hover:bg-surface-2/70 has-[a:focus-visible]:bg-surface-2/70">
+      <div className="px-4 py-3.5">
+        <div className="grid min-w-0 gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <h3 className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-2 text-[14.5px] leading-5 font-semibold">
+              <AuthorAvatar author={owner} />
+              <Link
+                to="/models/$owner/$name"
+                params={{ owner, name }}
+                className="min-w-0 truncate outline-none after:absolute after:inset-0 focus-visible:underline focus-visible:decoration-[1.5px] focus-visible:underline-offset-[3px]"
+              >
+                <span className="font-normal text-muted-foreground">{owner}/</span>
+                {name}
+              </Link>
+              {model.gated ? (
+                <Lock
+                  className="size-3.5 shrink-0 text-warning"
+                  aria-label="Gated: needs an HF token with access"
+                />
+              ) : null}
+            </h3>
+            {tracked ? (
+              <div className="shrink-0 text-[12.5px]">
+                <InSafe repoId={model.id} archive={archive} job={job} />
+              </div>
+            ) : null}
+          </div>
 
-        {/* Narrow cells: one meta line. Wide cells: aligned spec columns. */}
-        <p className={cn(meta, "col-start-1 @lg:hidden")}>
-          {model.pipelineTag ? `${taskLabel(model.pipelineTag)} · ` : ""}
-          <span className="num">{params}</span> · {formatRelative(model.lastModified)} ·{" "}
-          <span className="inline-flex items-center gap-1 align-[-1px]" title="Downloads">
-            <Download className="size-3" aria-hidden />
-            <span className="num">{formatCount(model.downloads)}</span>
-            <span className="sr-only">downloads</span>
-          </span>
-        </p>
-        <span className={cn(meta, "hidden @lg:row-start-2 @lg:block")}>
-          {model.pipelineTag ? taskLabel(model.pipelineTag) : "—"}
-        </span>
-        <span className={cn(num, "hidden truncate @lg:row-start-2 @lg:block")}>{params}</span>
-        <span className={cn(meta, "hidden @lg:row-start-2 @lg:block")}>
-          {formatRelative(model.lastModified)}
-        </span>
-        <span className={cn(num, "hidden text-right @lg:row-start-2 @lg:block")}>
-          {formatCount(model.downloads)}
-        </span>
-        <span className={cn(num, "hidden text-right @lg:row-start-2 @lg:block")}>
-          {formatCount(model.likes)}
-        </span>
-
-        <div className="col-start-1 mt-1 flex items-center text-[12.5px] @sm:col-start-2 @sm:row-span-2 @sm:row-start-1 @sm:mt-0 @lg:col-start-6 @lg:pl-3">
-          <InSafe repoId={model.id} archive={archive} job={job} onArchive={onArchive} />
+          <div className="overflow-hidden">
+            <p className="-ml-5 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted-foreground">
+              {model.pipelineTag ? (
+                <Meta>
+                  <TaskIcon className="size-3.5" aria-hidden />
+                  {taskLabel(model.pipelineTag)}
+                </Meta>
+              ) : null}
+              {size ? (
+                <Meta>
+                  <span className="num text-[11.5px] text-foreground">{size}</span>
+                </Meta>
+              ) : null}
+              <Meta>Updated {formatRelative(model.lastModified)}</Meta>
+              <Meta title={`${model.downloads} downloads`}>
+                <Download className="size-3.5" aria-hidden />
+                <span className="num text-[11.5px]">{formatCount(model.downloads)}</span>
+                <span className="sr-only">downloads</span>
+              </Meta>
+              <Meta title={`${model.likes} likes`}>
+                <Heart className="size-3.5" aria-hidden />
+                <span className="num text-[11.5px]">{formatCount(model.likes)}</span>
+                <span className="sr-only">likes</span>
+              </Meta>
+            </p>
+          </div>
         </div>
-      </article>
-    </div>
+      </div>
+      {running ? (
+        // A transfer draws itself along the entry's bottom rule.
+        <span
+          aria-hidden
+          className="absolute inset-x-0 -bottom-px h-[2px] origin-left bg-info transition-transform duration-700 ease-out"
+          style={{ transform: `scaleX(${(job?.percent ?? 0) / 100})` }}
+        />
+      ) : null}
+    </article>
   );
 }
 
 export function CatalogueRowSkeleton() {
   return (
     <div className="grid gap-2.5 border-b border-border px-4 py-4">
-      <Skeleton className="h-4 w-2/3 rounded-sm" />
+      <div className="flex items-center gap-2">
+        <Skeleton className="size-4 rounded-[3px]" />
+        <Skeleton className="h-4 w-2/3 rounded-sm" />
+      </div>
       <Skeleton className="h-3 w-1/2 rounded-sm" />
     </div>
   );
 }
 
-/** Two ruled columns at desktop widths, one below; rows fill left to right. */
+/** Two ruled columns at desktop widths, one below; entries fill left to right. */
 export function CatalogueSheet({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   return (
     <section className="border border-border border-t-2 border-t-foreground bg-surface">
-      {/* Running heads: the column labels stay under the masthead while the list scrolls. */}
-      <div className="sticky top-14 z-10 grid bg-surface xl:grid-cols-2">
-        <div className="@container">
-          <ColumnHeads />
-        </div>
-        <div className="@container hidden border-l border-border xl:block">
-          <ColumnHeads />
-        </div>
-      </div>
-      <div className="grid">
-        <div className="grid xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l xl:[&>*:nth-child(even)]:border-border">
-          {children}
-        </div>
+      <div className="grid xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l xl:[&>*:nth-child(even)]:border-border">
+        {children}
       </div>
       {footer ? (
         <footer className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-t border-foreground px-4 py-2.5 text-[12.5px] text-muted-foreground">

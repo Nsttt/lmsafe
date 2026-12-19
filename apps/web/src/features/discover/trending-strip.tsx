@@ -12,7 +12,7 @@ import { archivesQuery, hubModelsQuery, isActiveJob, jobsQuery } from "@/lib/que
 import { CatalogueRow, CatalogueRowSkeleton, CatalogueSheet } from "./catalogue.tsx";
 
 /** Six trending models in the task the user last browsed (text generation by default). */
-export function TrendingStrip({ onArchive }: { onArchive: (repoId: string) => void }) {
+export function TrendingStrip() {
   const [task] = useState(() => getLastTask() ?? "text-generation");
   const results = useInfiniteQuery(hubModelsQuery({ task, sort: "trending", limit: 6 }));
   const archives = useQuery(archivesQuery);
@@ -62,7 +62,6 @@ export function TrendingStrip({ onArchive }: { onArchive: (repoId: string) => vo
               model={m}
               archive={archiveById.get(m.id)}
               job={jobById.get(m.id)}
-              onArchive={onArchive}
             />
           ))}
         </CatalogueSheet>

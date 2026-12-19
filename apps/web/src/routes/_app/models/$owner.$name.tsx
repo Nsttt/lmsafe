@@ -20,6 +20,7 @@ import {
   Scale,
 } from "lucide-react";
 import { useState } from "react";
+import { AuthorAvatar } from "@/components/author-avatar.tsx";
 import { MarkdownCard } from "@/components/markdown.tsx";
 import { EmptyState, ErrorState, Page } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -174,9 +175,12 @@ function ModelHeader({
   return (
     <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div className="grid min-w-0 gap-3">
-        <h1 className="min-w-0 font-mono text-xl tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
-          <span className="text-muted-foreground">{owner}/</span>
-          <span className="font-semibold">{name}</span>
+        <h1 className="flex min-w-0 items-center gap-3 text-xl tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
+          <AuthorAvatar author={owner} className="size-7 rounded-[5px] sm:size-8" />
+          <span className="min-w-0">
+            <span className="text-muted-foreground">{owner}/</span>
+            <span className="font-semibold">{name}</span>
+          </span>
         </h1>
         <div className="flex flex-wrap items-center gap-1.5">
           {d.pipelineTag ? (
@@ -226,7 +230,7 @@ function ModelHeader({
         {archived ? null : (
           <Button onClick={onArchive}>
             <Download />
-            Archive
+            Add to safe
           </Button>
         )}
       </div>

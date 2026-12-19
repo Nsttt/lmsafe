@@ -14,7 +14,6 @@ import {
   SelectValue,
 } from "@/components/ui/select.tsx";
 import { Sheet, SheetContent } from "@/components/ui/sheet.tsx";
-import { ArchiveDialog } from "@/features/archive/archive-dialog.tsx";
 import {
   CatalogueRow,
   CatalogueRowSkeleton,
@@ -111,7 +110,6 @@ function Discover() {
   const sort: HubSort = search.sort ?? "trending";
   const navigate = useNavigate({ from: Route.fullPath });
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [archiveRepo, setArchiveRepo] = useState<string | null>(null);
 
   const results = useInfiniteQuery(hubModelsQuery({ q, task, library, sort, limit: 30 }));
   const archives = useQuery(archivesQuery);
@@ -299,7 +297,6 @@ function Discover() {
                 model={m}
                 archive={archiveById.get(m.id)}
                 job={jobById.get(m.id)}
-                onArchive={setArchiveRepo}
               />
             ))}
           </CatalogueSheet>
@@ -313,16 +310,6 @@ function Discover() {
           </div>
         </SheetContent>
       </Sheet>
-
-      {archiveRepo ? (
-        <ArchiveDialog
-          repoId={archiveRepo}
-          open
-          onOpenChange={(o) => {
-            if (!o) setArchiveRepo(null);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

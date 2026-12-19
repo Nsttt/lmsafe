@@ -77,12 +77,12 @@ export function ArchivePanel({
       ) : job ? null : (
         <div className="grid gap-3">
           <p className="text-sm text-muted-foreground">
-            Not archived yet. The full snapshot is{" "}
+            Not in the safe yet. The full snapshot is{" "}
             <span className="num text-foreground">{formatBytes(totalBytes)}</span>.
           </p>
           <Button onClick={onArchive}>
             <Download />
-            Archive
+            Add to safe
           </Button>
         </div>
       )}
