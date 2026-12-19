@@ -2,9 +2,9 @@
 
 # hf-cloner
 
-A self-hosted archive for Hugging Face models. Browse the Hub the way you would on
-huggingface.co, pick a model (or just the files you want), and hf-cloner downloads
-it to your own disks, verifies every byte against the Hub's hashes, tells you when
+A self-hosted archive for Hugging Face models and datasets. Browse the Hub the way you
+would on huggingface.co, pick a model or dataset (or just the files you want), and
+hf-cloner downloads it to your own disks, verifies every byte against the Hub's hashes, tells you when
 the upstream repo changes, and updates only what changed.
 
 It is written in TypeScript,
@@ -17,8 +17,12 @@ provider (any OpenID Connect server).
 by task (text generation, image-text-to-text, speech recognition, …) and library
 (Transformers, GGUF, MLX, Diffusers, …), with search and infinite scroll. Each model has a
 page with its rendered model card, files, license, parameter count, base models and tags.
+Switch the catalogue to **Datasets** to browse those the same way, filtered by modality
+(text, image, audio, tabular, …), row count, file format and task; each dataset has a page
+with its dataset card, files, size and license. Pasting a huggingface.co model or dataset
+link opens it directly.
 
-**Archive.** One click archives a whole snapshot; the file picker archives a subset (say,
+**Archive.** Models and datasets archive the same way. One click archives a whole snapshot; the file picker archives a subset (say,
 one GGUF quantization out of twenty). Archives live in _stores_, which are directories on
 any disk you mount. A store shows its free space, and a download that wouldn't fit is refused
 up front, counting everything already queued for that store.
@@ -26,7 +30,7 @@ up front, counting everything already queued for that store.
 **A download engine that survives real life.** Files download over parallel HTTP range
 requests with byte-level resume. Pause, a restart of the server, a dropped connection or a
 stalled CDN all continue from the bytes already on disk. Partial files are staged under
-`.hfc/` and moved into place only when complete, so a model directory never contains a
+`.hfc/` and moved into place only when complete, so an archive directory never contains a
 truncated file.
 
 **Integrity and updates.** Every finished download is verified (SHA-256 for LFS files,
@@ -40,8 +44,9 @@ resume, cancel, retry, reprioritise ("run now" preempts the least advanced runni
 or edit a paused download's file selection. Hashing runs in its own lane, so it never holds up
 the next download. Progress, speed and ETA update live in the browser.
 
-**Your data stays readable without the app.** Each model directory holds the files exactly as
-on the Hub plus a `.hfc.json` describing the archive. The database is only a cache of those
+**Your data stays readable without the app.** Each archive directory holds the files exactly as
+on the Hub plus a `.hfc.json` describing the archive. Models live at `<store>/<owner>/<name>/`
+and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
 files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt.
 
 ## Run it

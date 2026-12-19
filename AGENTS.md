@@ -12,6 +12,10 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 
 - **API contract lives in `packages/shared`.** Change `schemas.ts`/`client.ts` first, then server and
   web. Repo ids go in query strings or bodies, never in URL paths (they contain `/`).
+- **Repo ids:** models are `owner/name`, datasets `datasets/owner/name` (the Hub reserves
+  "datasets", so they never collide). That one string keys archives, jobs, `.hfc.json` and the
+  store path; use `repoType`/`bareRepoId`/`toRepoId` from `packages/shared/src/repo.ts`, and only
+  the Hub client turns it into `/api/models/…` or `/api/datasets/…`.
 - **Schema changes:** edit `apps/server/reylo/schema.sql`, run `pnpm --filter @hf-cloner/server db:new <name>`
   then `db:dev`. Never edit an applied migration. CI and Docker use `db:prepare` (`reylo migrate deploy`;
   reylo refuses `migrate dev` when `CI` is set).
