@@ -3,7 +3,7 @@
 (() => {
   let pref = "system";
   try {
-    pref = localStorage.getItem("hfc-theme") || "system";
+    pref = localStorage.getItem("lmsafe-theme") || "system";
   } catch {}
   const dark =
     pref === "dark" ||

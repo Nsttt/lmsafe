@@ -1,4 +1,4 @@
-import type { Archive } from "@hf-cloner/shared";
+import type { Archive } from "@lmsafe/shared";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightLeft,

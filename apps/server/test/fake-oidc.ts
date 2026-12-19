@@ -17,7 +17,7 @@ export interface OidcUser {
 }
 
 export class FakeOidc {
-  readonly clientId = "hf-cloner";
+  readonly clientId = "lmsafe";
   readonly clientSecret = "s3cret";
   user: OidcUser = {
     sub: "u-1",

@@ -1,5 +1,5 @@
 /**
- * hf-cloner server entry point.
+ * LMSafe server entry point.
  *
  *   node --import reylo/register src/main.ts
  *
@@ -18,15 +18,15 @@ const logger = Fastify({ logger: { level: config.logLevel } }).log;
 
 logger.info(
   { version: VERSION, home: config.home, archiveDir: config.archiveDir },
-  "starting hf-cloner",
+  "starting LMSafe",
 );
 if (!config.oidc && !config.localLogin) {
   logger.warn(
-    "no login method is configured: set HFC_OIDC_ISSUER/HFC_OIDC_CLIENT_ID (or HFC_LOCAL_LOGIN) to sign in",
+    "no login method is configured: set LMSAFE_OIDC_ISSUER/LMSAFE_OIDC_CLIENT_ID (or LMSAFE_LOCAL_LOGIN) to sign in",
   );
 }
 if (config.host !== "127.0.0.1" && config.host !== "localhost" && !config.publicUrl) {
-  logger.warn("listening on a public interface without HFC_PUBLIC_URL; serve it behind HTTPS");
+  logger.warn("listening on a public interface without LMSAFE_PUBLIC_URL; serve it behind HTTPS");
 }
 
 let ctx: Awaited<ReturnType<typeof createContext>>;

@@ -1,5 +1,5 @@
 {
-  "name": "@hf-cloner/server",
+  "name": "@lmsafe/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -21,7 +21,7 @@
     "@fastify/cookie": "11.1.6",
     "@fastify/helmet": "13.2.1",
     "@fastify/static": "11.0.0",
-    "@hf-cloner/shared": "workspace:*",
+    "@lmsafe/shared": "workspace:*",
     "fastify": "5.12.10",
     "openid-client": "6.9.1",
     "reylo": "0.12.0",

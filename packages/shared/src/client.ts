@@ -1,8 +1,8 @@
 /**
- * Typed client for the hf-cloner HTTP API. The web app is the only client; it
+ * Typed client for the LMSafe HTTP API. The web app is the only client; it
  * runs same-origin and authenticates with the session cookie.
  *
- * Every request carries `X-HFC-Request: 1`. Browsers cannot add a custom header
+ * Every request carries `X-LMSafe-Request: 1`. Browsers cannot add a custom header
  * to a cross-origin request without a CORS preflight (which the server never
  * grants), so the server uses it as the CSRF guard for cookie-authenticated calls.
  */
@@ -26,7 +26,7 @@ import type {
   UpdateDiff,
 } from "./schemas.ts";
 
-export const CSRF_HEADER = "X-HFC-Request";
+export const CSRF_HEADER = "X-LMSafe-Request";
 
 export class ApiError extends Error {
   readonly status: number;

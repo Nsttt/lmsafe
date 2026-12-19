@@ -3,7 +3,7 @@
  * our side of the story (archive state, Add to safe) on the right. The model
  * and dataset routes supply the badges and side panels that differ.
  */
-import { formatBytes, formatCount, formatRelative, repoType } from "@hf-cloner/shared";
+import { formatBytes, formatCount, formatRelative, repoType } from "@lmsafe/shared";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";

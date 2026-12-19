@@ -1,4 +1,4 @@
-import type { Filesystem } from "@hf-cloner/shared";
+import type { Filesystem } from "@lmsafe/shared";
 import { HardDrive, type LucideIcon, Plug, Server, TriangleExclamationPoint } from "lucide-react";
 import { cn } from "@/lib/utils.ts";
 

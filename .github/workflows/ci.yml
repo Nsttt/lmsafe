@@ -38,6 +38,6 @@ jobs:
         with:
           context: .
           push: false
-          tags: hf-cloner:ci
+          tags: lmsafe:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max

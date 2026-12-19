@@ -1,4 +1,4 @@
-import { type Archive, formatBytes, formatRelative, type Job } from "@hf-cloner/shared";
+import { type Archive, formatBytes, formatRelative, type Job } from "@lmsafe/shared";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleCheck, Download, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button.tsx";

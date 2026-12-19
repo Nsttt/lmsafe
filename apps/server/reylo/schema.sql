@@ -1,7 +1,7 @@
--- hf-cloner schema. Edit this file, then run `pnpm db:new <name>` to write the
+-- LMSafe schema. Edit this file, then run `pnpm db:new <name>` to write the
 -- migration and `pnpm db:dev` to apply it to the dev database.
 --
--- Each archived model directory also carries a `.hfc.json` metadata file, which
+-- Each archived model directory also carries a `.lmsafe.json` metadata file, which
 -- is the source of truth for what an archive contains; the `archives` table is
 -- a rebuildable cache of it (see store import).
 

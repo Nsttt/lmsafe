@@ -1,4 +1,4 @@
-import { formatBytes, type Store } from "@hf-cloner/shared";
+import { formatBytes, type Store } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {

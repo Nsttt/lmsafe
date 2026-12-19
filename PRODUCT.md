@@ -12,7 +12,7 @@ Self-hosters and homelab operators who run local inference (Ollama, llama.cpp, v
 
 ## Product Purpose
 
-LMSafe (working name in code: hf-cloner) is a self-hosted archive for Hugging Face models. It lets the operator browse the Hub, pick a whole model or just the files they want, and keep a verified, resumable, update-aware copy on their own storage. Success means a model found while browsing ends up complete and verified on local disk with as little friction as possible, and stays current.
+LMSafe is a self-hosted archive for Hugging Face models. It lets the operator browse the Hub, pick a whole model or just the files they want, and keep a verified, resumable, update-aware copy on their own storage. Success means a model found while browsing ends up complete and verified on local disk with as little friction as possible, and stays current.
 
 ## Positioning
 
@@ -29,12 +29,12 @@ Browsing the Hub and owning the result happen in one place: every model in the c
 
 - Hub data comes live from the Hub API: id, author, task (pipeline tag), library, downloads, likes, trending score, last modified, created, parameter count (when known), gated/private. File sizes are known only on the model page / file listing, not in the list endpoint.
 - Archive state per repo: not archived, downloading (live progress), complete, incomplete, update available, failed verification.
-- Must not use Hugging Face branding, logo or trade dress; the layout pattern is borrowed, the identity is hf-cloner's own.
+- Must not use Hugging Face branding, logo or trade dress; the layout pattern is borrowed, the identity is LMSafe's own.
 - Stack: pnpm monorepo, React 19 + Vite + TanStack Router/Query + Tailwind 4 (apps/web), Fastify (apps/server).
 
 ## Brand Commitments
 
-- Name: **LMSafe** (confirmed by the user, 2026-12-19). It replaces "hf-cloner" in everything user-facing; internal identifiers may still say hf-cloner until renamed.
+- Name: **LMSafe** (confirmed by the user, 2026-12-19).
 - The existing "HC" icon (`assets/icon.svg`) predates the name and is not binding; colour, typography and visual world are open. No Hugging Face branding, logo or trade dress.
 
 ## Evidence on Hand

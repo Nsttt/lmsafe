@@ -3,7 +3,7 @@
  * authorization code flow with PKCE, state and nonce. Access can be limited to
  * members of given groups, read from a configurable claim (`groups` by default).
  */
-import type { User } from "@hf-cloner/shared";
+import type { User } from "@lmsafe/shared";
 import * as oidc from "openid-client";
 import type { Log } from "../events.ts";
 import { AppError } from "../services/errors.ts";
@@ -128,7 +128,7 @@ export class OidcProvider {
       const raw = claims[groupsClaim];
       const groups = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? [raw] : [];
       if (!groups.some((g) => allowedGroups.includes(g))) {
-        throw new AppError(403, "Your account is not in a group allowed to use hf-cloner");
+        throw new AppError(403, "Your account is not in a group allowed to use LMSafe");
       }
     }
     const str = (v: unknown) => (typeof v === "string" && v ? v : null);

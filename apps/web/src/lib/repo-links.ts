@@ -2,7 +2,7 @@
  * Where a repo lives in the app. Repo ids are "owner/name" for models and
  * "datasets/owner/name" for datasets; the pages take owner and name as params.
  */
-import { bareRepoId, repoType } from "@hf-cloner/shared";
+import { bareRepoId, repoType } from "@lmsafe/shared";
 import { linkOptions } from "@tanstack/react-router";
 
 /** Owner and name of a repo id, without the dataset prefix. */

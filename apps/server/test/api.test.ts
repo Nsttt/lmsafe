@@ -17,7 +17,7 @@ import {
   type Store,
   type UpdateCheck,
   type UpdateDiff,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { FakeOidc } from "./fake-oidc.ts";
@@ -183,8 +183,8 @@ describe("Hugging Face token setup", () => {
   });
 
   it("requires a verified token before the Hub can be used, and keeps it across restarts", async () => {
-    const home = await mkdtemp(join(tmpdir(), "hfc-setup-"));
-    let s = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-setup-"));
+    let s = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
     try {
       await s.login();
       expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(false);
@@ -210,7 +210,7 @@ describe("Hugging Face token setup", () => {
 
       await s.app.close();
       await s.ctx.close();
-      s = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+      s = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
       await s.login();
       expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(true);
 
@@ -520,7 +520,7 @@ describe("updates, integrity and file management", () => {
 
   it("moves an archive to another store and deletes it", async () => {
     await archiveAndWait();
-    const otherPath = await mkdtemp(join(tmpdir(), "hfc-store-"));
+    const otherPath = await mkdtemp(join(tmpdir(), "lmsafe-store-"));
     try {
       const created = await h.api<{ store: Store }>("POST", "/api/stores", {
         name: "second",
@@ -552,16 +552,16 @@ describe("updates, integrity and file management", () => {
 });
 
 describe("persistence", () => {
-  it("rebuilds the catalog from .hfc.json files on import", async () => {
+  it("rebuilds the catalog from .lmsafe.json files on import", async () => {
     await h.login();
     await archiveAndWait();
     const home = h.home;
     await h.app.close(); // not h.close(): that would delete the temp home and its archives
     await h.ctx.close();
-    await rm(join(home, "hf-cloner.db"), { force: true });
-    await rm(join(home, "hf-cloner.db-wal"), { force: true });
-    await rm(join(home, "hf-cloner.db-shm"), { force: true });
-    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    await rm(join(home, "lmsafe.db"), { force: true });
+    await rm(join(home, "lmsafe.db-wal"), { force: true });
+    await rm(join(home, "lmsafe.db-shm"), { force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
     await h.login();
     expect(
       (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives,
@@ -589,7 +589,7 @@ describe("persistence", () => {
     await h.app.close();
     h.ctx.db.close();
     hub.faults = {};
-    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
     await h.waitFor((jobs) => jobs.find((j) => j.id === body.job.id)?.status === "done");
     expect(
       (await readFile(join(home, "archives/org/model/model.safetensors"))).equals(weights),
@@ -612,12 +612,12 @@ describe("OIDC", () => {
   beforeEach(async () => {
     oh = await createHarness({
       HF_ENDPOINT: hub.hubUrl,
-      HFC_LOCAL_LOGIN: "false",
-      HFC_PUBLIC_URL: "http://hfc.test",
-      HFC_OIDC_ISSUER: idp.issuer,
-      HFC_OIDC_CLIENT_ID: idp.clientId,
-      HFC_OIDC_CLIENT_SECRET: idp.clientSecret,
-      HFC_OIDC_ALLOWED_GROUPS: "admins",
+      LMSAFE_LOCAL_LOGIN: "false",
+      LMSAFE_PUBLIC_URL: "http://lmsafe.test",
+      LMSAFE_OIDC_ISSUER: idp.issuer,
+      LMSAFE_OIDC_CLIENT_ID: idp.clientId,
+      LMSAFE_OIDC_CLIENT_SECRET: idp.clientSecret,
+      LMSAFE_OIDC_ALLOWED_GROUPS: "admins",
     });
   });
   afterEach(async () => {
@@ -634,7 +634,7 @@ describe("OIDC", () => {
     expect(authorize.startsWith(`${idp.issuer}/authorize`)).toBe(true);
     const res = await fetch(authorize, { redirect: "manual" });
     const callback = new URL(String(res.headers.get("location")));
-    expect(callback.origin).toBe("http://hfc.test");
+    expect(callback.origin).toBe("http://lmsafe.test");
     return oh.api("GET", callback.pathname + callback.search);
   }
 

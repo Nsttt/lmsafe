@@ -1,4 +1,4 @@
-import type { Job } from "@hf-cloner/shared";
+import type { Job } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { History, Inbox, Trash } from "lucide-react";

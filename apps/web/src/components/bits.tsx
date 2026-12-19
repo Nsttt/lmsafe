@@ -1,4 +1,4 @@
-import { bareRepoId, repoType, shortSha } from "@hf-cloner/shared";
+import { bareRepoId, repoType, shortSha } from "@lmsafe/shared";
 import { Check, Copy, Database, ExternalLink } from "lucide-react";
 import type * as React from "react";
 import { useState } from "react";

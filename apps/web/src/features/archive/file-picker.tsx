@@ -1,4 +1,4 @@
-import { type FileEntry, formatBytes } from "@hf-cloner/shared";
+import { type FileEntry, formatBytes } from "@lmsafe/shared";
 import { Search } from "lucide-react";
 import type * as React from "react";
 import { useMemo, useState } from "react";

@@ -1,4 +1,4 @@
-import { type Job, taskLabel } from "@hf-cloner/shared";
+import { type Job, taskLabel } from "@lmsafe/shared";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Flame } from "lucide-react";

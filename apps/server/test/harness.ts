@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Job } from "@hf-cloner/shared";
+import type { Job } from "@lmsafe/shared";
 import type { FastifyInstance } from "fastify";
 import { loadConfig } from "../src/config.ts";
 import { type AppContext, createContext } from "../src/context.ts";
@@ -34,16 +34,16 @@ export interface Harness {
 }
 
 export async function createHarness(env: Record<string, string>): Promise<Harness> {
-  const home = env.HFC_HOME ?? (await mkdtemp(join(tmpdir(), "hfc-test-")));
+  const home = env.LMSAFE_HOME ?? (await mkdtemp(join(tmpdir(), "lmsafe-test-")));
   const config = loadConfig({
-    HFC_HOME: home,
-    HFC_LOCAL_LOGIN: "true",
-    HFC_LOCAL_PASSWORD: LOCAL_PASSWORD,
-    HFC_UPDATE_CHECK_HOURS: "0",
-    HFC_CONNECTIONS: "4",
-    HFC_CHUNK_MB: "1",
-    HFC_STALL_SECS: "5",
-    HFC_WEB_DIR: join(home, "no-web"),
+    LMSAFE_HOME: home,
+    LMSAFE_LOCAL_LOGIN: "true",
+    LMSAFE_LOCAL_PASSWORD: LOCAL_PASSWORD,
+    LMSAFE_UPDATE_CHECK_HOURS: "0",
+    LMSAFE_CONNECTIONS: "4",
+    LMSAFE_CHUNK_MB: "1",
+    LMSAFE_STALL_SECS: "5",
+    LMSAFE_WEB_DIR: join(home, "no-web"),
     ...env,
   });
   const ctx = await createContext(config, silent);
@@ -57,7 +57,7 @@ export async function createHarness(env: Record<string, string>): Promise<Harnes
     cookie: "",
     async api(method, path, body, opts = {}) {
       const headers: Record<string, string> = {};
-      if (opts.csrf !== false) headers["x-hfc-request"] = "1";
+      if (opts.csrf !== false) headers["x-lmsafe-request"] = "1";
       const cookie = opts.cookie === undefined ? h.cookie : opts.cookie;
       if (cookie) headers.cookie = cookie;
       if (body !== undefined) headers["content-type"] = "application/json";
@@ -98,7 +98,7 @@ export async function createHarness(env: Record<string, string>): Promise<Harnes
     async close() {
       await app.close();
       await ctx.close();
-      if (!env.HFC_HOME) await rm(home, { recursive: true, force: true });
+      if (!env.LMSAFE_HOME) await rm(home, { recursive: true, force: true });
     },
   };
   return h;

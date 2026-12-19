@@ -1,10 +1,4 @@
-import {
-  formatBytes,
-  formatDuration,
-  formatRate,
-  formatRelative,
-  type Job,
-} from "@hf-cloner/shared";
+import { formatBytes, formatDuration, formatRate, formatRelative, type Job } from "@lmsafe/shared";
 import { Link } from "@tanstack/react-router";
 import { RepoId } from "@/components/bits.tsx";
 import { Progress } from "@/components/ui/misc.tsx";

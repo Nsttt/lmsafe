@@ -46,7 +46,7 @@ afterAll(async () => {
   await hub.stop();
 });
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "hfc-engine-"));
+  dir = await mkdtemp(join(tmpdir(), "lmsafe-engine-"));
   hub.faults = {};
   hub.cdnBytesSent = 0;
   hub.cdnRequests = 0;

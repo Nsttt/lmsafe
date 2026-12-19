@@ -1,8 +1,8 @@
 /**
- * The `archives` table is a cache of each model dir's `.hfc.json` plus its
+ * The `archives` table is a cache of each model dir's `.lmsafe.json` plus its
  * on-disk state. These helpers keep it in sync and shape rows for the API.
  */
-import type { Archive } from "@hf-cloner/shared";
+import type { Archive } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
 import type { Row as ArchiveRow } from "../db/queries/get_archive.sql";

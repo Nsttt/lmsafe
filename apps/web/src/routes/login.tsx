@@ -1,4 +1,4 @@
-import { ApiError } from "@hf-cloner/shared";
+import { ApiError } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, isRedirect, redirect, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock, TriangleExclamationPoint } from "lucide-react";
@@ -100,8 +100,8 @@ function LoginPage() {
         <div className="grid gap-2 text-sm">
           <p className="font-semibold">No login method is configured</p>
           <p className="text-muted-foreground">
-            Set the <code className="num text-foreground">HFC_OIDC_*</code> environment variables to
-            enable single sign-on, then restart the server.
+            Set the <code className="num text-foreground">LMSAFE_OIDC_*</code> environment variables
+            to enable single sign-on, then restart the server.
           </p>
         </div>
       ) : (

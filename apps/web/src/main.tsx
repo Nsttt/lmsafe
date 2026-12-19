@@ -2,7 +2,7 @@ import "@fontsource-variable/archivo/wdth.css";
 import "@fontsource-variable/azeret-mono";
 import "./styles.css";
 
-import { ApiError, HF_TOKEN_REQUIRED } from "@hf-cloner/shared";
+import { ApiError, HF_TOKEN_REQUIRED } from "@lmsafe/shared";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";

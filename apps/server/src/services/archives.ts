@@ -12,7 +12,7 @@ import type {
   Summary,
   UpdateCheck,
   UpdateDiff,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
 import archiveSummary from "../db/queries/archive_summary.sql";
@@ -76,7 +76,7 @@ export class ArchiveService {
   async #requireMeta(dir: string): Promise<ArchiveMeta> {
     const meta = await readMeta(dir);
     if (!meta)
-      throw new AppError(409, "Archive metadata (.hfc.json) is missing; re-import the store");
+      throw new AppError(409, "Archive metadata (.lmsafe.json) is missing; re-import the store");
     return meta;
   }
 
@@ -554,7 +554,7 @@ export class ArchiveService {
 
   // ----------------------------------------------------------------- import
 
-  /** Rebuild the archive cache for a store by scanning its `.hfc.json` files. */
+  /** Rebuild the archive cache for a store by scanning its `.lmsafe.json` files. */
   async importStore(storeId: string): Promise<{ imported: number; skipped: number }> {
     const store = this.#d.stores.require(storeId);
     await this.#d.stores.space(store); // fails fast with a clear message if the share is gone

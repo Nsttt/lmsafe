@@ -1,4 +1,4 @@
-import { ApiError, createApiClient } from "@hf-cloner/shared";
+import { ApiError, createApiClient } from "@lmsafe/shared";
 
 /** The single API client instance. Same origin, session cookie. */
 export const api = createApiClient();

@@ -13,7 +13,7 @@
  *   lock both avoids per-transaction lock traffic to the NAS and stops a second
  *   LMSafe instance from opening the same file.
  *
- * `HFC_DB_JOURNAL=wal|delete` overrides the choice.
+ * `LMSAFE_DB_JOURNAL=wal|delete` overrides the choice.
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -81,12 +81,12 @@ export function storageWarnings(fs: FsInfo, journal: "wal" | "delete"): string[]
   if (fs.kind === "fuse") {
     warnings.push(
       `The database is on a FUSE filesystem (${where}). It runs with a rollback journal; if it ` +
-        "misbehaves, keep HFC_HOME on a local disk and put only the stores on the share.",
+        "misbehaves, keep LMSAFE_HOME on a local disk and put only the stores on the share.",
     );
   }
   if (journal === "wal" && isShared(fs)) {
     warnings.push(
-      `HFC_DB_JOURNAL=wal on a shared filesystem (${where}) is only safe for a single process on ` +
+      `LMSAFE_DB_JOURNAL=wal on a shared filesystem (${where}) is only safe for a single process on ` +
         "a single host. Unset it to use the rollback journal.",
     );
   }

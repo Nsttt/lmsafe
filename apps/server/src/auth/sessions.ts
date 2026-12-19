@@ -3,8 +3,8 @@
  * their sha256, so a leaked database cannot be replayed as cookies.
  */
 import { createHash, randomBytes } from "node:crypto";
-import type { User } from "@hf-cloner/shared";
-import { AuthMethod } from "@hf-cloner/shared";
+import type { User } from "@lmsafe/shared";
+import { AuthMethod } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
 import deleteExpiredSessions from "../db/queries/delete_expired_sessions.sql";
@@ -13,7 +13,7 @@ import getSession from "../db/queries/get_session.sql";
 import insertSession from "../db/queries/insert_session.sql";
 import touchSession from "../db/queries/touch_session.sql";
 
-export const SESSION_COOKIE = "hfc_session";
+export const SESSION_COOKIE = "lmsafe_session";
 /** Refresh last-seen/expiry at most this often (sliding expiry without a write per request). */
 const TOUCH_INTERVAL_MS = 10 * 60 * 1000;
 

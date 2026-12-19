@@ -1,4 +1,4 @@
-import { formatBytes, formatRate } from "@hf-cloner/shared";
+import { formatBytes, formatRate } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, LogOut, Menu, Monitor, Moon, Sun } from "lucide-react";

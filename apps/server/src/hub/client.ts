@@ -16,8 +16,8 @@ import type {
   HubModelDetail,
   HubModelsPage,
   HubSort,
-} from "@hf-cloner/shared";
-import { bareRepoId, DATASET_SIZES, isSafeRepoPath, repoType, toRepoId } from "@hf-cloner/shared";
+} from "@lmsafe/shared";
+import { bareRepoId, DATASET_SIZES, isSafeRepoPath, repoType, toRepoId } from "@lmsafe/shared";
 import { z } from "zod";
 
 export class HubError extends Error {
@@ -286,7 +286,7 @@ export class HubClient {
     this.endpoint = options.endpoint.replace(/\/+$/, "");
     this.#getToken = options.getToken;
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-    this.#userAgent = options.userAgent ?? "hf-cloner";
+    this.#userAgent = options.userAgent ?? "lmsafe";
   }
 
   /** Headers for a request to the Hub itself. Never sent to CDN redirect targets. */

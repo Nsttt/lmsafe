@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 
-const KEY = "hfc-theme";
+const KEY = "lmsafe-theme";
 const listeners = new Set<() => void>();
 
 function read(): ThemePreference {

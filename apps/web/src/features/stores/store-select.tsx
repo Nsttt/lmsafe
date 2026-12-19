@@ -1,4 +1,4 @@
-import { formatBytes, type Store } from "@hf-cloner/shared";
+import { formatBytes, type Store } from "@lmsafe/shared";
 import {
   Select,
   SelectContent,

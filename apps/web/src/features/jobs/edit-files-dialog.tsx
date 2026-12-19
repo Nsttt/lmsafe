@@ -1,4 +1,4 @@
-import { formatBytes, type Job } from "@hf-cloner/shared";
+import { formatBytes, type Job } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ErrorState } from "@/components/page.tsx";

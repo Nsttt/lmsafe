@@ -3,21 +3,21 @@
  * `<store>/datasets/<owner>/<name>/`, mirroring their huggingface.co URL):
  *
  *   <store>/<owner>/<name>/            the model files, exactly as on the Hub
- *   <store>/<owner>/<name>/.hfc.json   metadata: the source of truth for this archive
- *   <store>/<owner>/<name>/.hfc/       internal staging (partial downloads, verify state)
+ *   <store>/<owner>/<name>/.lmsafe.json   metadata: the source of truth for this archive
+ *   <store>/<owner>/<name>/.lmsafe/       internal staging (partial downloads, verify state)
  *
- * Partial downloads live under `.hfc/parts/` and are renamed into place only
+ * Partial downloads live under `.lmsafe/parts/` and are renamed into place only
  * when complete, so the model directory never contains a truncated file.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { isSafeRepoPath, isValidRepoId } from "@hf-cloner/shared";
+import { isSafeRepoPath, isValidRepoId } from "@lmsafe/shared";
 import { z } from "zod";
 import type { RepoFile, RepoInfo } from "../hub/client.ts";
 import { atomicWrite, exists, isFilesystemNoise } from "./util.ts";
 
-export const META_NAME = ".hfc.json";
-export const INTERNAL_DIR = ".hfc";
+export const META_NAME = ".lmsafe.json";
+export const INTERNAL_DIR = ".lmsafe";
 
 const MetaFile = z.object({
   path: z.string(),
@@ -73,9 +73,9 @@ export const partPath = (dir: string, rel: string) =>
   `${join(dir, INTERNAL_DIR, "parts", ...rel.split("/"))}.part`;
 export const verifyStatePath = (dir: string) => join(dir, INTERNAL_DIR, "verify.json");
 
-/** True for names that belong to hf-cloner, not the model. */
+/** True for names that belong to LMSafe, not the repo. */
 export const isInternalName = (name: string, rel: string) =>
-  rel === META_NAME || rel === INTERNAL_DIR || name.startsWith(".hfc-");
+  rel === META_NAME || rel === INTERNAL_DIR || name.startsWith(".lmsafe-");
 
 export function buildMeta(
   info: RepoInfo,
@@ -159,11 +159,11 @@ export async function dirState(dir: string, meta: ArchiveMeta): Promise<DirState
 }
 
 /**
- * Directories under a store that hold an archive (a `.hfc.json`). Archives sit
+ * Directories under a store that hold an archive (a `.lmsafe.json`). Archives sit
  * at <owner>/<name>, datasets/<owner>/<name> or, for legacy ids, <name>, so the
  * scan goes at most three levels deep and never walks into an archive's own
  * files: on a NAS share, listing every file of every dataset takes minutes.
- * Hidden and NAS-managed folders (.hfc, @eaDir, #recycle, .snapshot) are skipped.
+ * Hidden and NAS-managed folders (.lmsafe, @eaDir, #recycle, .snapshot) are skipped.
  */
 export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<string[]> {
   const found: string[] = [];

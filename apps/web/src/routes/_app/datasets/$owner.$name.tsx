@@ -1,4 +1,4 @@
-import { type HubDatasetDetail, toRepoId } from "@hf-cloner/shared";
+import { type HubDatasetDetail, toRepoId } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Lock, Scale } from "lucide-react";

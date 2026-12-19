@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Settings, Store } from "@hf-cloner/shared";
+import type { Settings, Store } from "@lmsafe/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   chooseJournal,
@@ -91,7 +91,7 @@ describe("mount detection", () => {
 describe("database on shared filesystems", () => {
   let dir: string;
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "hfc-db-"));
+    dir = await mkdtemp(join(tmpdir(), "lmsafe-db-"));
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -121,7 +121,7 @@ describe("database on shared filesystems", () => {
   });
 
   it("holds an exclusive lock so a second instance can't open the database", async () => {
-    const path = join(dir, "hf-cloner.db");
+    const path = join(dir, "lmsafe.db");
     const first = await openDatabase(path, { journal: "delete", busyTimeoutMs: 50 });
     const mode = first.db.prepare("pragma journal_mode").get() as { journal_mode: string };
     expect(mode.journal_mode).toBe("delete");
@@ -136,7 +136,7 @@ describe("database on shared filesystems", () => {
   });
 
   it("converts an existing WAL database when it moves onto a share", async () => {
-    const path = join(dir, "hf-cloner.db");
+    const path = join(dir, "lmsafe.db");
     const wal = await openDatabase(path, { journal: "wal" });
     wal.db.exec("insert into settings (key, value) values ('k', 'v')");
     wal.db.close();
@@ -152,7 +152,7 @@ describe("database on shared filesystems", () => {
 describe("store filesystems", () => {
   let dir: string;
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "hfc-store-"));
+    dir = await mkdtemp(join(tmpdir(), "lmsafe-store-"));
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -202,20 +202,20 @@ describe("store filesystems", () => {
       await mkdir(join(dir, rel, ".."), { recursive: true });
       await writeFile(join(dir, rel), "{}");
     };
-    await touch("Qwen/Qwen3-8B/.hfc.json");
-    await touch("Qwen/Qwen3-8B/sub/nested/.hfc.json"); // inside an archive: not a second one
-    await touch("datasets/acme/corpus/.hfc.json");
-    await touch("gpt2/.hfc.json"); // legacy single-segment id
-    await touch("#recycle/Qwen/Old/.hfc.json");
-    await touch("@eaDir/Qwen/.hfc.json");
-    await touch(".snapshot/daily/Qwen/Qwen3-8B/.hfc.json");
+    await touch("Qwen/Qwen3-8B/.lmsafe.json");
+    await touch("Qwen/Qwen3-8B/sub/nested/.lmsafe.json"); // inside an archive: not a second one
+    await touch("datasets/acme/corpus/.lmsafe.json");
+    await touch("gpt2/.lmsafe.json"); // legacy single-segment id
+    await touch("#recycle/Qwen/Old/.lmsafe.json");
+    await touch("@eaDir/Qwen/.lmsafe.json");
+    await touch(".snapshot/daily/Qwen/Qwen3-8B/.lmsafe.json");
     await touch("Qwen/Qwen3-8B/.nfs000000001234");
 
     const found = (await findArchiveDirs(dir)).map((d) => d.slice(dir.length + 1)).sort();
     expect(found).toEqual(["Qwen/Qwen3-8B", "datasets/acme/corpus", "gpt2"]);
 
     const files = (await walkFiles(join(dir, "Qwen", "Qwen3-8B"))).map((f) => f.rel).sort();
-    expect(files).toEqual([".hfc.json", "sub/nested/.hfc.json"]); // .nfs silly-rename skipped
+    expect(files).toEqual([".lmsafe.json", "sub/nested/.lmsafe.json"]); // .nfs silly-rename skipped
   });
 
   it("reports where the database and each store live", async () => {

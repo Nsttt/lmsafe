@@ -1,4 +1,4 @@
-import type { Archive } from "@hf-cloner/shared";
+import type { Archive } from "@lmsafe/shared";
 import { CircleCheck, RefreshCw, TriangleExclamationPoint } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Tooltip } from "@/components/ui/misc.tsx";

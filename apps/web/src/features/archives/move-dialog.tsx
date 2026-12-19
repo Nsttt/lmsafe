@@ -1,4 +1,4 @@
-import { type Archive, formatBytes } from "@hf-cloner/shared";
+import { type Archive, formatBytes } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button.tsx";

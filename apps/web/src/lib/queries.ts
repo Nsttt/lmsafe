@@ -1,4 +1,4 @@
-import type { HubDatasetsQuery, HubModelsQuery, Job, JobStatus, Summary } from "@hf-cloner/shared";
+import type { HubDatasetsQuery, HubModelsQuery, Job, JobStatus, Summary } from "@lmsafe/shared";
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api } from "./api.ts";
 

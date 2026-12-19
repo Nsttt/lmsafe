@@ -1,4 +1,4 @@
-import { formatBytes, type HubModelDetail } from "@hf-cloner/shared";
+import { formatBytes, type HubModelDetail } from "@lmsafe/shared";
 import { Download, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";

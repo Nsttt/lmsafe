@@ -1,5 +1,5 @@
 /**
- * Break-glass local login: one shared password from HFC_LOCAL_PASSWORD, off by
+ * Break-glass local login: one shared password from LMSAFE_LOCAL_PASSWORD, off by
  * default. Compared in constant time and throttled per client IP.
  */
 import { createHash, timingSafeEqual } from "node:crypto";

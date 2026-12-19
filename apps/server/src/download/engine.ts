@@ -5,7 +5,7 @@
  * to the Xet bridge, and both honour `Range`. So one engine covers every file
  * type with byte-level resume and no Xet client:
  *
- * - Each file downloads into a preallocated `.part` under `.hfc/parts/`, with a
+ * - Each file downloads into a preallocated `.part` under `.lmsafe/parts/`, with a
  *   sidecar (`.part.json`) recording the byte ranges durably written.
  * - Missing ranges are cut into chunks; a pool of N connections pulls chunks
  *   across all files of the job (in file order, so files complete early).

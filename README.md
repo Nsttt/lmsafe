@@ -11,9 +11,6 @@ It is written in TypeScript,
 built as a monorepo with a modern web UI and single sign-on through your identity
 provider (any OpenID Connect server).
 
-> The code still carries its working name in places: environment variables are `HFC_*`,
-> and the Docker image, packages and database file are called `hf-cloner`.
-
 ## What it does
 
 **Discover.** Trending, most downloaded, most liked or recently updated models, filtered
@@ -33,7 +30,7 @@ up front, counting everything already queued for that store.
 **A download engine that survives real life.** Files download over parallel HTTP range
 requests with byte-level resume. Pause, a restart of the server, a dropped connection or a
 stalled CDN all continue from the bytes already on disk. Partial files are staged under
-`.hfc/` and moved into place only when complete, so an archive directory never contains a
+`.lmsafe/` and moved into place only when complete, so an archive directory never contains a
 truncated file.
 
 **Integrity and updates.** Every finished download is verified (SHA-256 for LFS files,
@@ -48,7 +45,7 @@ or edit a paused download's file selection. Hashing runs in its own lane, so it 
 the next download. Progress, speed and ETA update live in the browser.
 
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
-on the Hub plus a `.hfc.json` describing the archive. Models live at `<store>/<owner>/<name>/`
+on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
 and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
 files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt.
 
@@ -57,12 +54,12 @@ files: point a fresh install at a store, press _Rescan_, and the catalog is rebu
 ### Docker Compose (recommended)
 
 ```bash
-cp .env.example .env        # set HFC_PUBLIC_URL and the OIDC settings
+cp .env.example .env        # set LMSAFE_PUBLIC_URL and the OIDC settings
 docker compose up -d --build
 ```
 
 The container listens on `127.0.0.1:7860` and keeps its database, sessions and the default
-store in the `hf-cloner-data` volume. Put your reverse proxy (Traefik, Caddy, nginx) in front
+store in the `lmsafe-data` volume. Put your reverse proxy (Traefik, Caddy, nginx) in front
 with TLS and route your domain to it. For more disks, mount them into the container
 (see `compose.yaml`) and add them as stores in the UI.
 
@@ -81,7 +78,7 @@ again. You can replace or remove it later in Settings. To skip the screen entire
 
 ### Sign-in with OpenID Connect
 
-hf-cloner is an OpenID Connect client, so it works with any compliant identity provider. In
+LMSafe is an OpenID Connect client, so it works with any compliant identity provider. In
 yours:
 
 1. Create a **confidential** OAuth2/OpenID client with the redirect URI
@@ -92,20 +89,20 @@ yours:
    the client ID and the secret into `.env`:
 
 ```env
-HFC_PUBLIC_URL=https://models.example.com
-HFC_OIDC_ISSUER=https://auth.example.com
-HFC_OIDC_CLIENT_ID=...
-HFC_OIDC_CLIENT_SECRET=...
-HFC_OIDC_LABEL=SSO
+LMSAFE_PUBLIC_URL=https://models.example.com
+LMSAFE_OIDC_ISSUER=https://auth.example.com
+LMSAFE_OIDC_CLIENT_ID=...
+LMSAFE_OIDC_CLIENT_SECRET=...
+LMSAFE_OIDC_LABEL=SSO
 # optional: only members of these groups (from the "groups" claim) may sign in
-HFC_OIDC_ALLOWED_GROUPS=hf-cloner-users
+LMSAFE_OIDC_ALLOWED_GROUPS=lmsafe-users
 ```
 
 The login uses the authorization code flow with PKCE, state and nonce. Signing out also ends
 the provider session (RP-initiated logout) when the provider supports it.
 
 A break-glass local password exists for first setup or when the identity provider is down.
-It is off by default; enable it with `HFC_LOCAL_LOGIN=true` and `HFC_LOCAL_PASSWORD`
+It is off by default; enable it with `LMSAFE_LOCAL_LOGIN=true` and `LMSAFE_LOCAL_PASSWORD`
 (at least 12 characters, per-IP lockout after 5 failures).
 
 ### Without Docker
@@ -115,7 +112,7 @@ Requires Node.js 26 and pnpm 12.
 ```bash
 pnpm install
 pnpm build
-HFC_LOCAL_LOGIN=true HFC_LOCAL_PASSWORD='change-me-please' pnpm start
+LMSAFE_LOCAL_LOGIN=true LMSAFE_LOCAL_PASSWORD='change-me-please' pnpm start
 ```
 
 Then open http://127.0.0.1:7860. `pnpm start` reads the environment only, so pass the variables
@@ -125,30 +122,30 @@ or export them first.
 
 All configuration is environment variables. `.env.example` documents every one; the main ones:
 
-| Variable                                                          | Default                            | Purpose                                                                                             |
-| ----------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS.                               |
-| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                                                       |
-| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                                                  |
-| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                                                         |
-| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                                                         |
-| `HFC_ARCHIVE_DIR`                                                 | `$HFC_HOME/archives`               | The default store's directory (more stores can be added in the UI).                                 |
-| `HFC_DB_JOURNAL`                                                  | `auto`                             | SQLite journal: `auto`, `wal` or `delete`. See [Storage](#storage-local-disks-nas-shares-and-fuse). |
-| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                                              |
-| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                                              |
-| `HF_TOKEN`                                                        | —                                  | Hugging Face token. Required: set it here or enter it on the first-run setup screen (which wins).   |
-| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                                                          |
-| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                                                |
-| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.                                            |
-| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                                                             |
+| Variable                                                                   | Default                         | Purpose                                                                                             |
+| -------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `LMSAFE_PUBLIC_URL`                                                        | —                               | Public https URL. Required for OIDC; enables secure cookies and HSTS.                               |
+| `LMSAFE_OIDC_ISSUER`, `LMSAFE_OIDC_CLIENT_ID`, `LMSAFE_OIDC_CLIENT_SECRET` | —                               | OIDC sign-in.                                                                                       |
+| `LMSAFE_OIDC_ALLOWED_GROUPS`                                               | —                               | Restrict sign-in to these groups (`groups` claim).                                                  |
+| `LMSAFE_LOCAL_LOGIN`, `LMSAFE_LOCAL_PASSWORD`                              | off                             | Break-glass password login.                                                                         |
+| `LMSAFE_HOME`                                                              | `~/.lmsafe` (`/data` in Docker) | Database and default store.                                                                         |
+| `LMSAFE_ARCHIVE_DIR`                                                       | `$LMSAFE_HOME/archives`         | The default store's directory (more stores can be added in the UI).                                 |
+| `LMSAFE_DB_JOURNAL`                                                        | `auto`                          | SQLite journal: `auto`, `wal` or `delete`. See [Storage](#storage-local-disks-nas-shares-and-fuse). |
+| `LMSAFE_TRUST_PROXY`                                                       | `false` (`true` in compose)     | Trust `X-Forwarded-*` from your proxy.                                                              |
+| `LMSAFE_ALLOWED_HOSTS`                                                     | any                             | Host header allowlist.                                                                              |
+| `HF_TOKEN`                                                                 | —                               | Hugging Face token. Required: set it here or enter it on the first-run setup screen (which wins).   |
+| `HF_ENDPOINT`                                                              | `https://huggingface.co`        | Hub endpoint, for mirrors.                                                                          |
+| `LMSAFE_MAX_ACTIVE` / `LMSAFE_MAX_VERIFY`                                  | `1` / `1`                       | Concurrent transfer and verify jobs.                                                                |
+| `LMSAFE_CONNECTIONS` / `LMSAFE_CHUNK_MB`                                   | `8` / `32`                      | Parallel connections per download, and range chunk size.                                            |
+| `LMSAFE_UPDATE_CHECK_HOURS`                                                | `12`                            | Automatic update checks (`0` disables).                                                             |
 
 ## Storage: local disks, NAS shares and FUSE
 
 LMSafe keeps two kinds of data, and they can live in different places:
 
-- **The database** (`$HFC_HOME/hf-cloner.db`): stores, jobs, sessions and the Hugging Face
+- **The database** (`$LMSAFE_HOME/lmsafe.db`): stores, jobs, sessions and the Hugging Face
   token. It is small and is the only thing that needs care.
-- **Stores**: directories holding the archives themselves. Each archive carries a `.hfc.json`,
+- **Stores**: directories holding the archives themselves. Each archive carries a `.lmsafe.json`,
   so a store survives a lost database: add it again and press _Rescan_.
 
 At startup LMSafe reads the mount table and logs where the database landed; Settings → Database
@@ -156,14 +153,14 @@ and each store card show the same. What it does with that:
 
 | Where it lives                                                         | Database                                                                       | Stores                                                                                                     |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Local disk (ext4, xfs, btrfs, ZFS, APFS, a Docker volume)              | WAL journal. Other processes can read it, e.g. `sqlite3 hf-cloner.db .backup`. | Fully supported.                                                                                           |
+| Local disk (ext4, xfs, btrfs, ZFS, APFS, a Docker volume)              | WAL journal. Other processes can read it, e.g. `sqlite3 lmsafe.db .backup`.    | Fully supported.                                                                                           |
 | NFS or SMB share, Docker Desktop bind mount, other network filesystems | Rollback journal and an exclusive lock held while LMSafe runs.                 | Fully supported.                                                                                           |
 | FUSE (sshfs, mergerfs, rclone, …)                                      | Same as a network share, plus a warning: prefer a local disk if it misbehaves. | rclone and S3-style mounts need a write cache (rclone: `--vfs-cache-mode writes`) for resumable downloads. |
 
 SQLite's WAL mode keeps its index in shared memory, which network filesystems can't provide, so
 on a share LMSafe switches to the classic rollback journal. The exclusive lock also means a
 second LMSafe instance pointed at the same database refuses to start instead of corrupting it.
-`HFC_DB_JOURNAL=wal` or `=delete` overrides the choice. On a share you'll see `hf-cloner.db-journal` next to the database the
+`LMSAFE_DB_JOURNAL=wal` or `=delete` overrides the choice. On a share you'll see `lmsafe.db-journal` next to the database the
 whole time: in exclusive mode SQLite reuses that file instead of recreating it per commit.
 
 **Running the database on a NAS share** works, with three rules:
@@ -177,13 +174,13 @@ whole time: in exclusive mode SQLite reuses that file instead of recreating it p
 
 While the NAS is unreachable on a hard mount, database calls wait for it, so LMSafe pauses
 with it and carries on when the share is back. If you want the UI to stay up during NAS
-maintenance, keep `HFC_HOME` on a local disk and put only the stores on the share; that is
+maintenance, keep `LMSAFE_HOME` on a local disk and put only the stores on the share; that is
 also the fastest setup.
 
 **Stores on shares** need no special setup. LMSafe probes each store with a time limit, so a
 NAS that disappears shows its stores as _not responding_ (and refuses new downloads into them)
-instead of hanging the app. Downloads are staged under `.hfc/` and only renamed into place
-after an fsync; `.hfc.json` is written the same way. Rescans look only where archives can be
+instead of hanging the app. Downloads are staged under `.lmsafe/` and only renamed into place
+after an fsync; `.lmsafe.json` is written the same way. Rescans look only where archives can be
 (`<owner>/<name>` and `datasets/<owner>/<name>`), skipping NAS housekeeping folders such as
 `@eaDir`, `#recycle` and `.snapshot`. A move between stores on different filesystems copies,
 fsyncs and only then deletes the original.
@@ -221,7 +218,7 @@ progress changes (throttled to 4 Hz), and invalidation events when archives, sto
 change.
 
 **Security.** Session cookies are `HttpOnly` and `SameSite=Lax` (plus `Secure` over https).
-Only a SHA-256 of the session id is stored. Every mutating request needs an `X-HFC-Request` header,
+Only a SHA-256 of the session id is stored. Every mutating request needs an `X-LMSafe-Request` header,
 which cross-site pages cannot send without a CORS preflight the server never grants. Cross-site
 fetches are refused via `Sec-Fetch-Site`. Responses carry a strict CSP, `X-Frame-Options: DENY`
 and HSTS over https. Repo ids and file paths from the Hub are validated before they touch the
@@ -231,17 +228,17 @@ filesystem.
 
 ```bash
 pnpm install
-cp .env.example .env    # for dev, e.g. HFC_LOCAL_LOGIN=true + HFC_LOCAL_PASSWORD
+cp .env.example .env    # for dev, e.g. LMSAFE_LOCAL_LOGIN=true + LMSAFE_LOCAL_PASSWORD
 pnpm dev                # API on :7860 (watch mode) + web on http://localhost:5173
 ```
 
-| Command                                         | What it does                                                        |
-| ----------------------------------------------- | ------------------------------------------------------------------- |
-| `pnpm check`                                    | Biome lint + typecheck (including SQL) + all tests                  |
-| `pnpm test`                                     | Unit and integration tests (fake Hub, fake CDN, fake OIDC provider) |
-| `pnpm build`                                    | Web app + server bundle                                             |
-| `pnpm --filter @hf-cloner/server db:new <name>` | Write a migration after editing `reylo/schema.sql`                  |
-| `pnpm --filter @hf-cloner/server db:dev`        | Apply it to the dev database                                        |
+| Command                                      | What it does                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| `pnpm check`                                 | Biome lint + typecheck (including SQL) + all tests                  |
+| `pnpm test`                                  | Unit and integration tests (fake Hub, fake CDN, fake OIDC provider) |
+| `pnpm build`                                 | Web app + server bundle                                             |
+| `pnpm --filter @lmsafe/server db:new <name>` | Write a migration after editing `reylo/schema.sql`                  |
+| `pnpm --filter @lmsafe/server db:dev`        | Apply it to the dev database                                        |
 
 The server tests run the real HTTP stack against an in-process fake Hub whose CDN can inject
 failures, stalls and ignored `Range` headers, and a fake OIDC provider that checks PKCE and signs

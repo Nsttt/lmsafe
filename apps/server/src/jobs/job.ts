@@ -6,7 +6,7 @@ import {
   type JobStatus as JobStatusT,
   JobType,
   type JobType as JobTypeT,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import { newId, nowIso } from "../db/index.ts";
 import type { Row as JobRow } from "../db/queries/get_job.sql";
 import type { Params as UpsertJobParams } from "../db/queries/upsert_job.sql";

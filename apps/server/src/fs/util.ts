@@ -136,7 +136,7 @@ export async function diskSpace(path: string): Promise<{ free: number; total: nu
 /** Ensure `dir` exists and is writable, else throw. */
 export async function checkWritable(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
-  const probe = join(dir, `.hfc-write-test-${process.pid}-${Date.now()}`);
+  const probe = join(dir, `.lmsafe-write-test-${process.pid}-${Date.now()}`);
   const handle = await open(probe, "w");
   await handle.close();
   await rm(probe, { force: true });

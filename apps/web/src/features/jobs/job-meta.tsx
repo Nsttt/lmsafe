@@ -1,4 +1,4 @@
-import type { Job, JobStatus } from "@hf-cloner/shared";
+import type { Job, JobStatus } from "@lmsafe/shared";
 import {
   ArrowRightLeft,
   Download,

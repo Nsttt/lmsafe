@@ -53,9 +53,9 @@ const VerifyState = z.object({
   bad: z.array(z.string()),
 });
 
-/** Drop `.hfc/parts` (and `.hfc`) once nothing is staged there. */
+/** Drop `.lmsafe/parts` (and `.lmsafe`) once nothing is staged there. */
 async function removeEmptyStaging(dir: string): Promise<void> {
-  for (const d of [join(dir, ".hfc", "parts"), join(dir, ".hfc")]) {
+  for (const d of [join(dir, ".lmsafe", "parts"), join(dir, ".lmsafe")]) {
     try {
       await rmdir(d);
     } catch {
@@ -201,7 +201,7 @@ export function createRunners(deps: RunnerDeps): Runners {
         // not copied yet
       }
       await mkdir(dirname(out), { recursive: true });
-      const tmp = `${out}.hfc-copy`;
+      const tmp = `${out}.lmsafe-copy`;
       job.activeFiles.set(f.rel, { done: 0, total: f.size });
       const counter = new Transform({
         transform(chunk: Buffer, _enc, cb) {
@@ -231,7 +231,7 @@ export function createRunners(deps: RunnerDeps): Runners {
     if (!rec) throw new Error("archive no longer exists");
     const dir = rec.path;
     const meta = await readMeta(dir);
-    if (!meta) throw new Error("missing .hfc.json metadata; re-import the store");
+    if (!meta) throw new Error("missing .lmsafe.json metadata; re-import the store");
 
     const statePath = verifyStatePath(dir);
     let state: z.infer<typeof VerifyState> = { sha: meta.sha, ok: [], bad: [] };

@@ -1,4 +1,4 @@
-import { formatBytes } from "@hf-cloner/shared";
+import { formatBytes } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { TriangleExclamationPoint } from "lucide-react";

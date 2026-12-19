@@ -1,4 +1,4 @@
-import type { Settings } from "@hf-cloner/shared";
+import type { Settings } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { KeyRound, ShieldCheck, UserRound } from "lucide-react";
@@ -222,7 +222,7 @@ function DatabaseCard({ settings }: { settings: Settings }) {
           <CardTitle>Database</CardTitle>
           <CardDescription>
             Jobs, stores, sessions and the token live here; the archives themselves are described by
-            the .hfc.json beside each one, so a store rescan can rebuild the catalog.
+            the .lmsafe.json beside each one, so a store rescan can rebuild the catalog.
           </CardDescription>
         </div>
       </CardHeader>

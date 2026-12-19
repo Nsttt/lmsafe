@@ -1,4 +1,4 @@
-import { type DiffStatus, formatBytes, type UpdateDiff } from "@hf-cloner/shared";
+import { type DiffStatus, formatBytes, type UpdateDiff } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";

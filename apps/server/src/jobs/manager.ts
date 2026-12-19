@@ -14,8 +14,8 @@
  * The work itself is done by injected runners (see runners.ts).
  */
 
-import type { Job as ApiJob, JobType } from "@hf-cloner/shared";
-import { FINISHED_JOB_STATUSES } from "@hf-cloner/shared";
+import type { Job as ApiJob, JobType } from "@lmsafe/shared";
+import { FINISHED_JOB_STATUSES } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
 import deleteFinishedJobs from "../db/queries/delete_finished_jobs.sql";

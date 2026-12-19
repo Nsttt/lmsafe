@@ -7,7 +7,7 @@ import type {
   HubDatasetsPage,
   HubModelDetail,
   HubModelsPage,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import { LoginThrottle } from "./auth/local.ts";
 import { OidcProvider } from "./auth/oidc.ts";
 import { SessionStore } from "./auth/sessions.ts";
@@ -77,7 +77,7 @@ export async function createContext(
     endpoint: config.hf.endpoint,
     getToken: () => settings.hfToken(),
     fetch: options.fetch,
-    userAgent: `hf-cloner/${VERSION}`,
+    userAgent: `lmsafe/${VERSION}`,
   });
   const stores = new StoreService(db);
   await stores.ensureDefault(config.archiveDir);

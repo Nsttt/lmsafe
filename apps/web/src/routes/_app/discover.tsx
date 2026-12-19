@@ -1,4 +1,4 @@
-import { type HubSort, type Job, SORT_LABELS } from "@hf-cloner/shared";
+import { type HubSort, type Job, SORT_LABELS } from "@lmsafe/shared";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Compass, LoaderCircle, SlidersHorizontal } from "lucide-react";

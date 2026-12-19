@@ -1,4 +1,4 @@
-import { type Archive, formatBytes, formatRelative, repoType } from "@hf-cloner/shared";
+import { type Archive, formatBytes, formatRelative, repoType } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {

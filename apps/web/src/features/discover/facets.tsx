@@ -10,7 +10,7 @@ import {
   sizeCategoryLabel,
   TASK_GROUPS,
   taskLabel,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import {
   AudioLines,
   Blocks,

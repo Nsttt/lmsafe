@@ -1,4 +1,4 @@
-import { type Archive, formatRelative, type Job } from "@hf-cloner/shared";
+import { type Archive, formatRelative, type Job } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Archive as ArchiveIcon, Funnel, RefreshCw, Search } from "lucide-react";

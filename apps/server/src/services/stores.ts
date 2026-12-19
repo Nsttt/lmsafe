@@ -1,5 +1,5 @@
 import { isAbsolute, relative } from "node:path";
-import type { Store } from "@hf-cloner/shared";
+import type { Store } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { newId, nowIso, transaction } from "../db/index.ts";
 import clearDefaultStore from "../db/queries/clear_default_store.sql";

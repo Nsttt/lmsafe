@@ -4,7 +4,7 @@ import {
   type RepoType,
   repoIdFromHubPath,
   toRepoId,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import { Search } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Input } from "@/components/ui/input.tsx";

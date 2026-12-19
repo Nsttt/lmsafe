@@ -26,7 +26,7 @@ import {
   type Settings,
   StoreCreateRequest,
   UpdateRequest,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,

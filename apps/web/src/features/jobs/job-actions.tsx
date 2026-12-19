@@ -1,4 +1,4 @@
-import type { Job } from "@hf-cloner/shared";
+import type { Job } from "@lmsafe/shared";
 import { FileText, Pause, Play, RotateCcw, Square, Zap } from "lucide-react";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/alert-dialog.tsx";

@@ -1,6 +1,6 @@
 /** Small per-browser conveniences. Storage may be unavailable; never rely on it. */
 
-const LAST_TASK = "hfc-last-task";
+const LAST_TASK = "lmsafe-last-task";
 
 export function getLastTask(): string | null {
   try {

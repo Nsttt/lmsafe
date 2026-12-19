@@ -1,5 +1,5 @@
 {
-  "name": "@hf-cloner/web",
+  "name": "@lmsafe/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   "dependencies": {
     "@fontsource-variable/archivo": "5.3.1",
     "@fontsource-variable/azeret-mono": "5.3.1",
-    "@hf-cloner/shared": "workspace:*",
+    "@lmsafe/shared": "workspace:*",
     "@tanstack/react-query": "^5.108.8",
     "@tanstack/react-router": "^1.171.0",
     "class-variance-authority": "^0.7.1",

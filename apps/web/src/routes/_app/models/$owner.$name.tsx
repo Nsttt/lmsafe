@@ -1,4 +1,4 @@
-import { formatParams, type HubModelDetail, taskLabel } from "@hf-cloner/shared";
+import { formatParams, type HubModelDetail, taskLabel } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { GitFork, Lock, Scale } from "lucide-react";

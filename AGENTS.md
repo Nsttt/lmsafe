@@ -1,4 +1,4 @@
-# AGENTS.md: hf-cloner
+# AGENTS.md: LMSafe
 
 Self-hosted Hugging Face model archiver. pnpm monorepo: `apps/server` (Fastify, Node 26),
 `apps/web` (React SPA), `packages/shared` (API contract).
@@ -13,10 +13,10 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 - **API contract lives in `packages/shared`.** Change `schemas.ts`/`client.ts` first, then server and
   web. Repo ids go in query strings or bodies, never in URL paths (they contain `/`).
 - **Repo ids:** models are `owner/name`, datasets `datasets/owner/name` (the Hub reserves
-  "datasets", so they never collide). That one string keys archives, jobs, `.hfc.json` and the
+  "datasets", so they never collide). That one string keys archives, jobs, `.lmsafe.json` and the
   store path; use `repoType`/`bareRepoId`/`toRepoId` from `packages/shared/src/repo.ts`, and only
   the Hub client turns it into `/api/models/…` or `/api/datasets/…`.
-- **Schema changes:** edit `apps/server/reylo/schema.sql`, run `pnpm --filter @hf-cloner/server db:new <name>`
+- **Schema changes:** edit `apps/server/reylo/schema.sql`, run `pnpm --filter @lmsafe/server db:new <name>`
   then `db:dev`. Never edit an applied migration. CI and Docker use `db:prepare` (`reylo migrate deploy`;
   reylo refuses `migrate dev` when `CI` is set).
 - **SQL lives in `.sql` files** under `apps/server/src/db/queries/`, typed by reylo
@@ -25,12 +25,12 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
   extensions) and **as a Rolldown bundle in production** (`dist/main.js`): reylo must stay bundled
   there or its embedded migrations are lost.
 - **Downloads:** never send the Hub token to non-Hub origins; never place partial data at a final
-  path (stage in `.hfc/parts`, rename when complete). `.hfc.json` is the source of truth; the
+  path (stage in `.lmsafe/parts`, rename when complete). `.lmsafe.json` is the source of truth; the
   `archives` table is a cache rebuilt by store import.
 - **Filesystems:** stores and the database may sit on NFS/SMB/FUSE. Renames into place follow an
   fsync (`atomicWrite`, `syncDir`); store probes go through `withTimeout` (a dead hard mount blocks
   forever); filesystem errors reach users via `describeError`. Never assume WAL: `db/index.ts` picks
   the journal from the mount (`fs/mounts.ts`).
-- **Security:** mutating requests need `X-HFC-Request: 1`; keep new routes behind the auth hook
+- **Security:** mutating requests need `X-LMSafe-Request: 1`; keep new routes behind the auth hook
   unless deliberately listed in `PUBLIC_ROUTES`. A new route that calls the Hub belongs in
   `HUB_ROUTES` (428 `hf_token_required` until a token is configured).

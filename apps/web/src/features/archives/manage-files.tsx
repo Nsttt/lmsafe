@@ -1,4 +1,4 @@
-import { type Archive, type FileEntry, formatBytes } from "@hf-cloner/shared";
+import { type Archive, type FileEntry, formatBytes } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Trash } from "lucide-react";
 import { useMemo, useState } from "react";

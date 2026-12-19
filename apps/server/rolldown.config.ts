@@ -16,7 +16,7 @@ import pkg from "./package.json" with { type: "json" };
 const external = [
   ...builtinModules,
   ...builtinModules.map((m) => `node:${m}`),
-  ...Object.keys(pkg.dependencies).filter((d) => !d.startsWith("@hf-cloner/") && d !== "reylo"),
+  ...Object.keys(pkg.dependencies).filter((d) => !d.startsWith("@lmsafe/") && d !== "reylo"),
 ];
 
 export default defineConfig({

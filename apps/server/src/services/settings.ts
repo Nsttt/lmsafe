@@ -1,4 +1,4 @@
-import type { Settings } from "@hf-cloner/shared";
+import type { Settings } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import deleteSetting from "../db/queries/delete_setting.sql";
 import getSetting from "../db/queries/get_setting.sql";

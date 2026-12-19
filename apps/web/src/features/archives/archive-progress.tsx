@@ -1,4 +1,4 @@
-import { type Archive, formatBytes, type Job } from "@hf-cloner/shared";
+import { type Archive, formatBytes, type Job } from "@lmsafe/shared";
 import { Progress } from "@/components/ui/misc.tsx";
 import { pct } from "@/lib/utils.ts";
 import { jobKind, progressTone } from "../jobs/job-meta.tsx";

@@ -16,7 +16,7 @@ import {
   modalityLabel,
   sizeCategoryLabel,
   taskLabel,
-} from "@hf-cloner/shared";
+} from "@lmsafe/shared";
 import { Link } from "@tanstack/react-router";
 import { Download, Heart, Lock } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";

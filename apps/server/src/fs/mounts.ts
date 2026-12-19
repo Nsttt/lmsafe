@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { Filesystem } from "@hf-cloner/shared";
+import type { Filesystem } from "@lmsafe/shared";
 
 /**
  * local    a disk this machine owns (ext4, xfs, btrfs, zfs, apfs, overlay, …)

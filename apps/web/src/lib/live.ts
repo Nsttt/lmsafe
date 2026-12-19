@@ -1,4 +1,4 @@
-import type { INVALIDATE_KEYS, InvalidateEvent, JobsEvent } from "@hf-cloner/shared";
+import type { INVALIDATE_KEYS, InvalidateEvent, JobsEvent } from "@lmsafe/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { applyJobsSnapshot, qk } from "./queries.ts";
