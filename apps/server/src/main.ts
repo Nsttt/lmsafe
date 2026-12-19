@@ -8,6 +8,7 @@
 import Fastify from "fastify";
 import { loadConfig } from "./config.ts";
 import { createContext, startMaintenance } from "./context.ts";
+import { DatabaseLockedError } from "./db/index.ts";
 import { buildApp } from "./http/app.ts";
 import { VERSION } from "./version.ts";
 
@@ -28,7 +29,14 @@ if (config.host !== "127.0.0.1" && config.host !== "localhost" && !config.public
   logger.warn("listening on a public interface without HFC_PUBLIC_URL; serve it behind HTTPS");
 }
 
-const ctx = await createContext(config, logger);
+let ctx: Awaited<ReturnType<typeof createContext>>;
+try {
+  ctx = await createContext(config, logger);
+} catch (err) {
+  // A locked database or an unwritable home is an operator problem: say so plainly.
+  logger.fatal(err instanceof DatabaseLockedError ? err.message : err, "could not start");
+  process.exit(1);
+}
 const app = await buildApp(ctx, { logger });
 ctx.manager.start();
 const stopMaintenance = startMaintenance(ctx);

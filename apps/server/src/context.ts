@@ -12,8 +12,9 @@ import { LoginThrottle } from "./auth/local.ts";
 import { OidcProvider } from "./auth/oidc.ts";
 import { SessionStore } from "./auth/sessions.ts";
 import type { Config } from "./config.ts";
-import { type Db, openDatabase } from "./db/index.ts";
+import { type Db, type DbStorage, openDatabase } from "./db/index.ts";
 import { Events, type Log } from "./events.ts";
+import { fsLabel } from "./fs/mounts.ts";
 import { TtlCache } from "./hub/cache.ts";
 import { HubClient } from "./hub/client.ts";
 import { JobManager } from "./jobs/manager.ts";
@@ -26,6 +27,8 @@ import { VERSION } from "./version.ts";
 export interface AppContext {
   config: Config;
   db: Db;
+  /** Where the database lives and how it was opened (journal, locking, warnings). */
+  dbStorage: DbStorage;
   log: Log;
   events: Events;
   settings: SettingsService;
@@ -52,7 +55,20 @@ export async function createContext(
   log: Log,
   options: { fetch?: typeof fetch } = {},
 ): Promise<AppContext> {
-  const { db, applied } = await openDatabase(config.dbPath);
+  const { db, applied, storage } = await openDatabase(config.dbPath, {
+    journal: config.dbJournal,
+  });
+  log.info(
+    {
+      path: storage.path,
+      filesystem: fsLabel(storage.fs),
+      kind: storage.fs.kind,
+      journal: storage.journal,
+      exclusive: storage.exclusive,
+    },
+    "database opened",
+  );
+  for (const warning of storage.warnings) log.warn(warning);
   if (applied.length) log.info({ migrations: applied }, "database migrated");
 
   const events = new Events();
@@ -97,6 +113,7 @@ export async function createContext(
   return {
     config,
     db,
+    dbStorage: storage,
     log,
     events,
     settings,

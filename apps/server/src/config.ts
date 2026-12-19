@@ -36,6 +36,11 @@ const Env = z.object({
   HFC_PORT: int(7860, 1),
   HFC_HOME: z.string().optional(),
   HFC_ARCHIVE_DIR: z.string().optional(),
+  /**
+   * SQLite journal: "auto" picks WAL on local disks and a rollback journal with an
+   * exclusive lock on NFS/SMB/FUSE shares. "wal" or "delete" force one.
+   */
+  HFC_DB_JOURNAL: z.enum(["auto", "wal", "delete"]).default("auto"),
   HFC_WEB_DIR: z.string().optional(),
   /** Public URL the app is reached at, e.g. https://models.example.com. Required for OIDC. */
   HFC_PUBLIC_URL: z.url().optional(),
@@ -111,6 +116,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     port: e.HFC_PORT,
     home,
     dbPath: join(home, "hf-cloner.db"),
+    dbJournal: e.HFC_DB_JOURNAL,
     archiveDir,
     webDir: isAbsolute(webDir) ? webDir : resolve(webDir),
     publicUrl,
