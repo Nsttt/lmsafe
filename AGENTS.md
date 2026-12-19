@@ -24,4 +24,5 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
   path (stage in `.hfc/parts`, rename when complete). `.hfc.json` is the source of truth; the
   `archives` table is a cache rebuilt by store import.
 - **Security:** mutating requests need `X-HFC-Request: 1`; keep new routes behind the auth hook
-  unless deliberately listed in `PUBLIC_ROUTES`.
+  unless deliberately listed in `PUBLIC_ROUTES`. A new route that calls the Hub belongs in
+  `HUB_ROUTES` (428 `hf_token_required` until a token is configured).

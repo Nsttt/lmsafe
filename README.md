@@ -61,6 +61,16 @@ with TLS and route your domain to it. For more disks, mount them into the contai
 The image is about 115 MB (Node 26 slim, non-root user) and has a healthcheck. It shuts down
 gracefully: running downloads are parked and resume on the next start.
 
+### First run: connect Hugging Face
+
+LMSafe browses and downloads through a Hugging Face access token, and it requires one. After the
+first sign-in, a setup screen asks for a token (a **Read** token from
+[huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) is enough). LMSafe checks
+it with the Hub before saving, then stores it on the server, so it is asked for once and never
+again. You can replace or remove it later in Settings. To skip the screen entirely, set
+`HF_TOKEN` in `.env` instead. Until a token is configured, every Hub-facing API endpoint answers
+`428` with the code `hf_token_required`.
+
 ### Sign-in with OpenID Connect
 
 hf-cloner is an OpenID Connect client, so it works with any compliant identity provider. In
@@ -107,20 +117,20 @@ or export them first.
 
 All configuration is environment variables. `.env.example` documents every one; the main ones:
 
-| Variable                                                          | Default                            | Purpose                                                               |
-| ----------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS. |
-| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                         |
-| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                    |
-| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                           |
-| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                           |
-| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                |
-| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                |
-| `HF_TOKEN`                                                        | —                                  | Hub token for gated or private models (can also be set in Settings).  |
-| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                            |
-| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                  |
-| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.              |
-| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                               |
+| Variable                                                          | Default                            | Purpose                                                                                           |
+| ----------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS.                             |
+| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                                                     |
+| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                                                |
+| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                                                       |
+| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                                                       |
+| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                                            |
+| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                                            |
+| `HF_TOKEN`                                                        | —                                  | Hugging Face token. Required: set it here or enter it on the first-run setup screen (which wins). |
+| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                                                        |
+| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                                              |
+| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.                                          |
+| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                                                           |
 
 ## How it works
 
