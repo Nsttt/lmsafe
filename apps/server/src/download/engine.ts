@@ -21,7 +21,7 @@ import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { atomicWrite } from "../fs/util.ts";
+import { atomicWrite, syncDir } from "../fs/util.ts";
 import { chunk, type Range, RangeSet } from "./range-set.ts";
 
 export interface TransferFile {
@@ -151,7 +151,8 @@ class FileState {
         size: this.file.size,
         ranges,
       };
-      await atomicWrite(this.sidecarPath, JSON.stringify(body));
+      // Losing the sidecar only means re-fetching; skip its own fsyncs (checkpoints are frequent).
+      await atomicWrite(this.sidecarPath, JSON.stringify(body), { durable: false });
     });
     return this.#flushing;
   }
@@ -213,6 +214,7 @@ export async function transferFiles(
     await state.close();
     await mkdir(dirname(state.file.dest), { recursive: true });
     await rename(state.file.part, state.file.dest);
+    await syncDir(dirname(state.file.dest));
     await rm(state.sidecarPath, { force: true });
     cb.onFileDone?.(state.file.rel);
   };

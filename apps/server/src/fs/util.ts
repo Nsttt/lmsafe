@@ -1,19 +1,111 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readdir, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, rmdir, stat, statfs } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 
-/** Write a file atomically: temp file + rename, so a crash never leaves it torn. */
-export async function atomicWrite(path: string, data: string): Promise<void> {
+/**
+ * Write a file atomically: temp file, fsync, rename. The fsync matters on NAS
+ * shares and on filesystems without ext4's rename heuristics: without it a power
+ * cut can leave the renamed file empty. `durable: false` skips the syncs for
+ * frequently rewritten files whose loss only costs work, never data.
+ */
+export async function atomicWrite(
+  path: string,
+  data: string,
+  { durable = true }: { durable?: boolean } = {},
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {
-    await writeFile(tmp, data, "utf8");
+    const handle = await open(tmp, "w");
+    try {
+      await handle.writeFile(data, "utf8");
+      if (durable) await handle.datasync();
+    } finally {
+      await handle.close();
+    }
     await rename(tmp, path);
+    if (durable) await syncDir(dirname(path));
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
   }
+}
+
+/**
+ * fsync a directory so a rename in it is durable. Best effort: SMB, 9p, exFAT
+ * and Windows refuse to open or sync directories, and the rename still stands.
+ */
+export async function syncDir(dir: string): Promise<void> {
+  try {
+    const handle = await open(dir, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // not supported on this filesystem
+  }
+}
+
+/** Marker a `withTimeout` call resolves to when the operation didn't finish in time. */
+export const TIMED_OUT: unique symbol = Symbol("timed out");
+
+/**
+ * Race `promise` against a timer. A hard-mounted NFS share whose server is gone
+ * blocks filesystem calls indefinitely; probes use this so one dead store shows
+ * as unreachable instead of hanging every page that lists stores.
+ */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<T | typeof TIMED_OUT> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((r) => {
+    timer = setTimeout(() => r(TIMED_OUT), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Names that filesystems and NASes create on their own: NFS silly-renames of
+ * open files (.nfsXXXX), FUSE/SMB equivalents, Synology/QNAP thumbnail and
+ * recycle folders, snapshot directories, Windows and macOS volume metadata.
+ * Never part of an archive; never worth walking into (a .snapshot tree can hold
+ * every archive several times over).
+ */
+const SYSTEM_NAMES = new Set([
+  "@eaDir",
+  "@Recycle",
+  "@Recently-Snapshot",
+  "#recycle",
+  "#snapshot",
+  ".snapshot",
+  ".snapshots",
+  ".zfs",
+  ".@__thumb",
+  "$RECYCLE.BIN",
+  "System Volume Information",
+  "lost+found",
+  ".Trashes",
+  ".Spotlight-V100",
+  ".fseventsd",
+  ".TemporaryItems",
+]);
+
+export function isFilesystemNoise(name: string): boolean {
+  return (
+    SYSTEM_NAMES.has(name) ||
+    name.startsWith(".nfs") ||
+    name.startsWith(".fuse_hidden") ||
+    name.startsWith(".smbdelete") ||
+    name.startsWith(".Trash-")
+  );
 }
 
 export async function exists(path: string): Promise<boolean> {
@@ -95,7 +187,10 @@ export async function hashFile(
   return hash.digest("hex");
 }
 
-/** Recursively list files under `dir` (relative, "/"-separated), skipping `skip(name)` entries. */
+/**
+ * Recursively list files under `dir` (relative, "/"-separated), skipping
+ * filesystem noise (see `isFilesystemNoise`) and `skip(name)` entries.
+ */
 export async function walkFiles(
   dir: string,
   skip: (name: string, rel: string) => boolean = () => false,
@@ -110,7 +205,7 @@ export async function walkFiles(
     }
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (skip(e.name, childRel)) continue;
+      if (isFilesystemNoise(e.name) || skip(e.name, childRel)) continue;
       const childAbs = join(abs, e.name);
       if (e.isDirectory()) await visit(childAbs, childRel);
       else if (e.isFile()) {

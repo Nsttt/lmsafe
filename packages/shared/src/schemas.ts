@@ -79,6 +79,19 @@ export const Job = z.object({
 });
 export type Job = z.infer<typeof Job>;
 
+/** The filesystem a store or the database lives on, as the server detected it. */
+export const Filesystem = z.object({
+  /** local disk, network share (NFS, SMB, …), FUSE mount, or undetectable. */
+  kind: z.enum(["local", "network", "fuse", "unknown"]),
+  /** "nfs4", "cifs", "ext4", "fuse.rclone", … */
+  type: z.string().nullable(),
+  /** "nas:/volume1/models", "//nas/share" (network and FUSE mounts only). */
+  source: z.string().nullable(),
+  /** Mount settings that put data at risk or will make downloads fail. */
+  warnings: z.array(z.string()),
+});
+export type Filesystem = z.infer<typeof Filesystem>;
+
 export const Store = z.object({
   id: z.string(),
   name: z.string(),
@@ -92,6 +105,9 @@ export const Store = z.object({
   freeBytes: z.number().nullable(),
   diskBytes: z.number().nullable(),
   writable: z.boolean(),
+  /** False when the path didn't answer in time (an unreachable NAS on a hard mount). */
+  reachable: z.boolean(),
+  filesystem: Filesystem,
 });
 export type Store = z.infer<typeof Store>;
 
@@ -358,6 +374,14 @@ export const Settings = z.object({
     connections: z.number(),
     updateCheckHours: z.number(),
     hfEndpoint: z.string(),
+  }),
+  database: z.object({
+    path: z.string(),
+    filesystem: Filesystem,
+    /** "wal" on local disks; "delete" (rollback journal) on shared filesystems. */
+    journal: z.enum(["wal", "delete"]),
+    /** Held exclusively by this process (no other process can open it). */
+    exclusive: z.boolean(),
   }),
 });
 export type Settings = z.infer<typeof Settings>;

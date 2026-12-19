@@ -13,6 +13,7 @@
  *
  * The work itself is done by injected runners (see runners.ts).
  */
+
 import type { Job as ApiJob, JobType } from "@hf-cloner/shared";
 import { FINISHED_JOB_STATUSES } from "@hf-cloner/shared";
 import type { Db } from "../db/index.ts";
@@ -24,6 +25,7 @@ import listUnfinishedJobs from "../db/queries/list_unfinished_jobs.sql";
 import pruneFinishedJobs from "../db/queries/prune_finished_jobs.sql";
 import upsertJob from "../db/queries/upsert_job.sql";
 import type { Events, Log } from "../events.ts";
+import { describeError } from "../fs/errors.ts";
 import { Job, type JobInit, type StopIntent } from "./job.ts";
 
 export type Runner = (job: Job, signal: AbortSignal) => Promise<void>;
@@ -355,7 +357,7 @@ export class JobManager {
           if (job.status === "cancelled") job.finishedAt = nowIso();
         } else {
           job.status = "error";
-          job.error = err instanceof Error ? err.message : String(err);
+          job.error = describeError(err);
           job.finishedAt = nowIso();
           this.#o.log.warn({ job: job.id, repo: job.repoId, err: job.error }, "job failed");
         }

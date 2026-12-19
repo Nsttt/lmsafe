@@ -9,12 +9,12 @@
  * Partial downloads live under `.hfc/parts/` and are renamed into place only
  * when complete, so the model directory never contains a truncated file.
  */
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { isSafeRepoPath, isValidRepoId } from "@hf-cloner/shared";
 import { z } from "zod";
 import type { RepoFile, RepoInfo } from "../hub/client.ts";
-import { atomicWrite } from "./util.ts";
+import { atomicWrite, exists, isFilesystemNoise } from "./util.ts";
 
 export const META_NAME = ".hfc.json";
 export const INTERNAL_DIR = ".hfc";
@@ -156,4 +156,35 @@ export async function dirState(dir: string, meta: ArchiveMeta): Promise<DirState
     totalBytes: totalSize(meta),
     complete: nFiles > 0 && nDownloaded === nFiles,
   };
+}
+
+/**
+ * Directories under a store that hold an archive (a `.hfc.json`). Archives sit
+ * at <owner>/<name>, datasets/<owner>/<name> or, for legacy ids, <name>, so the
+ * scan goes at most three levels deep and never walks into an archive's own
+ * files: on a NAS share, listing every file of every dataset takes minutes.
+ * Hidden and NAS-managed folders (.hfc, @eaDir, #recycle, .snapshot) are skipped.
+ */
+export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<string[]> {
+  const found: string[] = [];
+  async function visit(dir: string, depth: number) {
+    if (depth > 0 && (await exists(join(dir, META_NAME)))) {
+      found.push(dir);
+      return;
+    }
+    if (depth === maxDepth) return;
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      // Repo id segments never start with "." (see isValidRepoId).
+      if (!e.isDirectory() || e.name.startsWith(".") || isFilesystemNoise(e.name)) continue;
+      await visit(join(dir, e.name), depth + 1);
+    }
+  }
+  await visit(storePath, 0);
+  return found;
 }

@@ -3,7 +3,6 @@
  * verification/repair, moves, deletion and store import.
  */
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import type {
   Job as ApiJob,
   Archive,
@@ -28,17 +27,16 @@ import {
   buildMeta,
   dirState,
   filePath,
-  INTERNAL_DIR,
+  findArchiveDirs,
   isFileDone,
   isFilePresent,
-  META_NAME,
   modelDir,
   partPath,
   readMeta,
   totalSize,
   writeMeta,
 } from "../fs/archive-dir.ts";
-import { checkWritable, diskSpace, pruneEmptyDirs, walkFiles } from "../fs/util.ts";
+import { pruneEmptyDirs, walkFiles } from "../fs/util.ts";
 import type { HubClient, RepoInfo } from "../hub/client.ts";
 import type { Job } from "../jobs/job.ts";
 import type { JobManager } from "../jobs/manager.ts";
@@ -84,7 +82,7 @@ export class ArchiveService {
 
   /** Throw unless `store` can hold `required` more bytes on top of what's already queued for it. */
   async #ensureSpace(store: StoreRecord, required: number, excludeJobId?: string): Promise<void> {
-    const space = await diskSpace(store.path);
+    const space = await this.#d.stores.space(store);
     if (!space) return;
     const pending = this.#m.pendingBytes(store.id, excludeJobId);
     if (required + pending > space.free) {
@@ -196,9 +194,7 @@ export class ArchiveService {
     } else {
       store = req.storeId ? this.#d.stores.require(req.storeId) : this.#d.stores.default();
     }
-    await checkWritable(store.path).catch((err: Error) => {
-      throw new AppError(400, `Store "${store.name}" is not writable: ${err.message}`);
-    });
+    await this.#d.stores.assertWritable(store);
 
     const dir = modelDir(store.path, repoId);
     const prev = await readMeta(dir);
@@ -475,9 +471,7 @@ export class ArchiveService {
         throw new AppError(409, `A ${j.type} job is already active for this model`);
     }
     const dest = this.#d.stores.require(storeId);
-    await checkWritable(dest.path).catch((err: Error) => {
-      throw new AppError(400, `Store "${dest.name}" is not writable: ${err.message}`);
-    });
+    await this.#d.stores.assertWritable(dest);
     const size = (await walkFiles(rec.path)).reduce((n, f) => n + f.size, 0);
     await this.#ensureSpace(dest, size);
     return this.#m.enqueue({
@@ -563,15 +557,10 @@ export class ArchiveService {
   /** Rebuild the archive cache for a store by scanning its `.hfc.json` files. */
   async importStore(storeId: string): Promise<{ imported: number; skipped: number }> {
     const store = this.#d.stores.require(storeId);
-    const metas = await walkFiles(
-      store.path,
-      (name) => name === INTERNAL_DIR || name === "node_modules",
-    );
+    await this.#d.stores.space(store); // fails fast with a clear message if the share is gone
     let imported = 0;
     let skipped = 0;
-    for (const f of metas) {
-      if (!(f.rel === META_NAME || f.rel.endsWith(`/${META_NAME}`))) continue;
-      const dir = join(store.path, ...f.rel.split("/").slice(0, -1));
+    for (const dir of await findArchiveDirs(store.path)) {
       const meta = await readMeta(dir);
       if (!meta || dir !== modelDir(store.path, meta.repoId)) {
         skipped++;

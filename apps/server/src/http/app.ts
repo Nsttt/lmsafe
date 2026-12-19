@@ -40,6 +40,8 @@ import { safeReturnTo } from "../auth/oidc.ts";
 import { SESSION_COOKIE, type Session } from "../auth/sessions.ts";
 import type { AppContext } from "../context.ts";
 import { UnsafePathError } from "../fs/archive-dir.ts";
+import { describeError } from "../fs/errors.ts";
+import { toApiFilesystem } from "../fs/mounts.ts";
 import { HubError } from "../hub/client.ts";
 import { JobConflictError } from "../jobs/manager.ts";
 import { AppError } from "../services/errors.ts";
@@ -222,9 +224,14 @@ export async function buildApp(
     if (err instanceof HubError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof JobConflictError) return reply.code(409).send({ error: err.message });
     if (err instanceof UnsafePathError) return reply.code(400).send({ error: err.message });
-    const e = err as { statusCode?: number; message?: string };
+    const e = err as { statusCode?: number; message?: string; path?: unknown; code?: unknown };
     if (e.statusCode && e.statusCode < 500) {
       return reply.code(e.statusCode).send({ error: e.message ?? "Bad request" });
+    }
+    // A filesystem error (permissions, a full or vanished share): say what happened.
+    if (typeof e.path === "string" && typeof e.code === "string") {
+      req.log.warn({ err }, "filesystem error");
+      return reply.code(500).send({ error: describeError(err) });
     }
     req.log.error({ err }, "unhandled error");
     return reply.code(500).send({ error: "Internal server error" });
@@ -344,6 +351,12 @@ async function settingsView(ctx: AppContext): Promise<Settings> {
       connections: ctx.config.engine.connections,
       updateCheckHours: ctx.config.engine.updateCheckHours,
       hfEndpoint: ctx.config.hf.endpoint,
+    },
+    database: {
+      path: ctx.dbStorage.path,
+      filesystem: toApiFilesystem(ctx.dbStorage.fs, ctx.dbStorage.warnings),
+      journal: ctx.dbStorage.journal,
+      exclusive: ctx.dbStorage.exclusive,
     },
   };
 }

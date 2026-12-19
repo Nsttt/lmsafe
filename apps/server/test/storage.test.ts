@@ -1,0 +1,238 @@
+/**
+ * Storage on the filesystems people actually use: local disks, NFS and SMB
+ * shares from a NAS, FUSE mounts, Docker Desktop bind mounts.
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Settings, Store } from "@hf-cloner/shared";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  chooseJournal,
+  DatabaseLockedError,
+  openDatabase,
+  storageWarnings,
+} from "../src/db/index.ts";
+import { findArchiveDirs } from "../src/fs/archive-dir.ts";
+import { describeError } from "../src/fs/errors.ts";
+import {
+  classify,
+  describeMount,
+  type FsInfo,
+  findMount,
+  parseMountinfo,
+  parseMountOutput,
+} from "../src/fs/mounts.ts";
+import { TIMED_OUT, walkFiles, withTimeout } from "../src/fs/util.ts";
+import { shared } from "../src/services/stores.ts";
+import { createHarness } from "./harness.ts";
+
+const MOUNTINFO = [
+  "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw",
+  "40 22 0:45 / /mnt/nas rw,relatime shared:20 - nfs4 nas.lan:/volume1/models rw,vers=4.1,hard,proto=tcp,local_lock=none,addr=10.20.0.5",
+  "41 22 0:46 / /mnt/old rw,relatime - nfs nas.lan:/volume2 rw,vers=3,soft,nolock,proto=tcp",
+  "42 22 0:47 / /mnt/smb rw,relatime - cifs //nas/share rw,vers=3.1.1,nobrl,uid=1000",
+  "43 22 0:48 / /mnt/My\\040Drive rw,nosuid - fuse.rclone gdrive: rw,user_id=1000",
+  "44 40 0:49 / /mnt/nas/ro rw - ext4 /dev/sdb1 ro",
+].join("\n");
+
+const local = describeMount({ mountPoint: "/", fsType: "ext4", source: "/dev/sda1", options: [] });
+const nfs = (options: string[] = ["hard"]): FsInfo =>
+  describeMount({ mountPoint: "/mnt/nas", fsType: "nfs4", source: "nas:/v", options });
+
+describe("mount detection", () => {
+  const entries = parseMountinfo(MOUNTINFO);
+
+  it("reads Linux mountinfo, including escaped spaces and FUSE types", () => {
+    expect(entries).toHaveLength(6);
+    expect(entries[4]).toMatchObject({ mountPoint: "/mnt/My Drive", fsType: "fuse.rclone" });
+  });
+
+  it("finds the most specific mount for a path", () => {
+    expect(findMount(entries, "/mnt/nas/Qwen/Qwen3-8B")?.fsType).toBe("nfs4");
+    expect(findMount(entries, "/mnt/nas/ro/x")?.fsType).toBe("ext4");
+    expect(findMount(entries, "/mnt/nasty")?.mountPoint).toBe("/"); // not a prefix match
+    expect(findMount(entries, "/home/me")?.mountPoint).toBe("/");
+  });
+
+  it("classifies filesystems and reads risky mount options", () => {
+    expect(classify("ext4")).toBe("local");
+    expect(classify("zfs")).toBe("local");
+    expect(classify("overlay")).toBe("local");
+    expect(classify("nfs4")).toBe("network");
+    expect(classify("cifs")).toBe("network");
+    expect(classify("virtiofs")).toBe("network"); // Docker Desktop on macOS
+    expect(classify("fuse.mergerfs")).toBe("fuse");
+    expect(classify("fuseblk")).toBe("fuse");
+
+    const hard = describeMount(findMount(entries, "/mnt/nas/x"));
+    expect(hard).toMatchObject({ kind: "network", softMount: false, localLocks: false });
+    const old = describeMount(findMount(entries, "/mnt/old/x"));
+    expect(old).toMatchObject({ kind: "network", softMount: true, localLocks: true });
+    const smb = describeMount(findMount(entries, "/mnt/smb/x"));
+    expect(smb).toMatchObject({ kind: "network", localLocks: true });
+    expect(describeMount(null).kind).toBe("unknown");
+  });
+
+  it("reads macOS mount output", () => {
+    const mac = parseMountOutput(
+      [
+        "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+        "//me@nas._smb._tcp.local/models on /Volumes/models (smbfs, nodev, nosuid, mounted by me)",
+        "nas:/volume1/models on /Volumes/nfs (nfs, nodev, nosuid, soft)",
+      ].join("\n"),
+    );
+    expect(describeMount(findMount(mac, "/Volumes/models/a")).kind).toBe("network");
+    expect(describeMount(findMount(mac, "/Volumes/nfs/a")).softMount).toBe(true);
+    expect(describeMount(findMount(mac, "/Users/me")).kind).toBe("local");
+  });
+});
+
+describe("database on shared filesystems", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "hfc-db-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("uses WAL on local disks and an exclusive rollback journal on shares", () => {
+    expect(chooseJournal(local)).toEqual({ journal: "wal", exclusive: false });
+    expect(chooseJournal(nfs())).toEqual({ journal: "delete", exclusive: true });
+    const fuse = describeMount({
+      mountPoint: "/m",
+      fsType: "fuse.sshfs",
+      source: "h:",
+      options: [],
+    });
+    expect(chooseJournal(fuse)).toEqual({ journal: "delete", exclusive: true });
+    // Forcing WAL onto a share still keeps the WAL index out of shared memory.
+    expect(chooseJournal(nfs(), "wal")).toEqual({ journal: "wal", exclusive: true });
+    expect(chooseJournal(local, "delete")).toEqual({ journal: "delete", exclusive: true });
+  });
+
+  it("warns about soft mounts and locks that never reach the NAS", () => {
+    expect(storageWarnings(nfs(), "delete")).toEqual([]);
+    const warnings = storageWarnings(nfs(["soft", "nolock"]), "delete");
+    expect(warnings.join(" ")).toMatch(/soft NFS mount/);
+    expect(warnings.join(" ")).toMatch(/two machines/);
+    expect(storageWarnings(nfs(), "wal").join(" ")).toMatch(/only safe for a single process/);
+  });
+
+  it("holds an exclusive lock so a second instance can't open the database", async () => {
+    const path = join(dir, "hf-cloner.db");
+    const first = await openDatabase(path, { journal: "delete", busyTimeoutMs: 50 });
+    const mode = first.db.prepare("pragma journal_mode").get() as { journal_mode: string };
+    expect(mode.journal_mode).toBe("delete");
+    expect(first.storage).toMatchObject({ journal: "delete", exclusive: true });
+
+    await expect(openDatabase(path, { journal: "delete", busyTimeoutMs: 50 })).rejects.toThrow(
+      DatabaseLockedError,
+    );
+    first.db.close();
+    const again = await openDatabase(path, { journal: "delete", busyTimeoutMs: 50 });
+    again.db.close();
+  });
+
+  it("converts an existing WAL database when it moves onto a share", async () => {
+    const path = join(dir, "hf-cloner.db");
+    const wal = await openDatabase(path, { journal: "wal" });
+    wal.db.exec("insert into settings (key, value) values ('k', 'v')");
+    wal.db.close();
+    const moved = await openDatabase(path, { journal: "delete", busyTimeoutMs: 50 });
+    const row = moved.db.prepare("select value from settings where key = 'k'").get() as {
+      value: string;
+    };
+    expect(row.value).toBe("v");
+    moved.db.close();
+  });
+});
+
+describe("store filesystems", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "hfc-store-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("explains filesystem errors in operator terms", () => {
+    const err = (code: string, syscall = "open") =>
+      Object.assign(new Error(`${code}: boom`), { code, syscall, path: "/models/a.bin" });
+    expect(describeError(err("EACCES"))).toMatch(/runs as uid \d+, gid \d+/);
+    expect(describeError(err("EFBIG"))).toMatch(/FAT32/);
+    expect(describeError(err("EINVAL"))).toMatch(/SMB and exFAT/);
+    expect(describeError(err("ESTALE"))).toMatch(/Stale NFS file handle/);
+    expect(describeError(err("EINVAL", "read"))).toBe("EINVAL: boom");
+    // Not a filesystem error: left alone.
+    expect(describeError(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))).toBe(
+      "socket hang up",
+    );
+  });
+
+  it("gives up on probes that never answer", async () => {
+    expect(await withTimeout(new Promise(() => {}), 10)).toBe(TIMED_OUT);
+    expect(await withTimeout(Promise.resolve(1), 1000)).toBe(1);
+  });
+
+  it("never stacks probes on a share that stopped answering", async () => {
+    let started = 0;
+    let release: (v: string) => void = () => {};
+    const hang = () => {
+      started++;
+      return new Promise<string>((r) => {
+        release = r;
+      });
+    };
+    // Two store listings while the NAS is gone: one stuck call, not two.
+    expect(await withTimeout(shared("space:/mnt/nas", hang), 10)).toBe(TIMED_OUT);
+    expect(await withTimeout(shared("space:/mnt/nas", hang), 10)).toBe(TIMED_OUT);
+    expect(started).toBe(1);
+    release("back");
+    expect(await shared("space:/mnt/nas", hang)).toBe("back");
+    // Once it settles, the next listing probes afresh.
+    const next = shared("space:/mnt/nas", async () => "fresh");
+    expect(await next).toBe("fresh");
+  });
+
+  it("finds archives without walking their files or the NAS's own folders", async () => {
+    const touch = async (rel: string) => {
+      await mkdir(join(dir, rel, ".."), { recursive: true });
+      await writeFile(join(dir, rel), "{}");
+    };
+    await touch("Qwen/Qwen3-8B/.hfc.json");
+    await touch("Qwen/Qwen3-8B/sub/nested/.hfc.json"); // inside an archive: not a second one
+    await touch("datasets/acme/corpus/.hfc.json");
+    await touch("gpt2/.hfc.json"); // legacy single-segment id
+    await touch("#recycle/Qwen/Old/.hfc.json");
+    await touch("@eaDir/Qwen/.hfc.json");
+    await touch(".snapshot/daily/Qwen/Qwen3-8B/.hfc.json");
+    await touch("Qwen/Qwen3-8B/.nfs000000001234");
+
+    const found = (await findArchiveDirs(dir)).map((d) => d.slice(dir.length + 1)).sort();
+    expect(found).toEqual(["Qwen/Qwen3-8B", "datasets/acme/corpus", "gpt2"]);
+
+    const files = (await walkFiles(join(dir, "Qwen", "Qwen3-8B"))).map((f) => f.rel).sort();
+    expect(files).toEqual([".hfc.json", "sub/nested/.hfc.json"]); // .nfs silly-rename skipped
+  });
+
+  it("reports where the database and each store live", async () => {
+    const h = await createHarness({});
+    try {
+      await h.login();
+      const settings = (await h.api<Settings>("GET", "/api/settings")).body;
+      const shared = ["network", "fuse"].includes(settings.database.filesystem.kind);
+      expect(settings.database).toMatchObject({
+        journal: shared ? "delete" : "wal",
+        exclusive: shared,
+      });
+      const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+      expect(stores[0]).toMatchObject({ reachable: true, writable: true });
+      expect(stores[0]?.filesystem.kind).toBeTypeOf("string");
+    } finally {
+      await h.close();
+    }
+  });
+});

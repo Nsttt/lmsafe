@@ -28,7 +28,7 @@ import {
   verifyStatePath,
   writeMeta,
 } from "../fs/archive-dir.ts";
-import { atomicWrite, exists, hashFile, pruneEmptyDirs, walkFiles } from "../fs/util.ts";
+import { atomicWrite, exists, hashFile, pruneEmptyDirs, syncDir, walkFiles } from "../fs/util.ts";
 import type { HubClient } from "../hub/client.ts";
 import { findArchive, syncArchiveRow } from "../services/archive-rows.ts";
 import type { StoreService } from "../services/stores.ts";
@@ -214,10 +214,13 @@ export function createRunners(deps: RunnerDeps): Runners {
       await pipeline(
         createReadStream(join(src, ...f.rel.split("/"))),
         counter,
-        createWriteStream(tmp),
+        // flush: fsync before close, so the copy is on the destination's disk
+        // before the source is deleted (a move must never lose the only copy).
+        createWriteStream(tmp, { flush: true }),
         { signal },
       );
       await rename(tmp, out);
+      await syncDir(dirname(out));
       job.activeFiles.delete(f.rel);
     }
   }
@@ -241,7 +244,9 @@ export function createRunners(deps: RunnerDeps): Runners {
     const ok = new Set(state.ok);
     const bad = new Set(state.bad);
     const save = () =>
-      atomicWrite(statePath, JSON.stringify({ sha: meta.sha, ok: [...ok], bad: [...bad] }));
+      atomicWrite(statePath, JSON.stringify({ sha: meta.sha, ok: [...ok], bad: [...bad] }), {
+        durable: false,
+      });
 
     const present: ArchiveMeta["files"] = [];
     for (const f of meta.files) if (await isFilePresent(dir, f.path, f.size)) present.push(f);
