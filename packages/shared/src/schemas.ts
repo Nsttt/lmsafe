@@ -1,0 +1,370 @@
+/**
+ * The wire contract between the server, the web app and the browser extension.
+ * Every JSON payload the API returns is described here; the server builds these
+ * shapes and clients rely on them. Fields are camelCase throughout.
+ */
+import { z } from "zod";
+
+export const JOB_TYPES = ["download", "move", "verify"] as const;
+export const JobType = z.enum(JOB_TYPES);
+export type JobType = z.infer<typeof JobType>;
+
+/**
+ * queued    waiting for a slot in its lane
+ * running   holds a slot and is moving bytes
+ * paused    stopped by the user; keeps its partial data and resumes on request
+ * done      finished successfully
+ * error     failed; can be retried (the partial data is kept)
+ * retried   an errored job that was superseded by a retry
+ * cancelled stopped for good by the user
+ */
+export const JOB_STATUSES = [
+  "queued",
+  "running",
+  "paused",
+  "done",
+  "error",
+  "retried",
+  "cancelled",
+] as const;
+export const JobStatus = z.enum(JOB_STATUSES);
+export type JobStatus = z.infer<typeof JobStatus>;
+
+export const ACTIVE_JOB_STATUSES: readonly JobStatus[] = ["queued", "running", "paused"];
+export const FINISHED_JOB_STATUSES: readonly JobStatus[] = [
+  "done",
+  "error",
+  "retried",
+  "cancelled",
+];
+
+/** Why a download job exists; drives the label shown in the UI. */
+export const JobReason = z.enum(["archive", "update", "repair", "add-files"]);
+export type JobReason = z.infer<typeof JobReason>;
+
+export const ActiveFile = z.object({
+  path: z.string(),
+  doneBytes: z.number(),
+  totalBytes: z.number(),
+});
+export type ActiveFile = z.infer<typeof ActiveFile>;
+
+export const Job = z.object({
+  id: z.string(),
+  type: JobType,
+  reason: JobReason.nullable(),
+  status: JobStatus,
+  repoId: z.string(),
+  revision: z.string(),
+  sha: z.string().nullable(),
+  storeId: z.string().nullable(),
+  srcStoreId: z.string().nullable(),
+  totalBytes: z.number(),
+  doneBytes: z.number(),
+  percent: z.number(),
+  /** Smoothed bytes/second while running, else 0. */
+  rate: z.number(),
+  /** Seconds remaining at the current rate, or null when not estimable. */
+  eta: z.number().nullable(),
+  error: z.string().nullable(),
+  /** Number of automatic transient-error retries in the current run. */
+  retries: z.number(),
+  /** Files currently transferring (download) or hashing (verify). */
+  activeFiles: z.array(ActiveFile),
+  retriedBy: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+});
+export type Job = z.infer<typeof Job>;
+
+export const Store = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  isDefault: z.boolean(),
+  createdAt: z.string(),
+  nModels: z.number(),
+  /** Bytes of archived model data in this store. */
+  usedBytes: z.number(),
+  /** Free / total bytes on the filesystem holding the store (null if unreadable). */
+  freeBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+  writable: z.boolean(),
+});
+export type Store = z.infer<typeof Store>;
+
+export const Archive = z.object({
+  repoId: z.string(),
+  revision: z.string(),
+  sha: z.string(),
+  storeId: z.string(),
+  storeName: z.string().nullable(),
+  path: z.string(),
+  /** Sum of the selected files' sizes. */
+  totalBytes: z.number(),
+  /** Bytes of the selected files that are fully on disk. */
+  sizeBytes: z.number(),
+  nFiles: z.number(),
+  nDownloaded: z.number(),
+  complete: z.boolean(),
+  /** True when every file in the repo is selected (a full snapshot). */
+  fullSnapshot: z.boolean(),
+  archivedAt: z.string(),
+  updatedAt: z.string(),
+  lastChecked: z.string().nullable(),
+  remoteSha: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  /** Files that failed the last integrity verification. */
+  badFiles: z.array(z.string()),
+  verifiedAt: z.string().nullable(),
+  pipelineTag: z.string().nullable(),
+  libraryName: z.string().nullable(),
+});
+export type Archive = z.infer<typeof Archive>;
+
+export const HubModel = z.object({
+  id: z.string(),
+  author: z.string().nullable(),
+  downloads: z.number(),
+  likes: z.number(),
+  trendingScore: z.number().nullable(),
+  lastModified: z.string().nullable(),
+  createdAt: z.string().nullable(),
+  pipelineTag: z.string().nullable(),
+  libraryName: z.string().nullable(),
+  /** Total parameter count from safetensors metadata, when the Hub knows it. */
+  parameters: z.number().nullable(),
+  gated: z.boolean(),
+  private: z.boolean(),
+});
+export type HubModel = z.infer<typeof HubModel>;
+
+export const HUB_SORTS = ["trending", "downloads", "likes", "updated", "created"] as const;
+export const HubSort = z.enum(HUB_SORTS);
+export type HubSort = z.infer<typeof HubSort>;
+
+export const HubModelsQuery = z.object({
+  q: z.string().trim().max(200).optional(),
+  /** Pipeline tag, e.g. "text-generation". */
+  task: z.string().trim().max(80).optional(),
+  /** Library, e.g. "transformers", "gguf", "mlx". */
+  library: z.string().trim().max(80).optional(),
+  author: z.string().trim().max(96).optional(),
+  sort: HubSort.default("trending"),
+  /** Opaque cursor from a previous page's `nextCursor`. */
+  cursor: z.string().max(2000).optional(),
+  limit: z.number().int().min(1).max(100).default(30),
+});
+export type HubModelsQuery = z.input<typeof HubModelsQuery>;
+
+export const HubModelsPage = z.object({
+  models: z.array(HubModel),
+  nextCursor: z.string().nullable(),
+});
+export type HubModelsPage = z.infer<typeof HubModelsPage>;
+
+export const HubModelDetail = HubModel.extend({
+  sha: z.string(),
+  tags: z.array(z.string()),
+  license: z.string().nullable(),
+  baseModels: z.array(z.string()),
+  /** Sum of all file sizes at this revision. */
+  totalBytes: z.number(),
+  files: z.array(z.object({ path: z.string(), size: z.number(), lfs: z.boolean() })),
+  /** Model card markdown (README.md) with the YAML front matter stripped. */
+  card: z.string().nullable(),
+  /** Base URL for resolving relative links/images in the card. */
+  cardBaseUrl: z.string(),
+  /** The model's page on the Hub. */
+  hubUrl: z.string(),
+});
+export type HubModelDetail = z.infer<typeof HubModelDetail>;
+
+export const FileEntry = z.object({
+  path: z.string(),
+  size: z.number(),
+  lfs: z.boolean(),
+  /** Fully present on disk in the archive (size matches). */
+  downloaded: z.boolean(),
+  /** Part of an active (queued/running) download. */
+  downloading: z.boolean(),
+  /** Part of the archive's selection. */
+  selected: z.boolean(),
+});
+export type FileEntry = z.infer<typeof FileEntry>;
+
+export const FilesResponse = z.object({
+  repoId: z.string(),
+  revision: z.string(),
+  sha: z.string(),
+  totalBytes: z.number(),
+  archived: z.boolean(),
+  storeId: z.string().nullable(),
+  files: z.array(FileEntry),
+});
+export type FilesResponse = z.infer<typeof FilesResponse>;
+
+/** Compact per-repo state, used by the browser extension on model pages. */
+export const ArchiveStatus = z.object({
+  repoId: z.string(),
+  archived: z.boolean(),
+  complete: z.boolean(),
+  updateAvailable: z.boolean(),
+  sha: z.string().nullable(),
+  sizeBytes: z.number(),
+  totalBytes: z.number(),
+  storeName: z.string().nullable(),
+  job: Job.nullable(),
+});
+export type ArchiveStatus = z.infer<typeof ArchiveStatus>;
+
+export const DiffStatus = z.enum(["unchanged", "changed", "missing", "new", "removed"]);
+export type DiffStatus = z.infer<typeof DiffStatus>;
+
+export const UpdateDiff = z.object({
+  repoId: z.string(),
+  localSha: z.string(),
+  remoteSha: z.string(),
+  fullSnapshot: z.boolean(),
+  files: z.array(
+    z.object({
+      path: z.string(),
+      size: z.number(),
+      status: DiffStatus,
+    }),
+  ),
+});
+export type UpdateDiff = z.infer<typeof UpdateDiff>;
+
+export const UpdateCheck = z.object({
+  repoId: z.string(),
+  localSha: z.string(),
+  remoteSha: z.string(),
+  updateAvailable: z.boolean(),
+});
+export type UpdateCheck = z.infer<typeof UpdateCheck>;
+
+export const AuthMethod = z.enum(["oidc", "local"]);
+export type AuthMethod = z.infer<typeof AuthMethod>;
+
+export const User = z.object({
+  /** OIDC `sub`, or "local" for the break-glass password login. */
+  id: z.string(),
+  name: z.string(),
+  email: z.string().nullable(),
+  method: AuthMethod,
+});
+export type User = z.infer<typeof User>;
+
+export const Me = z.object({
+  authenticated: z.boolean(),
+  user: User.nullable(),
+  /** Which login methods this deployment offers. */
+  auth: z.object({
+    oidc: z.boolean(),
+    /** Button label for the OIDC provider, e.g. "SSO" or the provider's name. */
+    oidcLabel: z.string(),
+    local: z.boolean(),
+  }),
+  version: z.string(),
+});
+export type Me = z.infer<typeof Me>;
+
+export const Settings = z.object({
+  version: z.string(),
+  hfToken: z.object({
+    source: z.enum(["ui", "env", "none"]),
+    /** Masked preview such as "hf_…a1b2", never the full token. */
+    preview: z.string().nullable(),
+    /** Account the token belongs to, when it could be resolved. */
+    user: z.string().nullable(),
+  }),
+  engine: z.object({
+    maxActive: z.number(),
+    maxVerify: z.number(),
+    connections: z.number(),
+    updateCheckHours: z.number(),
+    hfEndpoint: z.string(),
+  }),
+});
+export type Settings = z.infer<typeof Settings>;
+
+export const Summary = z.object({
+  archives: z.number(),
+  completeArchives: z.number(),
+  updatesAvailable: z.number(),
+  storedBytes: z.number(),
+  activeJobs: z.number(),
+  runningJobs: z.number(),
+  rate: z.number(),
+});
+export type Summary = z.infer<typeof Summary>;
+
+// ---------------------------------------------------------------------------
+// Request bodies
+
+const repoIdField = z.string().trim().min(1).max(200);
+
+export const ArchiveRequest = z.object({
+  repoId: repoIdField,
+  revision: z.string().trim().min(1).max(200).optional(),
+  /** Paths to fetch; omitted = the whole repo. */
+  files: z.array(z.string().min(1)).optional(),
+  storeId: z.string().optional(),
+});
+export type ArchiveRequest = z.infer<typeof ArchiveRequest>;
+
+export const RepoRequest = z.object({ repoId: repoIdField });
+export type RepoRequest = z.infer<typeof RepoRequest>;
+
+export const MoveRequest = z.object({ repoId: repoIdField, storeId: z.string().min(1) });
+export type MoveRequest = z.infer<typeof MoveRequest>;
+
+export const UpdateRequest = z.object({
+  repoId: repoIdField,
+  /** "changed": fetch changed + missing files of the current selection; "all": the whole new snapshot. */
+  mode: z.enum(["changed", "all"]),
+});
+export type UpdateRequest = z.infer<typeof UpdateRequest>;
+
+export const FilesChangeRequest = z.object({
+  repoId: repoIdField,
+  paths: z.array(z.string().min(1)).min(1),
+});
+export type FilesChangeRequest = z.infer<typeof FilesChangeRequest>;
+
+export const RepairRequest = z.object({
+  repoId: repoIdField,
+  paths: z.array(z.string().min(1)).optional(),
+});
+export type RepairRequest = z.infer<typeof RepairRequest>;
+
+export const JobFilesRequest = z.object({ files: z.array(z.string().min(1)).min(1) });
+export type JobFilesRequest = z.infer<typeof JobFilesRequest>;
+
+export const StoreCreateRequest = z.object({
+  name: z.string().trim().min(1).max(60),
+  path: z.string().trim().min(1).max(1024),
+});
+export type StoreCreateRequest = z.infer<typeof StoreCreateRequest>;
+
+export const LoginRequest = z.object({ password: z.string().min(1).max(1024) });
+export type LoginRequest = z.infer<typeof LoginRequest>;
+
+export const HfTokenRequest = z.object({ token: z.string().trim().max(512).nullable() });
+export type HfTokenRequest = z.infer<typeof HfTokenRequest>;
+
+// ---------------------------------------------------------------------------
+// Live events (Server-Sent Events on /api/events)
+
+export const JobsEvent = z.object({ jobs: z.array(Job) });
+export type JobsEvent = z.infer<typeof JobsEvent>;
+
+export const INVALIDATE_KEYS = ["archives", "stores", "settings"] as const;
+export const InvalidateEvent = z.object({ keys: z.array(z.enum(INVALIDATE_KEYS)) });
+export type InvalidateEvent = z.infer<typeof InvalidateEvent>;
+
+export const ApiErrorBody = z.object({ error: z.string(), code: z.string().optional() });
+export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
