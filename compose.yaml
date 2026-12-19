@@ -1,15 +1,18 @@
 # LMSafe with Docker Compose.
 #
 #   cp .env.example .env   # then fill in OIDC and the public URL
-#   docker compose up -d --build
+#   docker compose up -d
+#
+# Pulls the published image. Pin a version (ghcr.io/nsttt/lmsafe:0.1.0) for
+# predictable upgrades, or uncomment `build: .` to build from this checkout.
 #
 # Put it behind your reverse proxy (Traefik, Caddy, nginx) with TLS, and point
 # LMSAFE_PUBLIC_URL at the public https URL. Sign-in goes through your OIDC
 # provider; see README.md for the provider setup.
 services:
   lmsafe:
-    build: .
-    image: lmsafe:latest
+    image: ghcr.io/nsttt/lmsafe:latest
+    # build: .
     restart: unless-stopped
     env_file: .env
     environment:

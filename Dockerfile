@@ -5,10 +5,15 @@
 #   docker build -t lmsafe .
 #   docker run -p 7860:7860 -v lmsafe-data:/data --env-file .env lmsafe
 #
+# Published multi-arch images: ghcr.io/nsttt/lmsafe (see .github/workflows/release.yml).
+#
 ARG NODE_VERSION=26
 
 # ---------------------------------------------------------------------- build
-FROM node:${NODE_VERSION}-slim AS build
+# Runs on the builder's own architecture: the output (web assets, a bundled
+# server and pure-JS production dependencies) is the same for every platform,
+# so multi-arch builds don't have to emulate this stage.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-slim AS build
 ENV CI=true
 # Node 25+ no longer ships Corepack, so install the pinned pnpm directly.
 RUN npm install --global pnpm@12.18.0 && pnpm --version
@@ -25,13 +30,19 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 COPY . .
 # The server build migrates a throwaway dev database so reylo can type and
 # compile the SQL; the resulting bundle embeds queries and migrations.
+# --no-optional leaves out reylo's native engine binaries: only its CLI uses
+# them, never the bundled server, and they would be the builder's architecture.
 RUN pnpm --filter @lmsafe/web build \
  && pnpm --filter @lmsafe/server build \
- && pnpm --filter @lmsafe/server deploy --prod /out \
+ && pnpm --filter @lmsafe/server deploy --prod --no-optional /out \
  && cp -r apps/web/dist /out/web
 
 # -------------------------------------------------------------------- runtime
 FROM node:${NODE_VERSION}-slim
+LABEL org.opencontainers.image.title="LMSafe" \
+      org.opencontainers.image.description="Self-hosted safe for Hugging Face models and datasets." \
+      org.opencontainers.image.source="https://github.com/Nsttt/lmsafe" \
+      org.opencontainers.image.licenses="MIT"
 # UV_THREADPOOL_SIZE: Node runs filesystem calls on a small thread pool. A NAS
 # that stops answering on a hard mount pins those threads; a bigger pool keeps
 # the API and the other stores responsive while it is gone.
