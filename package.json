@@ -1,0 +1,25 @@
+{
+  "name": "hf-cloner",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev --filter=@hf-cloner/server --filter=@hf-cloner/web",
+    "dev:ext": "turbo run dev --filter=@hf-cloner/extension",
+    "build": "turbo run build",
+    "start": "pnpm --filter @hf-cloner/server start",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "turbo": "2.11.17",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.output/
+.wxt/
+.turbo/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+.DS_Store
+# local runtime state
+.data/
+apps/server/.data/
