@@ -1,12 +1,15 @@
-import { shortSha } from "@hf-cloner/shared";
-import { Check, Copy, ExternalLink } from "lucide-react";
+import { bareRepoId, repoType, shortSha } from "@hf-cloner/shared";
+import { Check, Copy, Database, ExternalLink } from "lucide-react";
 import type * as React from "react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { cn, hubUrl } from "@/lib/utils.ts";
 import { Tooltip } from "./ui/misc.tsx";
 
-/** A repo id rendered in mono, optionally linking to the Hub. */
+/**
+ * A repo id rendered in mono, optionally linking to the Hub. Datasets show as
+ * owner/name behind a small dataset mark rather than with their "datasets/" prefix.
+ */
 export function RepoId({
   repoId,
   link = false,
@@ -16,15 +19,29 @@ export function RepoId({
   link?: boolean;
   className?: string;
 }) {
-  const slash = repoId.indexOf("/");
-  const owner = slash >= 0 ? repoId.slice(0, slash + 1) : "";
-  const name = slash >= 0 ? repoId.slice(slash + 1) : repoId;
-  const content = (
+  const bare = bareRepoId(repoId);
+  const slash = bare.indexOf("/");
+  const owner = slash >= 0 ? bare.slice(0, slash + 1) : "";
+  const name = slash >= 0 ? bare.slice(slash + 1) : bare;
+  const id = (
     <span className={cn("min-w-0 truncate font-mono text-[13px]", className)} title={repoId}>
       <span className="text-muted-foreground">{owner}</span>
       <span className="font-medium text-foreground">{name}</span>
     </span>
   );
+  const content =
+    repoType(repoId) === "dataset" ? (
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <Database
+          className="size-3.5 shrink-0 text-muted-foreground"
+          role="img"
+          aria-label="Dataset"
+        />
+        {id}
+      </span>
+    ) : (
+      id
+    );
   if (!link) return content;
   return (
     <a

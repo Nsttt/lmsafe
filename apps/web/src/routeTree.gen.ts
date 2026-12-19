@@ -19,6 +19,7 @@ import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppStoresRouteImport } from './routes/_app/stores'
 import { Route as AppArchivesIndexRouteImport } from './routes/_app/archives/index'
 import { Route as AppArchivesSplatRouteImport } from './routes/_app/archives/$'
+import { Route as AppDatasetsOwnerNameRouteImport } from './routes/_app/datasets/$owner.$name'
 import { Route as AppModelsOwnerNameRouteImport } from './routes/_app/models/$owner.$name'
 
 const AppRoute = AppRouteImport.update({
@@ -70,6 +71,11 @@ const AppArchivesSplatRoute = AppArchivesSplatRouteImport.update({
   path: '/archives/$',
   getParentRoute: () => AppRoute,
 } as any)
+const AppDatasetsOwnerNameRoute = AppDatasetsOwnerNameRouteImport.update({
+  id: '/datasets/$owner/$name',
+  path: '/datasets/$owner/$name',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppModelsOwnerNameRoute = AppModelsOwnerNameRouteImport.update({
   id: '/models/$owner/$name',
   path: '/models/$owner/$name',
@@ -86,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/stores': typeof AppStoresRoute
   '/archives/$': typeof AppArchivesSplatRoute
   '/archives/': typeof AppArchivesIndexRoute
+  '/datasets/$owner/$name': typeof AppDatasetsOwnerNameRoute
   '/models/$owner/$name': typeof AppModelsOwnerNameRoute
 }
 export interface FileRoutesByTo {
@@ -98,6 +105,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/archives/$': typeof AppArchivesSplatRoute
   '/archives': typeof AppArchivesIndexRoute
+  '/datasets/$owner/$name': typeof AppDatasetsOwnerNameRoute
   '/models/$owner/$name': typeof AppModelsOwnerNameRoute
 }
 export interface FileRoutesById {
@@ -112,6 +120,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/archives/$': typeof AppArchivesSplatRoute
   '/_app/archives/': typeof AppArchivesIndexRoute
+  '/_app/datasets/$owner/$name': typeof AppDatasetsOwnerNameRoute
   '/_app/models/$owner/$name': typeof AppModelsOwnerNameRoute
 }
 export interface FileRouteTypes {
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/stores'
     | '/archives/$'
     | '/archives/'
+    | '/datasets/$owner/$name'
     | '/models/$owner/$name'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -138,6 +148,7 @@ export interface FileRouteTypes {
     | '/'
     | '/archives/$'
     | '/archives'
+    | '/datasets/$owner/$name'
     | '/models/$owner/$name'
   id:
     | '__root__'
@@ -151,6 +162,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/archives/$'
     | '/_app/archives/'
+    | '/_app/datasets/$owner/$name'
     | '/_app/models/$owner/$name'
   fileRoutesById: FileRoutesById
 }
@@ -232,6 +244,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppArchivesSplatRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/datasets/$owner/$name': {
+      id: '/_app/datasets/$owner/$name'
+      path: '/datasets/$owner/$name'
+      fullPath: '/datasets/$owner/$name'
+      preLoaderRoute: typeof AppDatasetsOwnerNameRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/models/$owner/$name': {
       id: '/_app/models/$owner/$name'
       path: '/models/$owner/$name'
@@ -250,6 +269,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppArchivesSplatRoute: typeof AppArchivesSplatRoute
   AppArchivesIndexRoute: typeof AppArchivesIndexRoute
+  AppDatasetsOwnerNameRoute: typeof AppDatasetsOwnerNameRoute
   AppModelsOwnerNameRoute: typeof AppModelsOwnerNameRoute
 }
 
@@ -261,6 +281,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppArchivesSplatRoute: AppArchivesSplatRoute,
   AppArchivesIndexRoute: AppArchivesIndexRoute,
+  AppDatasetsOwnerNameRoute: AppDatasetsOwnerNameRoute,
   AppModelsOwnerNameRoute: AppModelsOwnerNameRoute,
 }
 

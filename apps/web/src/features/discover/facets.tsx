@@ -1,13 +1,34 @@
-import { LIBRARIES, TASK_GROUPS, taskLabel } from "@hf-cloner/shared";
+import {
+  DATASET_FORMATS,
+  DATASET_MODALITIES,
+  DATASET_SIZES,
+  DATASET_TASKS,
+  type Facet,
+  formatLabel,
+  LIBRARIES,
+  modalityLabel,
+  sizeCategoryLabel,
+  TASK_GROUPS,
+  taskLabel,
+} from "@hf-cloner/shared";
 import {
   AudioLines,
   Blocks,
+  Box,
+  ChartLine,
+  Clapperboard,
+  Database,
   Eye,
+  FileText,
+  Globe,
+  ImageIcon,
   Layers,
   type LucideIcon,
   MessageSquareText,
+  Table,
   X,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
 const GROUP_ICONS: Record<string, LucideIcon> = {
@@ -24,18 +45,74 @@ export function taskIcon(task: string | null | undefined): LucideIcon {
   return (group && GROUP_ICONS[group.label]) ?? Blocks;
 }
 
+const MODALITY_ICONS: Record<string, LucideIcon> = {
+  text: MessageSquareText,
+  image: ImageIcon,
+  audio: AudioLines,
+  video: Clapperboard,
+  tabular: Table,
+  document: FileText,
+  timeseries: ChartLine,
+  "3d": Box,
+  geospatial: Globe,
+};
+
+/** Icon for a dataset modality ("text", "image", …). */
+export function modalityIcon(modality: string | null | undefined): LucideIcon {
+  return (modality && MODALITY_ICONS[modality]) || Database;
+}
+
 /* Catalogue index tabs: ruled chips, active ones in the masthead yellow. */
 const CHIP = "rounded-[4px] border px-2 py-[3px] text-[12.5px] leading-[18px] transition-colors";
 const CHIP_ON = "border-band-muted/50 bg-band font-semibold text-band-foreground";
 const CHIP_OFF =
   "border-border bg-surface text-foreground/85 hover:border-input hover:text-foreground";
 
+/** One row of facet chips. Clicking the active chip clears it. */
+function Chips({
+  items,
+  value,
+  onPick,
+}: {
+  items: Facet[];
+  value: string | undefined;
+  onPick: (id: string | undefined) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((item) => {
+        const active = value === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onPick(active ? undefined : item.id)}
+            className={cn(CHIP, active ? CHIP_ON : CHIP_OFF)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function RailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-3 border-t border-border pt-5 first:border-t-0 first:pt-0">
+      <h2 className="text-[15px] font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
 export interface FacetValue {
   task?: string;
   library?: string;
 }
 
-/** Task groups + library chips. Clicking an active facet clears it. */
+/** Model facets: task groups and libraries. */
 export function FacetRail({
   value,
   onChange,
@@ -57,46 +134,74 @@ export function FacetRail({
                 <Icon className="size-3.5" />
                 {group.label}
               </p>
-              <div className="flex flex-wrap gap-1.5">
-                {group.items.map((item) => {
-                  const active = value.task === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onChange({ ...value, task: active ? undefined : item.id })}
-                      className={cn(CHIP, active ? CHIP_ON : CHIP_OFF)}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <Chips
+                items={group.items}
+                value={value.task}
+                onPick={(task) => onChange({ ...value, task })}
+              />
             </div>
           );
         })}
       </section>
 
-      <section className="grid gap-3 border-t border-border pt-5">
-        <h2 className="text-[15px] font-semibold">Libraries</h2>
-        <div className="flex flex-wrap gap-1.5">
-          {LIBRARIES.map((lib) => {
-            const active = value.library === lib.id;
-            return (
-              <button
-                key={lib.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChange({ ...value, library: active ? undefined : lib.id })}
-                className={cn(CHIP, active ? CHIP_ON : CHIP_OFF)}
-              >
-                {lib.label}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      <RailSection title="Libraries">
+        <Chips
+          items={LIBRARIES}
+          value={value.library}
+          onPick={(library) => onChange({ ...value, library })}
+        />
+      </RailSection>
+    </div>
+  );
+}
+
+export interface DatasetFacetValue {
+  task?: string;
+  modality?: string;
+  size?: string;
+  format?: string;
+}
+
+/** Dataset facets, in the order the Hub offers them: modality, size, format, task. */
+export function DatasetFacetRail({
+  value,
+  onChange,
+  className,
+}: {
+  value: DatasetFacetValue;
+  onChange: (next: DatasetFacetValue) => void;
+  className?: string;
+}) {
+  return (
+    <div className={cn("grid content-start gap-5", className)}>
+      <RailSection title="Modalities">
+        <Chips
+          items={DATASET_MODALITIES}
+          value={value.modality}
+          onPick={(modality) => onChange({ ...value, modality })}
+        />
+      </RailSection>
+      <RailSection title="Size (rows)">
+        <Chips
+          items={DATASET_SIZES}
+          value={value.size}
+          onPick={(size) => onChange({ ...value, size })}
+        />
+      </RailSection>
+      <RailSection title="Format">
+        <Chips
+          items={DATASET_FORMATS}
+          value={value.format}
+          onPick={(format) => onChange({ ...value, format })}
+        />
+      </RailSection>
+      <RailSection title="Tasks">
+        <Chips
+          items={DATASET_TASKS}
+          value={value.task}
+          onPick={(task) => onChange({ ...value, task })}
+        />
+      </RailSection>
     </div>
   );
 }
@@ -122,4 +227,4 @@ export function libraryLabel(id: string): string {
   return LIBRARIES.find((l) => l.id === id)?.label ?? id;
 }
 
-export { taskLabel };
+export { formatLabel, modalityLabel, sizeCategoryLabel, taskLabel };

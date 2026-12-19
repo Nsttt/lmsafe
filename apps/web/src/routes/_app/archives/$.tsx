@@ -1,4 +1,4 @@
-import { type Archive, formatBytes, formatRelative } from "@hf-cloner/shared";
+import { type Archive, formatBytes, formatRelative, repoType } from "@hf-cloner/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -23,10 +23,10 @@ import { ArchiveMenu, useArchiveOps } from "@/features/archives/archive-actions.
 import { ArchiveBadges } from "@/features/archives/archive-badges.tsx";
 import { ManageFiles } from "@/features/archives/manage-files.tsx";
 import { UpdateDialog } from "@/features/archives/update-dialog.tsx";
-import { modelParams } from "@/features/discover/catalogue.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
 import { errorMessage } from "@/lib/api.ts";
 import { archivesQuery, isActiveJob, jobsQuery } from "@/lib/queries.ts";
+import { repoNoun, repoPage, repoParams } from "@/lib/repo-links.ts";
 import { hubUrl, pct } from "@/lib/utils.ts";
 
 export const Route = createFileRoute("/_app/archives/$")({
@@ -132,8 +132,12 @@ function ArchiveDetail() {
             <Stat label="Archived">{formatRelative(archive.archivedAt)}</Stat>
             <Stat label="Last checked">{formatRelative(archive.lastChecked)}</Stat>
             <Stat label="Verified">{formatRelative(archive.verifiedAt)}</Stat>
-            <Stat label="Task">{archive.pipelineTag ?? "—"}</Stat>
-            <Stat label="Library">{archive.libraryName ?? "—"}</Stat>
+            {repoType(archive.repoId) === "model" ? (
+              <>
+                <Stat label="Task">{archive.pipelineTag ?? "—"}</Stat>
+                <Stat label="Library">{archive.libraryName ?? "—"}</Stat>
+              </>
+            ) : null}
             <div className="col-span-2 grid min-w-0 gap-1 sm:col-span-3 lg:col-span-4">
               <dt className="text-xs text-muted-foreground">Path</dt>
               <dd className="flex min-w-0 items-center gap-1">
@@ -181,14 +185,13 @@ function DetailHeader({ archive, onUpdate }: { archive: Archive; onUpdate: () =>
         </h1>
         <div className="flex flex-wrap items-center gap-3">
           <ArchiveBadges archive={archive} />
-          {archive.repoId.includes("/") ? (
+          {repoParams(archive.repoId).name ? (
             <Link
-              to="/models/$owner/$name"
-              params={modelParams(archive.repoId)}
+              {...repoPage(archive.repoId)}
               className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
             >
               <BookOpen className="size-3.5" />
-              Model card
+              {repoNoun(archive.repoId)} card
             </Link>
           ) : null}
         </div>

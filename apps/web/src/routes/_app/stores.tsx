@@ -34,7 +34,7 @@ export const Route = createFileRoute("/_app/stores")({
   component: StoresPage,
 });
 
-/** Disk bar: this store's models vs other data on the volume vs free. */
+/** Disk bar: this store's archives vs other data on the volume vs free. */
 function DiskBar({ store }: { store: Store }) {
   if (store.diskBytes == null || store.freeBytes == null) {
     return <p className="text-xs text-muted-foreground">Disk usage unavailable</p>;
@@ -71,7 +71,7 @@ function DiskBar({ store }: { store: Store }) {
               tight ? "bg-danger" : "bg-primary",
             )}
           />
-          {formatBytes(store.usedBytes)} models
+          {formatBytes(store.usedBytes)} archived
         </span>
         <span className={cn(tight && "font-medium text-danger")}>
           {formatBytes(store.freeBytes)} free of {formatBytes(disk)}
@@ -86,8 +86,8 @@ function StoreCard({ store }: { store: Store }) {
   const importScan = useAction(() => api.stores.importScan(store.id), {
     success: (r) =>
       r.imported > 0
-        ? `Imported ${r.imported} model${r.imported === 1 ? "" : "s"} from ${store.name}`
-        : `No new models found in ${store.name}`,
+        ? `Imported ${r.imported} archive${r.imported === 1 ? "" : "s"} from ${store.name}`
+        : `No new archives found in ${store.name}`,
     failure: "Couldn't scan store",
     invalidate: [qk.stores, qk.archives],
   });
@@ -106,7 +106,7 @@ function StoreCard({ store }: { store: Store }) {
   const deleteBlocked = store.isDefault
     ? "The default store can't be removed"
     : store.nModels > 0
-      ? "Move or delete its models first"
+      ? "Move or delete its archives first"
       : null;
 
   return (
@@ -150,7 +150,7 @@ function StoreCard({ store }: { store: Store }) {
           <DropdownMenuContent>
             <DropdownMenuItem disabled={importScan.isPending} onSelect={() => importScan.mutate()}>
               <FolderSearch />
-              Rescan for models
+              Rescan for archives
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={store.isDefault || makeDefault.isPending}
@@ -177,7 +177,7 @@ function StoreCard({ store }: { store: Store }) {
 
       <dl className="grid grid-cols-2 gap-3">
         <div className="grid gap-0.5">
-          <dt className="text-xs text-muted-foreground">Models</dt>
+          <dt className="text-xs text-muted-foreground">Archives</dt>
           <dd className="num text-lg font-semibold">{store.nModels}</dd>
         </div>
         <div className="grid gap-0.5">
@@ -210,7 +210,7 @@ function StoresPage() {
     <Page>
       <PageHeader
         title="Stores"
-        description="Directories that hold archived models. Each model directory carries its own metadata, so a store can be rescanned to rebuild the catalog."
+        description="Directories that hold archived models and datasets. Each archive carries its own metadata, so a store can be rescanned to rebuild the catalog."
         actions={
           <Button onClick={() => setAdding(true)}>
             <Plus />

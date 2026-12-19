@@ -138,7 +138,7 @@ function ArchivesPage() {
           description="Find a model on the Hub and archive it to one of your stores."
           action={
             <Button asChild size="sm">
-              <Link to="/discover">Discover models</Link>
+              <Link to="/discover">Discover models and datasets</Link>
             </Button>
           }
         />

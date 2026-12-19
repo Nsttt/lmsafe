@@ -9,7 +9,7 @@ import { placeholders } from "@/components/ui/misc.tsx";
 import { errorMessage } from "@/lib/api.ts";
 import { getLastTask } from "@/lib/prefs.ts";
 import { archivesQuery, hubModelsQuery, isActiveJob, jobsQuery } from "@/lib/queries.ts";
-import { CatalogueRow, CatalogueRowSkeleton, CatalogueSheet } from "./catalogue.tsx";
+import { CatalogueRowSkeleton, CatalogueSheet, ModelRow } from "./catalogue.tsx";
 
 /** Six trending models in the task the user last browsed (text generation by default). */
 export function TrendingStrip() {
@@ -57,7 +57,7 @@ export function TrendingStrip() {
       ) : (
         <CatalogueSheet>
           {models.map((m) => (
-            <CatalogueRow
+            <ModelRow
               key={m.id}
               model={m}
               archive={archiveById.get(m.id)}

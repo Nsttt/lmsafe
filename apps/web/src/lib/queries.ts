@@ -1,4 +1,4 @@
-import type { HubModelsQuery, Job, JobStatus, Summary } from "@hf-cloner/shared";
+import type { HubDatasetsQuery, HubModelsQuery, Job, JobStatus, Summary } from "@hf-cloner/shared";
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api } from "./api.ts";
 
@@ -15,6 +15,8 @@ export const qk = {
   settings: ["settings"] as const,
   hubModels: (query: HubModelsQuery) => ["hub", "models", query] as const,
   hubModel: (repoId: string) => ["hub", "model", repoId] as const,
+  hubDatasets: (query: HubDatasetsQuery) => ["hub", "datasets", query] as const,
+  hubDataset: (repoId: string) => ["hub", "dataset", repoId] as const,
 };
 
 export const meQuery = queryOptions({
@@ -83,6 +85,24 @@ export const hubModelQuery = (repoId: string) =>
   queryOptions({
     queryKey: qk.hubModel(repoId),
     queryFn: () => api.hub.model(repoId),
+    staleTime: 5 * 60_000,
+  });
+
+/** Paginated dataset browse/search; same paging as models. */
+export const hubDatasetsQuery = (query: Omit<HubDatasetsQuery, "cursor">) =>
+  infiniteQueryOptions({
+    queryKey: qk.hubDatasets(query),
+    queryFn: ({ pageParam }) => api.hub.datasets({ ...query, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    staleTime: 60_000,
+  });
+
+/** `repoId` is "datasets/owner/name". */
+export const hubDatasetQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: qk.hubDataset(repoId),
+    queryFn: () => api.hub.dataset(repoId),
     staleTime: 5 * 60_000,
   });
 

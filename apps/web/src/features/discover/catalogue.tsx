@@ -1,7 +1,7 @@
 /**
- * The Discover catalogue: Hub models as two-line entries the way huggingface.co
- * lists them (avatar + id, then one meta line), on LMSafe's ruled sheet. Models
- * already in the safe (or on their way) carry the IN SAFE readout.
+ * The Discover catalogue: Hub models and datasets as two-line entries the way
+ * huggingface.co lists them (avatar + id, then one meta line), on LMSafe's ruled
+ * sheet. Repos already in the safe (or on their way) carry the IN SAFE readout.
  */
 import {
   type Archive,
@@ -10,8 +10,11 @@ import {
   formatParams,
   formatRate,
   formatRelative,
+  type HubDataset,
   type HubModel,
   type Job,
+  modalityLabel,
+  sizeCategoryLabel,
   taskLabel,
 } from "@hf-cloner/shared";
 import { Link } from "@tanstack/react-router";
@@ -19,15 +22,9 @@ import { Download, Heart, Lock } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { AuthorAvatar } from "@/components/author-avatar.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
+import { repoPage, repoParams } from "@/lib/repo-links.ts";
 import { cn } from "@/lib/utils.ts";
-import { taskIcon } from "./facets.tsx";
-
-export function modelParams(repoId: string): { owner: string; name: string } {
-  const i = repoId.indexOf("/");
-  return i < 0
-    ? { owner: repoId, name: "" }
-    : { owner: repoId.slice(0, i), name: repoId.slice(i + 1) };
-}
+import { modalityIcon, taskIcon } from "./facets.tsx";
 
 /** Formats worth naming when the Hub has no parameter count for a model. */
 const FORMATS: [RegExp, string][] = [
@@ -183,21 +180,26 @@ function Meta({ className, ...props }: ComponentProps<"span">) {
   );
 }
 
-/** One model: avatar and id, then the meta line. The whole entry opens the model page. */
-export function CatalogueRow({
-  model,
+/**
+ * One entry: avatar and id (plus the IN SAFE readout when tracked), then the meta
+ * line. The whole entry opens the repo's page.
+ */
+function CatalogueEntry({
+  repoId,
+  gated,
   archive,
   job,
+  children,
 }: {
-  model: HubModel;
+  repoId: string;
+  gated: boolean;
   archive?: Archive;
   job?: Job;
+  /** The meta line's items, each a `Meta`. */
+  children: ReactNode;
 }) {
-  const { owner, name } = modelParams(model.id);
-  const size = sizeOrFormat(model);
-  const TaskIcon = taskIcon(model.pipelineTag);
+  const { owner, name } = repoParams(repoId);
   const tracked = Boolean(archive || job);
-
   const running = job?.status === "running";
 
   return (
@@ -208,14 +210,13 @@ export function CatalogueRow({
             <h3 className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-2 text-[14.5px] leading-5 font-semibold">
               <AuthorAvatar author={owner} />
               <Link
-                to="/models/$owner/$name"
-                params={{ owner, name }}
+                {...repoPage(repoId)}
                 className="min-w-0 truncate outline-none after:absolute after:inset-0 focus-visible:underline focus-visible:decoration-[1.5px] focus-visible:underline-offset-[3px]"
               >
                 <span className="font-normal text-muted-foreground">{owner}/</span>
                 {name}
               </Link>
-              {model.gated ? (
+              {gated ? (
                 <Lock
                   className="size-3.5 shrink-0 text-warning"
                   aria-label="Gated: needs an HF token with access"
@@ -224,35 +225,14 @@ export function CatalogueRow({
             </h3>
             {tracked ? (
               <div className="shrink-0 text-[12.5px]">
-                <InSafe repoId={model.id} archive={archive} job={job} />
+                <InSafe repoId={repoId} archive={archive} job={job} />
               </div>
             ) : null}
           </div>
 
           <div className="overflow-hidden">
             <p className="-ml-5 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted-foreground">
-              {model.pipelineTag ? (
-                <Meta>
-                  <TaskIcon className="size-3.5" aria-hidden />
-                  {taskLabel(model.pipelineTag)}
-                </Meta>
-              ) : null}
-              {size ? (
-                <Meta>
-                  <span className="num text-[11.5px] text-foreground">{size}</span>
-                </Meta>
-              ) : null}
-              <Meta>Updated {formatRelative(model.lastModified)}</Meta>
-              <Meta title={`${model.downloads} downloads`}>
-                <Download className="size-3.5" aria-hidden />
-                <span className="num text-[11.5px]">{formatCount(model.downloads)}</span>
-                <span className="sr-only">downloads</span>
-              </Meta>
-              <Meta title={`${model.likes} likes`}>
-                <Heart className="size-3.5" aria-hidden />
-                <span className="num text-[11.5px]">{formatCount(model.likes)}</span>
-                <span className="sr-only">likes</span>
-              </Meta>
+              {children}
             </p>
           </div>
         </div>
@@ -266,6 +246,106 @@ export function CatalogueRow({
         />
       ) : null}
     </article>
+  );
+}
+
+/** Updated, downloads and likes: the tail every entry shares. */
+function Popularity({
+  lastModified,
+  downloads,
+  likes,
+}: {
+  lastModified: string | null;
+  downloads: number;
+  likes: number;
+}) {
+  return (
+    <>
+      <Meta>Updated {formatRelative(lastModified)}</Meta>
+      <Meta title={`${downloads} downloads`}>
+        <Download className="size-3.5" aria-hidden />
+        <span className="num text-[11.5px]">{formatCount(downloads)}</span>
+        <span className="sr-only">downloads</span>
+      </Meta>
+      <Meta title={`${likes} likes`}>
+        <Heart className="size-3.5" aria-hidden />
+        <span className="num text-[11.5px]">{formatCount(likes)}</span>
+        <span className="sr-only">likes</span>
+      </Meta>
+    </>
+  );
+}
+
+/** A model: task · parameters (or format) · updated · downloads · likes. */
+export function ModelRow({
+  model,
+  archive,
+  job,
+}: {
+  model: HubModel;
+  archive?: Archive;
+  job?: Job;
+}) {
+  const size = sizeOrFormat(model);
+  const TaskIcon = taskIcon(model.pipelineTag);
+  return (
+    <CatalogueEntry repoId={model.id} gated={model.gated} archive={archive} job={job}>
+      {model.pipelineTag ? (
+        <Meta>
+          <TaskIcon className="size-3.5" aria-hidden />
+          {taskLabel(model.pipelineTag)}
+        </Meta>
+      ) : null}
+      {size ? (
+        <Meta>
+          <span className="num text-[11.5px] text-foreground">{size}</span>
+        </Meta>
+      ) : null}
+      <Popularity
+        lastModified={model.lastModified}
+        downloads={model.downloads}
+        likes={model.likes}
+      />
+    </CatalogueEntry>
+  );
+}
+
+/** A dataset: task or modality · rows · size on disk · updated · downloads · likes. */
+export function DatasetRow({
+  dataset,
+  archive,
+  job,
+}: {
+  dataset: HubDataset;
+  archive?: Archive;
+  job?: Job;
+}) {
+  const KindIcon = modalityIcon(dataset.modalities[0]);
+  const kind = dataset.tasks[0]
+    ? taskLabel(dataset.tasks[0])
+    : dataset.modalities.map(modalityLabel).join(", ") || null;
+  return (
+    <CatalogueEntry repoId={dataset.id} gated={dataset.gated} archive={archive} job={job}>
+      {kind ? (
+        <Meta>
+          <KindIcon className="size-3.5" aria-hidden />
+          {kind}
+        </Meta>
+      ) : null}
+      {dataset.sizeCategory ? <Meta>{sizeCategoryLabel(dataset.sizeCategory)}</Meta> : null}
+      {dataset.sizeBytes ? (
+        <Meta>
+          <span className="num text-[11.5px] text-foreground">
+            {formatBytes(dataset.sizeBytes)}
+          </span>
+        </Meta>
+      ) : null}
+      <Popularity
+        lastModified={dataset.lastModified}
+        downloads={dataset.downloads}
+        likes={dataset.likes}
+      />
+    </CatalogueEntry>
   );
 }
 

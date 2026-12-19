@@ -6,12 +6,12 @@ import { Input } from "@/components/ui/input.tsx";
 import { Checkbox } from "@/components/ui/misc.tsx";
 import { cn } from "@/lib/utils.ts";
 
-/** The repo's files at this revision; pick some to archive just those. */
+/** The repo's files at this revision (model or dataset); pick some to archive just those. */
 export function ModelFiles({
   detail,
   onArchive,
 }: {
-  detail: HubModelDetail;
+  detail: Pick<HubModelDetail, "files" | "totalBytes">;
   onArchive: (paths?: string[]) => void;
 }) {
   const [filter, setFilter] = useState("");

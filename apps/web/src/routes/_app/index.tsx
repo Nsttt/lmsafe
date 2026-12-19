@@ -17,11 +17,11 @@ import { EmptyState, Page, SectionTitle } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Progress, placeholders, Skeleton } from "@/components/ui/misc.tsx";
-import { modelParams } from "@/features/discover/catalogue.tsx";
 import { RepoSearchBox } from "@/features/discover/repo-search-box.tsx";
 import { TrendingStrip } from "@/features/discover/trending-strip.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
 import { activeJobs, archivesQuery, jobsQuery, summaryQuery } from "@/lib/queries.ts";
+import { repoPage } from "@/lib/repo-links.ts";
 import { cn, pct } from "@/lib/utils.ts";
 
 export const Route = createFileRoute("/_app/")({
@@ -96,10 +96,7 @@ function Overview() {
     (q: string) => void navigate({ to: "/discover", search: q ? { q } : {} }),
     [navigate],
   );
-  const openRepo = useCallback(
-    (repoId: string) => void navigate({ to: "/models/$owner/$name", params: modelParams(repoId) }),
-    [navigate],
-  );
+  const openRepo = useCallback((repoId: string) => void navigate(repoPage(repoId)), [navigate]);
 
   const active = activeJobs(jobs.data ?? []);
   const recent = [...(archives.data ?? [])]
@@ -114,7 +111,8 @@ function Overview() {
         <div className="grid gap-1">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h1>
           <p className="text-sm text-muted-foreground">
-            Mirror models from the Hugging Face Hub to your own disks and keep them current.
+            Mirror models and datasets from the Hugging Face Hub to your own disks and keep them
+            current.
           </p>
         </div>
         <RepoSearchBox size="lg" onQuery={onQuery} onRepo={openRepo} />
@@ -125,7 +123,7 @@ function Overview() {
           <>
             <StatTile
               icon={ArchiveIcon}
-              label="Archived models"
+              label="In the safe"
               value={s.archives}
               sub={`${s.completeArchives} complete`}
             />
@@ -210,8 +208,8 @@ function Overview() {
           ) : recent.length === 0 ? (
             <EmptyState
               icon={ArchiveIcon}
-              title="No models archived yet"
-              description="Search the Hub above, or paste a model link, to make your first snapshot."
+              title="Nothing archived yet"
+              description="Search the Hub above, or paste a model or dataset link, to make your first snapshot."
               action={
                 <Button asChild size="sm">
                   <Link to="/discover">Browse the Hub</Link>

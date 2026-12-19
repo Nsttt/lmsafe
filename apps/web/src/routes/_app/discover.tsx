@@ -15,40 +15,70 @@ import {
 } from "@/components/ui/select.tsx";
 import { Sheet, SheetContent } from "@/components/ui/sheet.tsx";
 import {
-  CatalogueRow,
   CatalogueRowSkeleton,
   CatalogueSheet,
-  modelParams,
+  DatasetRow,
+  ModelRow,
 } from "@/features/discover/catalogue.tsx";
 import {
+  DatasetFacetRail,
   FacetRail,
-  type FacetValue,
   FilterChip,
+  formatLabel,
   libraryLabel,
+  modalityLabel,
+  sizeCategoryLabel,
   taskLabel,
 } from "@/features/discover/facets.tsx";
 import { RepoSearchBox } from "@/features/discover/repo-search-box.tsx";
 import { errorMessage } from "@/lib/api.ts";
 import { setLastTask } from "@/lib/prefs.ts";
-import { archivesQuery, hubModelsQuery, isActiveJob, jobsQuery } from "@/lib/queries.ts";
+import {
+  archivesQuery,
+  hubDatasetsQuery,
+  hubModelsQuery,
+  isActiveJob,
+  jobsQuery,
+} from "@/lib/queries.ts";
+import { repoPage } from "@/lib/repo-links.ts";
 import { cn } from "@/lib/utils.ts";
 
 const HUB_SORTS = Object.keys(SORT_LABELS) as HubSort[];
 
 interface DiscoverSearch {
+  /** Absent for models. */
+  type?: "datasets";
   q?: string;
   task?: string;
+  /** Models only. */
   library?: string;
+  /** Datasets only. */
+  modality?: string;
+  format?: string;
+  size?: string;
   sort?: HubSort;
 }
+
+/** Filters that belong to one kind; switching kind drops them. */
+const KIND_FILTERS = {
+  task: undefined,
+  library: undefined,
+  modality: undefined,
+  format: undefined,
+  size: undefined,
+} satisfies Partial<DiscoverSearch>;
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 export const Route = createFileRoute("/_app/discover")({
   validateSearch: (s: Record<string, unknown>): DiscoverSearch => ({
+    type: s.type === "datasets" ? "datasets" : undefined,
     q: str(s.q),
     task: str(s.task),
     library: str(s.library),
+    modality: str(s.modality),
+    format: str(s.format),
+    size: str(s.size),
     sort: HUB_SORTS.includes(s.sort as HubSort) ? (s.sort as HubSort) : undefined,
   }),
   component: Discover,
@@ -104,20 +134,64 @@ function useSentinel(onVisible: () => void, enabled: boolean) {
   return ref;
 }
 
+/** "Models  Datasets": the catalogue heading doubles as the switch between the two. */
+function KindSwitch({
+  datasets,
+  onChange,
+}: {
+  datasets: boolean;
+  onChange: (datasets: boolean) => void;
+}) {
+  const tab = (on: boolean) =>
+    cn(
+      "rounded-[3px] outline-offset-4 transition-colors",
+      on ? "text-foreground" : "text-muted-foreground/55 hover:text-muted-foreground",
+    );
+  return (
+    <span className="flex items-baseline gap-4">
+      <button
+        type="button"
+        aria-pressed={!datasets}
+        className={tab(!datasets)}
+        onClick={() => onChange(false)}
+      >
+        Models
+      </button>
+      <button
+        type="button"
+        aria-pressed={datasets}
+        className={tab(datasets)}
+        onClick={() => onChange(true)}
+      >
+        Datasets
+      </button>
+    </span>
+  );
+}
+
 function Discover() {
   const search = Route.useSearch();
-  const { q, task, library } = search;
+  const { q, task, library, modality, format, size } = search;
+  const datasets = search.type === "datasets";
+  const noun = datasets ? "datasets" : "models";
   const sort: HubSort = search.sort ?? "trending";
   const navigate = useNavigate({ from: Route.fullPath });
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const results = useInfiniteQuery(hubModelsQuery({ q, task, library, sort, limit: 30 }));
+  const modelResults = useInfiniteQuery({
+    ...hubModelsQuery({ q, task, library, sort, limit: 30 }),
+    enabled: !datasets,
+  });
+  const datasetResults = useInfiniteQuery({
+    ...hubDatasetsQuery({ q, task, modality, format, size, sort, limit: 30 }),
+    enabled: datasets,
+  });
   const archives = useQuery(archivesQuery);
   const jobs = useQuery(jobsQuery);
 
   useEffect(() => {
-    if (task) setLastTask(task);
-  }, [task]);
+    if (task && !datasets) setLastTask(task);
+  }, [task, datasets]);
 
   const archiveById = useMemo(
     () => new Map((archives.data ?? []).map((a) => [a.repoId, a])),
@@ -140,57 +214,70 @@ function Discover() {
     },
     [q, setSearch],
   );
-  const openRepo = useCallback(
-    (repoId: string) => void navigate({ to: "/models/$owner/$name", params: modelParams(repoId) }),
-    [navigate],
-  );
-  const onFacets = (next: FacetValue) => {
-    setSearch({ task: next.task, library: next.library });
+  const openRepo = useCallback((repoId: string) => void navigate(repoPage(repoId)), [navigate]);
+  const setKind = (toDatasets: boolean) => {
+    if (toDatasets !== datasets) {
+      setSearch({ ...KIND_FILTERS, type: toDatasets ? "datasets" : undefined });
+    }
+  };
+  const setFacets = (patch: Partial<DiscoverSearch>) => {
+    setSearch(patch);
     setFiltersOpen(false);
   };
 
+  const results = datasets ? datasetResults : modelResults;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = results;
   const loadMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
   const sentinel = useSentinel(loadMore, Boolean(hasNextPage));
 
-  const models = results.data?.pages.flatMap((p) => p.models) ?? [];
-  const activeFilters = Number(Boolean(task)) + Number(Boolean(library));
+  const ids = datasets
+    ? (datasetResults.data?.pages.flatMap((p) => p.datasets.map((d) => d.id)) ?? [])
+    : (modelResults.data?.pages.flatMap((p) => p.models.map((m) => m.id)) ?? []);
+  const chips: { label: string; clear: Partial<DiscoverSearch> }[] = [];
+  if (task) chips.push({ label: taskLabel(task), clear: { task: undefined } });
+  if (!datasets && library)
+    chips.push({ label: libraryLabel(library), clear: { library: undefined } });
+  if (datasets && modality)
+    chips.push({ label: modalityLabel(modality), clear: { modality: undefined } });
+  if (datasets && size) chips.push({ label: sizeCategoryLabel(size), clear: { size: undefined } });
+  if (datasets && format) chips.push({ label: formatLabel(format), clear: { format: undefined } });
+  const activeFilters = chips.length;
 
-  const inSafe = models.filter((m) => archiveById.has(m.id)).length;
-  const transferring = models.filter((m) => jobById.get(m.id)?.status === "running").length;
-  const clearAll = () => setSearch({ q: undefined, task: undefined, library: undefined });
+  const inSafe = ids.filter((id) => archiveById.has(id)).length;
+  const transferring = ids.filter((id) => jobById.get(id)?.status === "running").length;
+  const clearAll = () => setSearch({ ...KIND_FILTERS, q: undefined });
+
+  const rail = datasets ? (
+    <DatasetFacetRail value={{ task, modality, format, size }} onChange={setFacets} />
+  ) : (
+    <FacetRail value={{ task, library }} onChange={setFacets} />
+  );
 
   return (
     <div className="lg:grid lg:grid-cols-[18.75rem_minmax(0,1fr)]">
       <aside className="hidden border-r border-border bg-surface lg:block" aria-label="Filters">
         <div className="scrollbar-thin sticky top-14 max-h-[calc(100dvh-3.5rem)] overflow-y-auto px-6 py-6">
-          <FacetRail value={{ task, library }} onChange={onFacets} />
+          {rail}
         </div>
       </aside>
 
       <div className="mx-auto grid w-full max-w-[1320px] min-w-0 content-start gap-4 px-4 py-6 sm:px-6 lg:py-7">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-            <h1 className="flex items-baseline gap-2.5 text-[26px] leading-none font-bold tracking-[-0.02em]">
-              Models
-              {models.length > 0 ? (
+            <h1 className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[26px] leading-none font-bold tracking-[-0.02em]">
+              <KindSwitch datasets={datasets} onChange={setKind} />
+              {ids.length > 0 ? (
                 <span className="text-[13px] font-normal tracking-normal text-muted-foreground">
-                  <Tally shown={models.length} inSafe={inSafe} transferring={transferring} />
+                  <Tally shown={ids.length} inSafe={inSafe} transferring={transferring} />
                 </span>
               ) : null}
             </h1>
             {q ? <FilterChip label={`“${q}”`} onClear={() => setSearch({ q: undefined })} /> : null}
-            {task ? (
-              <FilterChip label={taskLabel(task)} onClear={() => setSearch({ task: undefined })} />
-            ) : null}
-            {library ? (
-              <FilterChip
-                label={libraryLabel(library)}
-                onClear={() => setSearch({ library: undefined })}
-              />
-            ) : null}
+            {chips.map((c) => (
+              <FilterChip key={c.label} label={c.label} onClear={() => setSearch(c.clear)} />
+            ))}
             {activeFilters > 0 || q ? (
               <button
                 type="button"
@@ -211,6 +298,7 @@ function Discover() {
               initial={q ?? ""}
               live
               autoFocus={!q}
+              type={datasets ? "dataset" : "model"}
               onQuery={onQuery}
               onRepo={openRepo}
             />
@@ -253,11 +341,11 @@ function Discover() {
           </CatalogueSheet>
         ) : results.isError ? (
           <ErrorState error={errorMessage(results.error)} onRetry={() => results.refetch()} />
-        ) : models.length === 0 ? (
+        ) : ids.length === 0 ? (
           <EmptyState
             icon={Compass}
-            title="No models match"
-            description="Loosen the filters, or paste an exact repo id like owner/model-name."
+            title={`No ${noun} match`}
+            description={`Loosen the filters, or paste an exact repo id like owner/${datasets ? "dataset" : "model"}-name.`}
             action={
               activeFilters > 0 || q ? (
                 <Button size="sm" variant="secondary" onClick={clearAll}>
@@ -271,7 +359,7 @@ function Discover() {
             footer={
               <>
                 <span>
-                  <Tally shown={models.length} inSafe={inSafe} transferring={transferring} />
+                  <Tally shown={ids.length} inSafe={inSafe} transferring={transferring} />
                 </span>
                 <div ref={sentinel} className="flex items-center">
                   {isFetchingNextPage ? (
@@ -291,23 +379,34 @@ function Discover() {
               </>
             }
           >
-            {models.map((m) => (
-              <CatalogueRow
-                key={m.id}
-                model={m}
-                archive={archiveById.get(m.id)}
-                job={jobById.get(m.id)}
-              />
-            ))}
+            {datasets
+              ? datasetResults.data?.pages
+                  .flatMap((p) => p.datasets)
+                  .map((d) => (
+                    <DatasetRow
+                      key={d.id}
+                      dataset={d}
+                      archive={archiveById.get(d.id)}
+                      job={jobById.get(d.id)}
+                    />
+                  ))
+              : modelResults.data?.pages
+                  .flatMap((p) => p.models)
+                  .map((m) => (
+                    <ModelRow
+                      key={m.id}
+                      model={m}
+                      archive={archiveById.get(m.id)}
+                      job={jobById.get(m.id)}
+                    />
+                  ))}
           </CatalogueSheet>
         )}
       </div>
 
       <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
         <SheetContent side="right" title="Filters" className="w-80">
-          <div className="scrollbar-thin overflow-y-auto p-5 pt-12">
-            <FacetRail value={{ task, library }} onChange={onFacets} />
-          </div>
+          <div className="scrollbar-thin overflow-y-auto p-5 pt-12">{rail}</div>
         </SheetContent>
       </Sheet>
     </div>
