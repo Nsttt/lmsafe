@@ -4,6 +4,7 @@
  * shapes and clients rely on them. Fields are camelCase throughout.
  */
 import { z } from "zod";
+import { MIN_PASSWORD_LENGTH } from "./limits.ts";
 
 export const JOB_TYPES = ["download", "move", "verify"] as const;
 export const JobType = z.enum(JOB_TYPES);
@@ -329,7 +330,7 @@ export const AuthMethod = z.enum(["oidc", "local"]);
 export type AuthMethod = z.infer<typeof AuthMethod>;
 
 export const User = z.object({
-  /** OIDC `sub`, or "local" for the break-glass password login. */
+  /** OIDC `sub`, or "local" for password sign-in. */
   id: z.string(),
   name: z.string(),
   email: z.string().nullable(),
@@ -340,12 +341,18 @@ export type User = z.infer<typeof User>;
 export const Me = z.object({
   authenticated: z.boolean(),
   user: User.nullable(),
-  /** Which login methods this deployment offers. */
+  /** Which sign-in methods this deployment offers. */
   auth: z.object({
     oidc: z.boolean(),
     /** Button label for the OIDC provider, e.g. "SSO" or the provider's name. */
     oidcLabel: z.string(),
-    local: z.boolean(),
+    /** Password sign-in (LMSAFE_PASSWORD, or the admin password created on first run). */
+    password: z.boolean(),
+    /**
+     * No sign-in method exists yet: the first visitor creates the admin password.
+     * Only true without OIDC, without LMSAFE_PASSWORD and before a password is stored.
+     */
+    passwordSetup: z.boolean(),
   }),
   /** First-run setup still owed before the app can be used. */
   setup: z.object({
@@ -361,6 +368,8 @@ export const HF_TOKEN_REQUIRED = "hf_token_required";
 
 export const Settings = z.object({
   version: z.string(),
+  /** Where the admin password comes from: the environment, the first-run setup, or nowhere. */
+  password: z.enum(["env", "stored", "none"]),
   hfToken: z.object({
     source: z.enum(["ui", "env", "none"]),
     /** Masked preview such as "hf_…a1b2", never the full token. */
@@ -447,6 +456,20 @@ export type StoreCreateRequest = z.infer<typeof StoreCreateRequest>;
 
 export const LoginRequest = z.object({ password: z.string().min(1).max(1024) });
 export type LoginRequest = z.infer<typeof LoginRequest>;
+
+const newPassword = z
+  .string()
+  .min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters`)
+  .max(1024);
+
+export const PasswordSetupRequest = z.object({ password: newPassword });
+export type PasswordSetupRequest = z.infer<typeof PasswordSetupRequest>;
+
+export const PasswordChangeRequest = z.object({
+  current: z.string().min(1).max(1024),
+  password: newPassword,
+});
+export type PasswordChangeRequest = z.infer<typeof PasswordChangeRequest>;
 
 export const HfTokenRequest = z.object({ token: z.string().trim().max(512).nullable() });
 export type HfTokenRequest = z.infer<typeof HfTokenRequest>;

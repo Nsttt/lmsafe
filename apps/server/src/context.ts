@@ -8,8 +8,8 @@ import type {
   HubModelDetail,
   HubModelsPage,
 } from "@lmsafe/shared";
-import { LoginThrottle } from "./auth/local.ts";
 import { OidcProvider } from "./auth/oidc.ts";
+import { LoginThrottle, PasswordService } from "./auth/password.ts";
 import { SessionStore } from "./auth/sessions.ts";
 import type { Config } from "./config.ts";
 import { type Db, type DbStorage, openDatabase } from "./db/index.ts";
@@ -39,6 +39,8 @@ export interface AppContext {
   sessions: SessionStore;
   oidc: OidcProvider | null;
   throttle: LoginThrottle;
+  /** Admin password: from LMSAFE_PASSWORD, or created on first run. */
+  passwords: PasswordService;
   cache: {
     models: TtlCache<HubModelsPage>;
     model: TtlCache<HubModelDetail>;
@@ -73,6 +75,15 @@ export async function createContext(
 
   const events = new Events();
   const settings = new SettingsService(db, config.hf.envToken);
+  const passwords = new PasswordService(db, {
+    envPassword: config.password,
+    oidc: Boolean(config.oidc),
+  });
+  await passwords.init();
+  const sessions = new SessionStore(db, config.sessionDays);
+  // Sessions from a password that was rotated, replaced or retired since the last run.
+  sessions.dropStalePasswordSessions(passwords.fingerprint());
+  if (!config.oidc) sessions.dropMethod("oidc"); // OIDC was switched off since the last run
   const hub = new HubClient({
     endpoint: config.hf.endpoint,
     getToken: () => settings.hfToken(),
@@ -121,9 +132,10 @@ export async function createContext(
     stores,
     archives,
     manager: jobManager,
-    sessions: new SessionStore(db, config.sessionDays),
+    sessions,
     oidc: config.oidc ? new OidcProvider(config.oidc, log) : null,
     throttle: new LoginThrottle(),
+    passwords,
     cache: {
       models: new TtlCache(60_000),
       model: new TtlCache(5 * 60_000, 200),

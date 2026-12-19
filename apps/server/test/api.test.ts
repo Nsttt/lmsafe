@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +20,9 @@ import {
   type UpdateDiff,
 } from "@lmsafe/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/password.ts";
+import { loadConfig } from "../src/config.ts";
+import setSetting from "../src/db/queries/set_setting.sql";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { FakeOidc } from "./fake-oidc.ts";
 import { createHarness, type Harness, LOCAL_PASSWORD, settled } from "./harness.ts";
@@ -98,7 +102,10 @@ async function archiveAndWait(
 describe("auth", () => {
   it("guards the API and reports login methods", async () => {
     const me = await h.api<Me>("GET", "/api/auth/me");
-    expect(me.body).toMatchObject({ authenticated: false, auth: { oidc: false, local: true } });
+    expect(me.body).toMatchObject({
+      authenticated: false,
+      auth: { oidc: false, password: true, passwordSetup: false },
+    });
     expect((await h.api("GET", "/api/archives")).status).toBe(401);
   });
 
@@ -154,6 +161,268 @@ describe("auth", () => {
     const cookie = h.cookie;
     expect((await h.api("POST", "/api/auth/logout")).status).toBe(200);
     expect((await h.api("GET", "/api/archives", undefined, { cookie })).status).toBe(401);
+  });
+});
+
+describe("password sign-in", () => {
+  const ADMIN = "first-run-admin-password";
+
+  it("lets the first visitor create the admin password when nothing else is configured", async () => {
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "" });
+    const before = await h.api<Me>("GET", "/api/auth/me");
+    expect(before.body.auth).toMatchObject({ oidc: false, password: false, passwordSetup: true });
+    expect((await h.api("GET", "/api/archives")).status).toBe(401);
+    expect((await h.api("POST", "/api/auth/login", { password: ADMIN })).status).toBe(404);
+    expect((await h.api("POST", "/api/auth/setup", { password: "short" })).status).toBe(400);
+
+    // Two first visitors racing: exactly one wins.
+    const [a, b] = await Promise.all([
+      h.api<Me>("POST", "/api/auth/setup", { password: ADMIN }, { cookie: "" }),
+      h.api<Me>("POST", "/api/auth/setup", { password: "someone-elses-password" }, { cookie: "" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? ADMIN : "someone-elses-password";
+
+    const setup = await h.api<Me>("POST", "/api/auth/setup", { password: ADMIN });
+    expect(setup.status).toBe(409);
+    const login = await h.api<Me>("POST", "/api/auth/login", { password: winner });
+    expect(login.status).toBe(200);
+    expect(login.body).toMatchObject({
+      authenticated: true,
+      auth: { password: true, passwordSetup: false },
+    });
+    expect((await h.api("GET", "/api/archives")).status).toBe(200);
+    expect((await h.api<Settings>("GET", "/api/settings")).body.password).toBe("stored");
+    expect(
+      (await h.api("POST", "/api/auth/login", { password: "not-the-password" }, { cookie: "" }))
+        .status,
+    ).toBe(401);
+  });
+
+  it("creates the password on first run, changes it, and keeps it across restarts", async () => {
+    await h.close();
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-pw-"));
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "", LMSAFE_HOME: home });
+    const setup = await h.api<Me>("POST", "/api/auth/setup", { password: ADMIN });
+    expect(setup.status).toBe(200);
+    expect(setup.body.authenticated).toBe(true); // signed in right away
+
+    const wrong = await h.api("PUT", "/api/settings/password", {
+      current: "nope-nope-nope",
+      password: "a-brand-new-password",
+    });
+    expect(wrong.status).toBe(400);
+    const changed = await h.api("PUT", "/api/settings/password", {
+      current: ADMIN,
+      password: "a-brand-new-password",
+    });
+    expect(changed.status).toBe(200);
+
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "", LMSAFE_HOME: home });
+    expect((await h.api<Me>("GET", "/api/auth/me")).body.auth.passwordSetup).toBe(false);
+    expect((await h.api("POST", "/api/auth/login", { password: ADMIN })).status).toBe(401);
+    expect(
+      (await h.api("POST", "/api/auth/login", { password: "a-brand-new-password" })).status,
+    ).toBe(200);
+
+    // LMSAFE_PASSWORD overrides the stored one: the recovery path for a forgotten password.
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
+    expect(
+      (await h.api("POST", "/api/auth/login", { password: "a-brand-new-password" })).status,
+    ).toBe(401);
+    await h.login();
+    expect((await h.api<Settings>("GET", "/api/settings")).body.password).toBe("env");
+    const envChange = await h.api("PUT", "/api/settings/password", {
+      current: LOCAL_PASSWORD,
+      password: "a-brand-new-password",
+    });
+    expect(envChange.status).toBe(409);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("signs out other password sessions when the password changes", async () => {
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "" });
+    expect((await h.api("POST", "/api/auth/setup", { password: ADMIN })).status).toBe(200);
+    const mine = h.cookie;
+    const other = await h.api("POST", "/api/auth/login", { password: ADMIN }, { cookie: "" });
+    const otherCookie = String(other.headers["set-cookie"]).split(";")[0] ?? "";
+    expect((await h.api("GET", "/api/archives", undefined, { cookie: otherCookie })).status).toBe(
+      200,
+    );
+
+    const changed = await h.api("PUT", "/api/settings/password", {
+      current: ADMIN,
+      password: "rotated-admin-password",
+    });
+    expect(changed.status).toBe(200);
+    // Every session from the old password ends; the changing browser got a fresh cookie.
+    const archivesWith = async (cookie: string) =>
+      (await h.api("GET", "/api/archives", undefined, { cookie })).status;
+    expect(await archivesWith(otherCookie)).toBe(401);
+    expect(await archivesWith(mine)).toBe(401);
+    expect(h.cookie).not.toBe(mine);
+    expect(await archivesWith(h.cookie)).toBe(200);
+  });
+
+  it("ends sessions when LMSAFE_PASSWORD changes, without storing a fast hash of it", async () => {
+    await h.close();
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-envpw-"));
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
+    await h.login();
+    const oldCookie = h.cookie;
+    const rows = h.ctx.db.prepare("select key, value from settings").all() as {
+      key: string;
+      value: string;
+    }[];
+    const dump = JSON.stringify([rows, h.ctx.db.prepare("select credential from sessions").all()]);
+    expect(dump).not.toContain(LOCAL_PASSWORD);
+    const fast = createHash("sha256").update(`env:${LOCAL_PASSWORD}`).digest("base64url");
+    expect(dump).not.toContain(fast);
+    expect(rows.find((r) => r.key === "env_password_hash")?.value).toMatch(/^scrypt\$/);
+
+    await h.close();
+    h = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_HOME: home,
+      LMSAFE_PASSWORD: "a-new-environment-password",
+    });
+    expect((await h.api("GET", "/api/archives", undefined, { cookie: oldCookie })).status).toBe(
+      401,
+    );
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("keeps first-run setup closed on a database that had sign-in before", async () => {
+    await h.close();
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-lost-env-"));
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home }); // LMSAFE_PASSWORD set
+    await h.close();
+    // A redeploy that lost its .env: nothing configured, but this is not a fresh install.
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home, LMSAFE_PASSWORD: "" });
+    const me = await h.api<Me>("GET", "/api/auth/me");
+    expect(me.body.auth).toMatchObject({ oidc: false, password: false, passwordSetup: false });
+    expect(
+      (await h.api("POST", "/api/auth/setup", { password: "claim-attempt-pass" })).status,
+    ).toBe(409);
+    expect((await h.api("POST", "/api/auth/login", { password: LOCAL_PASSWORD })).status).toBe(404);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("keeps setup closed on an upgraded database that predates the marker", async () => {
+    await h.close();
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-legacy-"));
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
+    await h.login();
+    // Make it look like a 0.1 database that was used: no marker, old sessions expired and pruned,
+    // but a saved Hugging Face token is still there.
+    h.ctx.db.exec("delete from settings; delete from sessions");
+    setSetting.runSync(h.ctx.db, { key: "hf_token", value: "hf_saved_in_the_ui" });
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home, LMSAFE_PASSWORD: "" });
+    expect((await h.api<Me>("GET", "/api/auth/me")).body.auth.passwordSetup).toBe(false);
+    expect(
+      (await h.api("POST", "/api/auth/setup", { password: "claim-attempt-pass" })).status,
+    ).toBe(409);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("keeps setup closed when old sessions were the only sign of use", async () => {
+    await h.close();
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-legacy-sessions-"));
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
+    await h.login();
+    // A 0.1-style database: no marker, no settings, only a session as evidence of use.
+    h.ctx.db.exec("delete from settings");
+    await h.close();
+    // Restart without any sign-in configured: startup cleanup removes that password session,
+    // but the database must still not count as fresh.
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home, LMSAFE_PASSWORD: "" });
+    expect((await h.api<Me>("GET", "/api/auth/me")).body.auth.passwordSetup).toBe(false);
+    expect(
+      (await h.api("POST", "/api/auth/setup", { password: "claim-attempt-pass" })).status,
+    ).toBe(409);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("never lets two simultaneous password changes both win", async () => {
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "" });
+    expect((await h.api("POST", "/api/auth/setup", { password: ADMIN })).status).toBe(200);
+    const session = h.cookie;
+    const change = (to: string) =>
+      h.api("PUT", "/api/settings/password", { current: ADMIN, password: to }, { cookie: session });
+    const [a, b] = await Promise.all([change("first-new-password"), change("second-new-password")]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? "first-new-password" : "second-new-password";
+    const loser = a.status === 200 ? "second-new-password" : "first-new-password";
+    const login = async (password: string) =>
+      (await h.api("POST", "/api/auth/login", { password }, { cookie: "" })).status;
+    expect(await login(loser)).toBe(401);
+    expect(await login(winner)).toBe(200);
+  });
+
+  it("refuses a sign-in whose check straddled a password change", async () => {
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_PASSWORD: "" });
+    expect((await h.api("POST", "/api/auth/setup", { password: ADMIN })).status).toBe(200);
+    const before = h.ctx.passwords.fingerprint();
+    const newHash = await hashPassword("rotated-meanwhile-password");
+    const checking = h.ctx.passwords.verify(ADMIN); // starts hashing against the current password
+    setSetting.runSync(h.ctx.db, { key: "admin_password", value: newHash }); // a rotation lands
+    expect(await checking).toBeNull();
+    expect(h.ctx.passwords.fingerprint()).not.toBe(before);
+  });
+
+  it("counts each attempt before checking it, so parallel guesses can't beat the lockout", async () => {
+    const guesses = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        h.api("POST", "/api/auth/login", { password: `wrong-guess-${i}` }, { cookie: "" }),
+      ),
+    );
+    const statuses = guesses.map((g) => g.status);
+    expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5);
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThanOrEqual(3);
+    // Locked out now, even with the right password.
+    expect((await h.api("POST", "/api/auth/login", { password: LOCAL_PASSWORD })).status).toBe(429);
+  });
+
+  it("accepts the 0.1 variable name and rejects short passwords", async () => {
+    const config = (env: Record<string, string>) => loadConfig({ LMSAFE_HOME: h.home, ...env });
+    // 0.1 semantics: the old password name only counts with LMSAFE_LOCAL_LOGIN=true.
+    const legacy = { LMSAFE_LOCAL_LOGIN: "true", LMSAFE_LOCAL_PASSWORD: "old-name-still-works" };
+    expect(config(legacy).password).toBe("old-name-still-works");
+    expect(config({ LMSAFE_LOCAL_PASSWORD: "old-name-still-works" }).password).toBeNull();
+    // A deployment that had switched it off must not get it back, nor fail on a short one.
+    const off = config({ LMSAFE_LOCAL_LOGIN: "false", LMSAFE_LOCAL_PASSWORD: "short" });
+    expect(off.password).toBeNull();
+    expect(off.deprecatedEnv.join(" ")).toMatch(/ignored/);
+    expect(() => config({ LMSAFE_PASSWORD: "too-short" })).toThrow(/at least 12/);
+    // 0.1 refused LMSAFE_LOCAL_LOGIN=true without a password; so do we (else setup would open).
+    expect(() => config({ LMSAFE_LOCAL_LOGIN: "true" })).toThrow(/needs a password/);
+    // The example .env leaves OIDC blank; blank values must mean "not configured", not "invalid".
+    const blank = config({
+      LMSAFE_PUBLIC_URL: "https://models.example.com",
+      LMSAFE_OIDC_ISSUER: "",
+      LMSAFE_OIDC_CLIENT_ID: "",
+      LMSAFE_OIDC_CLIENT_SECRET: "",
+      LMSAFE_PASSWORD: "",
+    });
+    expect(blank.oidc).toBeNull();
+    expect(blank.password).toBeNull();
   });
 });
 
@@ -612,7 +881,7 @@ describe("OIDC", () => {
   beforeEach(async () => {
     oh = await createHarness({
       HF_ENDPOINT: hub.hubUrl,
-      LMSAFE_LOCAL_LOGIN: "false",
+      LMSAFE_PASSWORD: "",
       LMSAFE_PUBLIC_URL: "http://lmsafe.test",
       LMSAFE_OIDC_ISSUER: idp.issuer,
       LMSAFE_OIDC_CLIENT_ID: idp.clientId,
@@ -622,6 +891,66 @@ describe("OIDC", () => {
   });
   afterEach(async () => {
     await oh.close();
+  });
+
+  it("retires a first-run password, and its sessions, once OIDC is configured", async () => {
+    const home = await mkdtemp(join(tmpdir(), "lmsafe-sso-"));
+    const plain = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_PASSWORD: "",
+      LMSAFE_HOME: home,
+    });
+    expect(
+      (await plain.api("POST", "/api/auth/setup", { password: "before-single-sign-on" })).status,
+    ).toBe(200);
+    const oldCookie = plain.cookie;
+    await plain.close();
+
+    const sso = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_PASSWORD: "",
+      LMSAFE_HOME: home,
+      LMSAFE_PUBLIC_URL: "http://lmsafe.test",
+      LMSAFE_OIDC_ISSUER: idp.issuer,
+      LMSAFE_OIDC_CLIENT_ID: idp.clientId,
+      LMSAFE_OIDC_CLIENT_SECRET: idp.clientSecret,
+    });
+    try {
+      const me = await sso.api<Me>("GET", "/api/auth/me", undefined, { cookie: oldCookie });
+      expect(me.body).toMatchObject({
+        authenticated: false,
+        auth: { oidc: true, password: false, passwordSetup: false },
+      });
+      expect((await sso.api("GET", "/api/archives", undefined, { cookie: oldCookie })).status).toBe(
+        401,
+      );
+      const login = await sso.api("POST", "/api/auth/login", { password: "before-single-sign-on" });
+      expect(login.status).toBe(404);
+    } finally {
+      await sso.close();
+    }
+
+    // Later, an emergency LMSAFE_PASSWORD beside OIDC: the retired cookie still doesn't come back.
+    const both = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_PASSWORD: "emergency-env-password",
+      LMSAFE_HOME: home,
+      LMSAFE_PUBLIC_URL: "http://lmsafe.test",
+      LMSAFE_OIDC_ISSUER: idp.issuer,
+      LMSAFE_OIDC_CLIENT_ID: idp.clientId,
+      LMSAFE_OIDC_CLIENT_SECRET: idp.clientSecret,
+    });
+    try {
+      const archives = await both.api("GET", "/api/archives", undefined, { cookie: oldCookie });
+      expect(archives.status).toBe(401);
+      const login = async (password: string) =>
+        (await both.api("POST", "/api/auth/login", { password })).status;
+      expect(await login("before-single-sign-on")).toBe(401);
+      expect(await login("emergency-env-password")).toBe(200);
+    } finally {
+      await both.close();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   async function signIn(returnTo = "/archives") {
@@ -640,7 +969,8 @@ describe("OIDC", () => {
 
   it("signs in through the provider with PKCE and returns to the page", async () => {
     const me0 = await oh.api<Me>("GET", "/api/auth/me");
-    expect(me0.body.auth).toMatchObject({ oidc: true, local: false });
+    // OIDC alone is a sign-in method: no password, and no first-run password setup either.
+    expect(me0.body.auth).toMatchObject({ oidc: true, password: false, passwordSetup: false });
     expect((await oh.api("POST", "/api/auth/login", { password: "x" })).status).toBe(404);
 
     const done = await signIn("/archives");
@@ -652,6 +982,38 @@ describe("OIDC", () => {
     const out = await oh.api<{ logoutUrl: string }>("POST", "/api/auth/logout");
     expect(out.body.logoutUrl).toContain(`${idp.issuer}/logout`);
     expect(out.body.logoutUrl).toContain("id_token_hint=");
+  });
+
+  it("ends OIDC sessions once OIDC is no longer configured", async () => {
+    expect((await signIn()).status).toBe(302);
+    const ssoCookie = oh.cookie;
+    const home = oh.home;
+    await oh.app.close(); // keep the home: oh.close() would delete it
+    await oh.ctx.close();
+    const plain = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_PASSWORD: "now-a-password-only",
+      LMSAFE_HOME: home,
+    });
+    try {
+      const archives = await plain.api("GET", "/api/archives", undefined, { cookie: ssoCookie });
+      expect(archives.status).toBe(401);
+      const left = plain.ctx.db
+        .prepare("select count(*) as n from sessions where method = 'oidc'")
+        .get();
+      expect(left).toEqual({ n: 0 });
+    } finally {
+      await plain.close();
+      await rm(home, { recursive: true, force: true });
+    }
+    oh = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      LMSAFE_PASSWORD: "",
+      LMSAFE_PUBLIC_URL: "http://lmsafe.test",
+      LMSAFE_OIDC_ISSUER: idp.issuer,
+      LMSAFE_OIDC_CLIENT_ID: idp.clientId,
+      LMSAFE_OIDC_CLIENT_SECRET: idp.clientSecret,
+    }); // for afterEach
   });
 
   it("rejects users outside the allowed groups", async () => {

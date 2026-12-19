@@ -20,11 +20,7 @@ logger.info(
   { version: VERSION, home: config.home, archiveDir: config.archiveDir },
   "starting LMSafe",
 );
-if (!config.oidc && !config.localLogin) {
-  logger.warn(
-    "no login method is configured: set LMSAFE_OIDC_ISSUER/LMSAFE_OIDC_CLIENT_ID (or LMSAFE_LOCAL_LOGIN) to sign in",
-  );
-}
+for (const name of config.deprecatedEnv) logger.warn(`deprecated setting: ${name}`);
 if (config.host !== "127.0.0.1" && config.host !== "localhost" && !config.publicUrl) {
   logger.warn("listening on a public interface without LMSAFE_PUBLIC_URL; serve it behind HTTPS");
 }
@@ -36,6 +32,17 @@ try {
   // A locked database or an unwritable home is an operator problem: say so plainly.
   logger.fatal(err instanceof DatabaseLockedError ? err.message : err, "could not start");
   process.exit(1);
+}
+if (!ctx.config.oidc && ctx.passwords.source() === "none" && ctx.passwords.wasConfigured()) {
+  logger.error(
+    "no sign-in method is configured, so nobody can sign in. This database was set up before, " +
+      "so first-run setup stays closed: set LMSAFE_PASSWORD (or the OIDC settings) and restart.",
+  );
+} else if (ctx.passwords.setupOpen()) {
+  logger.warn(
+    "no sign-in method is set up yet: open LMSafe in a browser to create the admin password " +
+      "(or set LMSAFE_PASSWORD). Until then, anyone who can reach it can claim it.",
+  );
 }
 const app = await buildApp(ctx, { logger });
 ctx.manager.start();

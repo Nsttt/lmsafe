@@ -20,6 +20,8 @@ import {
   LoginRequest,
   type Me,
   MoveRequest,
+  PasswordChangeRequest,
+  PasswordSetupRequest,
   RepairRequest,
   RepoRequest,
   repoType,
@@ -35,8 +37,9 @@ import Fastify, {
   LogController,
 } from "fastify";
 import { z } from "zod";
-import { passwordMatches } from "../auth/local.ts";
+
 import { safeReturnTo } from "../auth/oidc.ts";
+import { PasswordBusyError } from "../auth/password.ts";
 import { SESSION_COOKIE, type Session } from "../auth/sessions.ts";
 import type { AppContext } from "../context.ts";
 import { UnsafePathError } from "../fs/archive-dir.ts";
@@ -59,6 +62,7 @@ const PUBLIC_ROUTES = new Set([
   "/api/health",
   "/api/auth/me",
   "/api/auth/login",
+  "/api/auth/setup",
   "/api/auth/oidc/login",
   "/api/auth/oidc/callback",
 ]);
@@ -202,6 +206,20 @@ export async function buildApp(
       }
     }
     req.session = ctx.sessions.read(req.cookies[SESSION_COOKIE]);
+    // A password session lives only as long as the password that issued it: rotated,
+    // replaced by LMSAFE_PASSWORD or retired by OIDC, and it's gone for good.
+    // Likewise an OIDC session ends once OIDC is no longer configured.
+    if (req.session?.user.method === "oidc" && !ctx.oidc) {
+      ctx.sessions.dropMethod("oidc");
+      req.session = null;
+    }
+    if (req.session?.user.method === "local") {
+      const current = ctx.passwords.fingerprint();
+      if (req.session.credential !== current) {
+        ctx.sessions.dropStalePasswordSessions(current);
+        req.session = null;
+      }
+    }
     const isPublic = route !== undefined && PUBLIC_ROUTES.has(route);
     if (!req.session && !isPublic) {
       return reply.code(401).send({ error: "Not signed in" });
@@ -263,7 +281,8 @@ function me(ctx: AppContext, req: FastifyRequest): Me {
     auth: {
       oidc: Boolean(ctx.oidc),
       oidcLabel: ctx.config.oidc?.label ?? "SSO",
-      local: Boolean(ctx.config.localLogin),
+      password: ctx.passwords.source() !== "none",
+      passwordSetup: ctx.passwords.setupOpen(),
     },
     setup: { hfToken: Boolean(ctx.settings.hfToken()) },
     version: VERSION,
@@ -274,26 +293,65 @@ function loginErrorRedirect(reply: FastifyReply, message: string) {
   return reply.redirect(`/login?error=${encodeURIComponent(message)}`);
 }
 
+/**
+ * Check a password against the per-IP lockout. The attempt is counted before the
+ * (slow) hash check starts, so parallel requests can't slip past the limit while
+ * earlier checks are still running; a correct password clears the count.
+ */
+async function checkPasswordFor(
+  ctx: AppContext,
+  req: FastifyRequest,
+  password: string,
+): Promise<string | null> {
+  const wait = ctx.throttle.lockedFor(req.ip);
+  if (wait > 0) throw new AppError(429, `Too many failed attempts; try again in ${wait}s`);
+  ctx.throttle.fail(req.ip);
+  let credential: string | null;
+  try {
+    credential = await ctx.passwords.verify(password);
+  } catch (err) {
+    if (err instanceof PasswordBusyError) throw new AppError(429, err.message);
+    throw err;
+  }
+  if (credential) ctx.throttle.succeed(req.ip);
+  return credential;
+}
+
 function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
+  const checkPassword = (req: FastifyRequest, password: string) =>
+    checkPasswordFor(ctx, req, password);
   app.get("/api/health", async () => ({ ok: true, version: VERSION }));
   app.get("/api/auth/me", async (req) => me(ctx, req));
 
+  /** Start a password session bound to the password (`credential`) it was signed in with. */
+  const signInAdmin = (req: FastifyRequest, reply: FastifyReply, credential: string | null) => {
+    const user = { id: "local", name: "Admin", email: null, method: "local" as const };
+    setSessionCookie(ctx, reply, ctx.sessions.create(user, null, credential));
+    req.session = { user, idToken: null, credential };
+    return me(ctx, req);
+  };
+
   app.post("/api/auth/login", async (req, reply) => {
-    const local = ctx.config.localLogin;
-    if (!local) throw new AppError(404, "Local login is disabled");
-    const wait = ctx.throttle.lockedFor(req.ip);
-    if (wait > 0) throw new AppError(429, `Too many failed attempts; try again in ${wait}s`);
+    if (ctx.passwords.source() === "none") {
+      throw new AppError(404, "Password sign-in is not enabled");
+    }
     const { password } = parse(LoginRequest, req.body);
-    if (!passwordMatches(local.password, password)) {
-      ctx.throttle.fail(req.ip);
-      req.log.warn({ ip: req.ip }, "failed local login");
+    const credential = await checkPassword(req, password);
+    if (!credential) {
+      req.log.warn({ ip: req.ip }, "failed password sign-in");
       throw new AppError(401, "Wrong password");
     }
-    ctx.throttle.succeed(req.ip);
-    const user = { id: "local", name: "Local admin", email: null, method: "local" as const };
-    setSessionCookie(ctx, reply, ctx.sessions.create(user, null));
-    req.session = { user, idToken: null };
-    return me(ctx, req);
+    return signInAdmin(req, reply, credential);
+  });
+
+  // First run without OIDC or LMSAFE_PASSWORD: the first visitor creates the admin password.
+  app.post("/api/auth/setup", async (req, reply) => {
+    const { password } = parse(PasswordSetupRequest, req.body);
+    if (!(await ctx.passwords.setup(password))) {
+      throw new AppError(409, "Sign-in is already set up");
+    }
+    req.log.info({ ip: req.ip }, "admin password created on first run");
+    return signInAdmin(req, reply, ctx.passwords.fingerprint());
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
@@ -340,6 +398,7 @@ async function settingsView(ctx: AppContext): Promise<Settings> {
   const user = token ? await ctx.cache.whoami.get(token, () => ctx.hub.whoami()) : null;
   return {
     version: VERSION,
+    password: ctx.passwords.source(),
     hfToken: {
       source: ctx.settings.hfTokenSource(),
       preview: token ? maskToken(token) : null,
@@ -540,6 +599,27 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     ctx.cache.model.clear(); // gated cards may now be visible
     ctx.events.invalidate("settings");
     return settingsView(ctx);
+  });
+
+  app.put("/api/settings/password", async (req, reply) => {
+    const { current, password } = parse(PasswordChangeRequest, req.body);
+    const source = ctx.passwords.source();
+    if (source === "env") {
+      throw new AppError(409, "The password is set by LMSAFE_PASSWORD; change it there");
+    }
+    if (source === "none") throw new AppError(409, "No admin password is set");
+    const verified = await checkPasswordFor(ctx, req, current);
+    if (!verified) throw new AppError(400, "The current password isn't right");
+    if (!(await ctx.passwords.replace(password, verified))) {
+      throw new AppError(409, "The password was changed at the same time; sign in again");
+    }
+    // Every session issued under the old password ends; this browser gets a fresh one.
+    const credential = ctx.passwords.fingerprint();
+    ctx.sessions.dropStalePasswordSessions(credential);
+    const user = { id: "local", name: "Admin", email: null, method: "local" as const };
+    setSessionCookie(ctx, reply, ctx.sessions.create(user, null, credential));
+    req.log.info("admin password changed; other password sessions signed out");
+    return { ok: true as const };
   });
 }
 

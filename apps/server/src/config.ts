@@ -4,6 +4,7 @@
  */
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { MIN_PASSWORD_LENGTH } from "@lmsafe/shared";
 import { z } from "zod";
 
 const bool = z
@@ -59,9 +60,15 @@ const Env = z.object({
   LMSAFE_OIDC_ALLOWED_GROUPS: list,
   LMSAFE_OIDC_GROUPS_CLAIM: z.string().default("groups"),
 
-  // Break-glass local login. Off unless explicitly enabled.
-  LMSAFE_LOCAL_LOGIN: bool,
+  // Password sign-in.
+  /**
+   * Admin password for password sign-in. Without it (and without OIDC), the
+   * first visitor creates one in the UI. LMSAFE_LOCAL_PASSWORD is the 0.1 name.
+   */
+  LMSAFE_PASSWORD: z.string().optional(),
   LMSAFE_LOCAL_PASSWORD: z.string().optional(),
+  /** 0.1 switch for the local password; no longer needed (the password alone enables it). */
+  LMSAFE_LOCAL_LOGIN: bool,
 
   // Engine
   LMSAFE_MAX_ACTIVE: int(1, 1),
@@ -84,7 +91,12 @@ function expandHome(p: string): string {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
-  const parsed = Env.safeParse(env);
+  // A blank line in .env (`LMSAFE_OIDC_ISSUER=`) arrives as an empty string: treat it as unset,
+  // so the example file works as copied, with the optional sections left empty.
+  const set = Object.fromEntries(
+    Object.entries(env).filter(([, v]) => v !== undefined && v !== ""),
+  );
+  const parsed = Env.safeParse(set);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Invalid configuration:\n${issues}`);
@@ -102,12 +114,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       "LMSAFE_PUBLIC_URL is required when OIDC is configured (it builds the redirect URI)",
     );
   }
-  const localLogin = e.LMSAFE_LOCAL_LOGIN ?? false;
-  if (localLogin && !e.LMSAFE_LOCAL_PASSWORD) {
-    throw new Error("LMSAFE_LOCAL_LOGIN=true requires LMSAFE_LOCAL_PASSWORD");
+  // The 0.1 name only ever counted with LMSAFE_LOCAL_LOGIN=true: keep that, so an upgrade
+  // never turns on a password a deployment had switched off.
+  const legacyPassword = e.LMSAFE_LOCAL_LOGIN === true ? e.LMSAFE_LOCAL_PASSWORD : undefined;
+  if (e.LMSAFE_LOCAL_LOGIN === true && !e.LMSAFE_PASSWORD && !legacyPassword) {
+    // 0.1 refused to start here too. Starting would open first-run setup to whoever comes first.
+    throw new Error("LMSAFE_LOCAL_LOGIN=true needs a password: set LMSAFE_PASSWORD");
   }
-  if (localLogin && (e.LMSAFE_LOCAL_PASSWORD?.length ?? 0) < 12) {
-    throw new Error("LMSAFE_LOCAL_PASSWORD must be at least 12 characters");
+  const password = e.LMSAFE_PASSWORD || legacyPassword || null;
+  if (password !== null && password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(`LMSAFE_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters`);
   }
   const publicUrl = e.LMSAFE_PUBLIC_URL?.replace(/\/+$/, "") ?? null;
 
@@ -138,7 +154,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
           redirectUri: `${publicUrl}/api/auth/oidc/callback`,
         }
       : null,
-    localLogin: localLogin ? { password: e.LMSAFE_LOCAL_PASSWORD! } : null,
+    /** Admin password from the environment (null: first-run setup or OIDC only). */
+    password,
+    /** Old variable names still in use, for a startup notice. */
+    deprecatedEnv: [
+      legacyPassword && !e.LMSAFE_PASSWORD ? "LMSAFE_LOCAL_PASSWORD (now LMSAFE_PASSWORD)" : null,
+      e.LMSAFE_LOCAL_LOGIN === true
+        ? "LMSAFE_LOCAL_LOGIN (no longer needed: LMSAFE_PASSWORD alone turns password sign-in on)"
+        : null,
+      e.LMSAFE_LOCAL_LOGIN === false && e.LMSAFE_LOCAL_PASSWORD
+        ? "LMSAFE_LOCAL_PASSWORD (ignored: LMSAFE_LOCAL_LOGIN=false; remove both)"
+        : null,
+    ].filter((v): v is string => v !== null),
     engine: {
       maxActive: e.LMSAFE_MAX_ACTIVE,
       maxVerify: e.LMSAFE_MAX_VERIFY,

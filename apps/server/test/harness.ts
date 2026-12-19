@@ -37,8 +37,7 @@ export async function createHarness(env: Record<string, string>): Promise<Harnes
   const home = env.LMSAFE_HOME ?? (await mkdtemp(join(tmpdir(), "lmsafe-test-")));
   const config = loadConfig({
     LMSAFE_HOME: home,
-    LMSAFE_LOCAL_LOGIN: "true",
-    LMSAFE_LOCAL_PASSWORD: LOCAL_PASSWORD,
+    LMSAFE_PASSWORD: LOCAL_PASSWORD,
     LMSAFE_UPDATE_CHECK_HOURS: "0",
     LMSAFE_CONNECTIONS: "4",
     LMSAFE_CHUNK_MB: "1",

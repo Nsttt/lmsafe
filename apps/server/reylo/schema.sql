@@ -101,6 +101,9 @@ create table sessions (
   method text not null check (method in ('oidc', 'local')),
   -- kept for RP-initiated logout (id_token_hint)
   id_token text,
+  -- password sessions: fingerprint of the password that issued them; the session
+  -- is valid only while that password is still the current one
+  credential text,
   created_at text not null,
   expires_at text not null,
   last_seen_at text not null

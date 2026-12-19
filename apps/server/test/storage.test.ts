@@ -2,9 +2,10 @@
  * Storage on the filesystems people actually use: local disks, NFS and SMB
  * shares from a NAS, FUSE mounts, Docker Desktop bind mounts.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Settings, Store } from "@lmsafe/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -234,5 +235,33 @@ describe("store filesystems", () => {
     } finally {
       await h.close();
     }
+  });
+});
+
+describe("migrations", () => {
+  it("marks 0.1 installs as configured but leaves brand-new databases fresh", async () => {
+    const dir = join(import.meta.dirname, "..", "reylo", "migrations");
+    const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
+    const mark = files.find((f) => f.includes("mark_upgraded_installs"));
+    expect(mark).toBeDefined();
+    const run = async (db: DatabaseSync, upTo: (f: string) => boolean) => {
+      for (const f of files.filter(upTo)) db.exec(await readFile(join(dir, f), "utf8"));
+    };
+    const marker = (db: DatabaseSync) =>
+      db.prepare("select value from settings where key = 'sign_in_configured'").get();
+
+    // An install from 0.1: migrated up to before the marker, with its default store.
+    const upgraded = new DatabaseSync(":memory:");
+    await run(upgraded, (f) => f < mark!);
+    upgraded
+      .prepare("insert into stores (id, name, path, is_default, created_at) values (?, ?, ?, 1, ?)")
+      .run("s1", "default", "/data/archives", new Date().toISOString());
+    await run(upgraded, (f) => f >= mark!);
+    expect(marker(upgraded)).toEqual({ value: "upgraded" });
+
+    // A brand-new database: every migration runs before any store exists.
+    const fresh = new DatabaseSync(":memory:");
+    await run(fresh, () => true);
+    expect(marker(fresh)).toBeUndefined();
   });
 });

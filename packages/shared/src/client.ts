@@ -99,8 +99,10 @@ export function createApiClient(options: ClientOptions = {}) {
 
     auth: {
       me: () => get<Me>("/api/auth/me"),
-      /** Local break-glass login; only available when the server enables it. */
+      /** Password sign-in; only available when a password is configured. */
       login: (password: string) => post<Me>("/api/auth/login", { password }),
+      /** First run only: create the admin password and sign in with it. */
+      setupPassword: (password: string) => post<Me>("/api/auth/setup", { password }),
       /** Ends the session. `logoutUrl` is the IdP end-session URL to visit next, if any. */
       logout: () => post<{ ok: true; logoutUrl: string | null }>("/api/auth/logout"),
       /** Full-page navigation target that starts the OIDC login flow. */
@@ -181,6 +183,9 @@ export function createApiClient(options: ClientOptions = {}) {
       get: () => get<Settings>("/api/settings"),
       setHfToken: (token: string | null) =>
         request<Settings>("PUT", "/api/settings/hf-token", { body: { token } }),
+      /** Change the admin password created on first run (not one set in the environment). */
+      changePassword: (current: string, password: string) =>
+        request<{ ok: true }>("PUT", "/api/settings/password", { body: { current, password } }),
     },
   };
 }

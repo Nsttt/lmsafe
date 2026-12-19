@@ -4,6 +4,7 @@ select
   email,
   method,
   id_token as "idToken",
+  credential,
   expires_at as "expiresAt",
   last_seen_at as "lastSeenAt"
 from sessions

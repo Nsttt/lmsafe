@@ -9,6 +9,8 @@ import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
 import deleteExpiredSessions from "../db/queries/delete_expired_sessions.sql";
 import deleteSession from "../db/queries/delete_session.sql";
+import deleteSessionsByMethod from "../db/queries/delete_sessions_by_method.sql";
+import deleteStalePasswordSessions from "../db/queries/delete_stale_password_sessions.sql";
 import getSession from "../db/queries/get_session.sql";
 import insertSession from "../db/queries/insert_session.sql";
 import touchSession from "../db/queries/touch_session.sql";
@@ -22,6 +24,8 @@ const hashId = (raw: string) => createHash("sha256").update(raw).digest("hex");
 export interface Session {
   user: User;
   idToken: string | null;
+  /** Password sessions: fingerprint of the password that issued them. */
+  credential: string | null;
 }
 
 export class SessionStore {
@@ -37,7 +41,7 @@ export class SessionStore {
     return Math.floor(this.#ttlMs / 1000);
   }
 
-  create(user: User, idToken: string | null): string {
+  create(user: User, idToken: string | null, credential: string | null = null): string {
     const raw = randomBytes(32).toString("base64url");
     insertSession.runSync(this.#db, {
       idHash: hashId(raw),
@@ -46,6 +50,7 @@ export class SessionStore {
       email: user.email,
       method: user.method,
       idToken,
+      credential,
       now: nowIso(),
       expiresAt: new Date(Date.now() + this.#ttlMs).toISOString(),
     });
@@ -69,11 +74,22 @@ export class SessionStore {
     return {
       user: { id: row.userId, name: row.name, email: row.email, method: method.data },
       idToken: row.idToken,
+      credential: row.credential,
     };
   }
 
   destroy(raw: string | undefined): void {
     if (raw) deleteSession.runSync(this.#db, { idHash: hashId(raw) });
+  }
+
+  /** Delete password sessions not issued under `credential` (null: password sign-in is off). */
+  dropStalePasswordSessions(credential: string | null): void {
+    deleteStalePasswordSessions.runSync(this.#db, { credential: credential ?? "" });
+  }
+
+  /** End every session of a sign-in method that is no longer enabled. */
+  dropMethod(method: User["method"]): void {
+    deleteSessionsByMethod.runSync(this.#db, { method });
   }
 
   prune(): void {

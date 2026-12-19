@@ -1,6 +1,10 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: 1225b671
+schema: 594202d5
 migrations:
   - name: 20261219182202_initial.sql
     checksum: 502c2fef
+  - name: 20261219231141_session_credential.sql
+    checksum: 60005ba7
+  - name: 20261219232754_mark_upgraded_installs.sql
+    checksum: 303a3508
