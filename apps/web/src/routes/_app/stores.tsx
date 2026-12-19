@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { CopyButton } from "@/components/bits.tsx";
+import { FilesystemInfo } from "@/components/filesystem.tsx";
 import { EmptyState, ErrorState, Page, PageHeader } from "@/components/page.tsx";
 import { ConfirmDialog } from "@/components/ui/alert-dialog.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -124,7 +125,11 @@ function StoreCard({ store }: { store: Store }) {
                   <Star /> default
                 </Badge>
               ) : null}
-              {!store.writable ? (
+              {!store.reachable ? (
+                <Badge tone="danger">
+                  <TriangleExclamationPoint /> not responding
+                </Badge>
+              ) : !store.writable ? (
                 <Badge tone="danger">
                   <TriangleExclamationPoint /> not writable
                 </Badge>
@@ -187,6 +192,16 @@ function StoreCard({ store }: { store: Store }) {
       </dl>
 
       <DiskBar store={store} />
+
+      {store.reachable ? (
+        <FilesystemInfo fs={store.filesystem} />
+      ) : (
+        <p className="text-xs text-danger">
+          The path didn't answer within a few seconds. If it's a network share, check that it is
+          mounted and the NAS is reachable. New downloads into this store are refused until it
+          answers.
+        </p>
+      )}
 
       <ConfirmDialog
         open={confirmDelete}

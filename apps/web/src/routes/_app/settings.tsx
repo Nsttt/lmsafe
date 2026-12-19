@@ -5,6 +5,7 @@ import { KeyRound, ShieldCheck, UserRound } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { Stat } from "@/components/bits.tsx";
+import { FilesystemInfo } from "@/components/filesystem.tsx";
 import { ErrorState, Page, PageHeader } from "@/components/page.tsx";
 import { ConfirmDialog } from "@/components/ui/alert-dialog.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -212,6 +213,37 @@ function EngineCard({ settings }: { settings: Settings }) {
   );
 }
 
+function DatabaseCard({ settings }: { settings: Settings }) {
+  const d = settings.database;
+  return (
+    <Card>
+      <CardHeader>
+        <div className="grid gap-1">
+          <CardTitle>Database</CardTitle>
+          <CardDescription>
+            Jobs, stores, sessions and the token live here; the archives themselves are described by
+            the .hfc.json beside each one, so a store rescan can rebuild the catalog.
+          </CardDescription>
+        </div>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <Stat label="Path" className="col-span-2 sm:col-span-3">
+            <span className="num text-[13px] [overflow-wrap:anywhere]">{d.path}</span>
+          </Stat>
+          <Stat label="Journal">
+            {d.journal === "wal" ? "Write-ahead log" : "Rollback journal"}
+          </Stat>
+          <Stat label="Locking">
+            {d.exclusive ? "Exclusive to this server" : "Shared (local disk)"}
+          </Stat>
+        </dl>
+        <FilesystemInfo fs={d.filesystem} />
+      </CardContent>
+    </Card>
+  );
+}
+
 function SettingsPage() {
   const settings = useQuery(settingsQuery);
   return (
@@ -229,6 +261,7 @@ function SettingsPage() {
         <>
           <HfTokenCard settings={settings.data} />
           <EngineCard settings={settings.data} />
+          <DatabaseCard settings={settings.data} />
         </>
       )}
     </Page>
