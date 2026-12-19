@@ -1,17 +1,53 @@
 import { describe, expect, it } from "vitest";
 import { formatBytes, formatDuration } from "./format.ts";
-import { isSafeRepoPath, isValidRepoId, repoIdFromHubPath } from "./repo.ts";
+import {
+  bareRepoId,
+  isSafeRepoPath,
+  isValidRepoId,
+  repoIdFromHubPath,
+  repoType,
+  toRepoId,
+} from "./repo.ts";
 
 describe("isValidRepoId", () => {
-  it.each(["gpt2", "openai-community/gpt2", "Qwen/Qwen3-8B", "a.b/c_d-1.0"])("accepts %s", (id) => {
+  it.each([
+    "gpt2",
+    "openai-community/gpt2",
+    "Qwen/Qwen3-8B",
+    "a.b/c_d-1.0",
+    "datasets/rajpurkar/squad",
+    "datasets/squad",
+  ])("accepts %s", (id) => {
     expect(isValidRepoId(id)).toBe(true);
   });
-  it.each(["", "/x", "a/../b", "..", "a/b/c", "a\\b", "a/.hidden", "a/b..c", "a:b/c"])(
-    "rejects %s",
-    (id) => {
-      expect(isValidRepoId(id)).toBe(false);
-    },
-  );
+  it.each([
+    "",
+    "/x",
+    "a/../b",
+    "..",
+    "a/b/c",
+    "a\\b",
+    "a/.hidden",
+    "a/b..c",
+    "a:b/c",
+    "datasets/",
+    "datasets/a/b/c",
+    "datasets/../etc",
+  ])("rejects %s", (id) => {
+    expect(isValidRepoId(id)).toBe(false);
+  });
+});
+
+describe("repo types", () => {
+  it("tells datasets from models by the Hub's URL prefix", () => {
+    expect(repoType("Qwen/Qwen3-8B")).toBe("model");
+    expect(repoType("datasets/rajpurkar/squad")).toBe("dataset");
+    expect(bareRepoId("datasets/rajpurkar/squad")).toBe("rajpurkar/squad");
+    expect(bareRepoId("Qwen/Qwen3-8B")).toBe("Qwen/Qwen3-8B");
+    expect(toRepoId("dataset", "rajpurkar/squad")).toBe("datasets/rajpurkar/squad");
+    expect(toRepoId("dataset", "datasets/rajpurkar/squad")).toBe("datasets/rajpurkar/squad");
+    expect(toRepoId("model", "Qwen/Qwen3-8B")).toBe("Qwen/Qwen3-8B");
+  });
 });
 
 describe("isSafeRepoPath", () => {
@@ -30,9 +66,14 @@ describe("repoIdFromHubPath", () => {
     expect(repoIdFromHubPath("/Qwen/Qwen3-8B/tree/main/onnx")).toBe("Qwen/Qwen3-8B");
     expect(repoIdFromHubPath("/openai-community/gpt2/")).toBe("openai-community/gpt2");
   });
-  it("ignores non-model pages", () => {
+  it("extracts dataset ids from dataset pages and subpages", () => {
+    expect(repoIdFromHubPath("/datasets/foo/bar")).toBe("datasets/foo/bar");
+    expect(repoIdFromHubPath("/datasets/foo/bar/viewer/default/train")).toBe("datasets/foo/bar");
+    expect(repoIdFromHubPath("/datasets/foo")).toBeNull();
+    expect(repoIdFromHubPath("/datasets")).toBeNull();
+  });
+  it("ignores other pages", () => {
     expect(repoIdFromHubPath("/")).toBeNull();
-    expect(repoIdFromHubPath("/datasets/foo/bar")).toBeNull();
     expect(repoIdFromHubPath("/spaces/foo/bar")).toBeNull();
     expect(repoIdFromHubPath("/meta-llama")).toBeNull();
     expect(repoIdFromHubPath("/docs/hub")).toBeNull();

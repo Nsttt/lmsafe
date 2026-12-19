@@ -2,7 +2,12 @@
  * Composition root: builds every service from the config. The HTTP layer and
  * tests both start from here.
  */
-import type { HubModelDetail, HubModelsPage } from "@hf-cloner/shared";
+import type {
+  HubDatasetDetail,
+  HubDatasetsPage,
+  HubModelDetail,
+  HubModelsPage,
+} from "@hf-cloner/shared";
 import { LoginThrottle } from "./auth/local.ts";
 import { OidcProvider } from "./auth/oidc.ts";
 import { SessionStore } from "./auth/sessions.ts";
@@ -34,6 +39,8 @@ export interface AppContext {
   cache: {
     models: TtlCache<HubModelsPage>;
     model: TtlCache<HubModelDetail>;
+    datasets: TtlCache<HubDatasetsPage>;
+    dataset: TtlCache<HubDatasetDetail>;
     whoami: TtlCache<string | null>;
     avatars: TtlCache<string | null>;
   };
@@ -103,6 +110,8 @@ export async function createContext(
     cache: {
       models: new TtlCache(60_000),
       model: new TtlCache(5 * 60_000, 200),
+      datasets: new TtlCache(60_000),
+      dataset: new TtlCache(5 * 60_000, 200),
       whoami: new TtlCache(10 * 60_000, 4),
       avatars: new TtlCache(24 * 3_600_000, 5000),
     },

@@ -1,6 +1,6 @@
 /**
  * Curated Discover facets. The Hub has hundreds of tags; these are the ones
- * worth a one-click filter when looking for models to archive.
+ * worth a one-click filter when looking for models and datasets to archive.
  */
 export interface Facet {
   id: string;
@@ -77,6 +77,69 @@ export const LIBRARIES: Facet[] = [
   { id: "gptq", label: "GPTQ" },
   { id: "awq", label: "AWQ" },
 ];
+
+/** Dataset task categories worth a one-click filter (the Hub's `task_categories:` tags). */
+export const DATASET_TASKS: Facet[] = [
+  { id: "text-generation", label: "Text Generation" },
+  { id: "question-answering", label: "Question Answering" },
+  { id: "text-classification", label: "Text Classification" },
+  { id: "summarization", label: "Summarization" },
+  { id: "translation", label: "Translation" },
+  { id: "token-classification", label: "Token Classification" },
+  { id: "image-text-to-text", label: "Image-Text-to-Text" },
+  { id: "visual-question-answering", label: "Visual Question Answering" },
+  { id: "image-classification", label: "Image Classification" },
+  { id: "object-detection", label: "Object Detection" },
+  { id: "text-to-image", label: "Text-to-Image" },
+  { id: "automatic-speech-recognition", label: "Speech Recognition" },
+  { id: "text-to-speech", label: "Text-to-Speech" },
+  { id: "feature-extraction", label: "Feature Extraction" },
+];
+
+export const DATASET_MODALITIES: Facet[] = [
+  { id: "text", label: "Text" },
+  { id: "image", label: "Image" },
+  { id: "audio", label: "Audio" },
+  { id: "video", label: "Video" },
+  { id: "tabular", label: "Tabular" },
+  { id: "document", label: "Document" },
+  { id: "timeseries", label: "Time-series" },
+  { id: "3d", label: "3D" },
+  { id: "geospatial", label: "Geospatial" },
+];
+
+/** Row-count buckets, smallest first, as the Hub's `size_categories:` tags name them. */
+export const DATASET_SIZES: Facet[] = [
+  { id: "n<1K", label: "< 1K rows" },
+  { id: "1K<n<10K", label: "1K–10K rows" },
+  { id: "10K<n<100K", label: "10K–100K rows" },
+  { id: "100K<n<1M", label: "100K–1M rows" },
+  { id: "1M<n<10M", label: "1M–10M rows" },
+  { id: "10M<n<100M", label: "10M–100M rows" },
+  { id: "100M<n<1B", label: "100M–1B rows" },
+  { id: "1B<n<10B", label: "1B–10B rows" },
+  { id: "10B<n<100B", label: "10B–100B rows" },
+  { id: "100B<n<1T", label: "100B–1T rows" },
+  { id: "n>1T", label: "> 1T rows" },
+];
+
+export const DATASET_FORMATS: Facet[] = [
+  { id: "parquet", label: "Parquet" },
+  { id: "json", label: "JSON" },
+  { id: "csv", label: "CSV" },
+  { id: "text", label: "Text" },
+  { id: "arrow", label: "Arrow" },
+  { id: "imagefolder", label: "Image folder" },
+  { id: "audiofolder", label: "Audio folder" },
+  { id: "webdataset", label: "WebDataset" },
+];
+
+const facetLabel = (list: Facet[], id: string) => list.find((f) => f.id === id)?.label ?? id;
+
+export const modalityLabel = (id: string) => facetLabel(DATASET_MODALITIES, id);
+export const formatLabel = (id: string) => facetLabel(DATASET_FORMATS, id);
+/** "10K<n<100K" -> "10K–100K rows". */
+export const sizeCategoryLabel = (id: string) => facetLabel(DATASET_SIZES, id);
 
 export const SORT_LABELS = {
   trending: "Trending",

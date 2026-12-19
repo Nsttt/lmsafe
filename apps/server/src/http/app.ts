@@ -13,6 +13,7 @@ import {
   FilesChangeRequest,
   HF_TOKEN_REQUIRED,
   HfTokenRequest,
+  HubDatasetsQuery,
   HubModelsQuery,
   isValidRepoId,
   JobFilesRequest,
@@ -21,6 +22,7 @@ import {
   MoveRequest,
   RepairRequest,
   RepoRequest,
+  repoType,
   type Settings,
   StoreCreateRequest,
   UpdateRequest,
@@ -67,6 +69,8 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const HUB_ROUTES = new Set([
   "GET /api/hub/models",
   "GET /api/hub/model",
+  "GET /api/hub/datasets",
+  "GET /api/hub/dataset",
   "GET /api/hub/avatar",
   "GET /api/files",
   "POST /api/archives",
@@ -91,8 +95,20 @@ function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
 }
 
 const RepoQuery = z.object({
-  repoId: z.string().trim().refine(isValidRepoId, "not a valid repo id (expected owner/name)"),
+  repoId: z
+    .string()
+    .trim()
+    .refine(isValidRepoId, "not a valid repo id (expected owner/name or datasets/owner/name)"),
   revision: z.string().trim().min(1).max(200).optional(),
+});
+
+const ModelQuery = RepoQuery.refine((q) => repoType(q.repoId) === "model", {
+  message: "a dataset id; use /api/hub/dataset",
+  path: ["repoId"],
+});
+const DatasetQuery = RepoQuery.refine((q) => repoType(q.repoId) === "dataset", {
+  message: "not a dataset id (expected datasets/owner/name)",
+  path: ["repoId"],
 });
 
 const IdParams = z.object({ id: z.string().min(1).max(64) });
@@ -194,7 +210,7 @@ export async function buildApp(
       !ctx.settings.hfToken()
     ) {
       return reply.code(428).send({
-        error: "Connect a Hugging Face token to browse and archive models",
+        error: "Connect a Hugging Face token to browse and archive models and datasets",
         code: HF_TOKEN_REQUIRED,
       });
     }
@@ -354,8 +370,27 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     return ctx.cache.models.get(JSON.stringify(q), () => ctx.hub.models(q));
   });
   app.get("/api/hub/model", async (req) => {
-    const { repoId } = parse(RepoQuery, req.query);
+    const { repoId } = parse(ModelQuery, req.query);
     return ctx.cache.model.get(repoId, () => ctx.hub.model(repoId));
+  });
+  app.get("/api/hub/datasets", async (req) => {
+    const raw = (req.query ?? {}) as Record<string, string | undefined>;
+    const q = parse(HubDatasetsQuery, {
+      ...raw,
+      limit: raw.limit ? Number(raw.limit) : undefined,
+      q: raw.q || undefined,
+      task: raw.task || undefined,
+      modality: raw.modality || undefined,
+      format: raw.format || undefined,
+      size: raw.size || undefined,
+      author: raw.author || undefined,
+      cursor: raw.cursor || undefined,
+    });
+    return ctx.cache.datasets.get(JSON.stringify(q), () => ctx.hub.datasets(q));
+  });
+  app.get("/api/hub/dataset", async (req) => {
+    const { repoId } = parse(DatasetQuery, req.query);
+    return ctx.cache.dataset.get(repoId, () => ctx.hub.dataset(repoId));
   });
 
   // Author avatars for the catalogue: resolve once a day, then send the browser to the CDN.

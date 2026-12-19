@@ -9,12 +9,22 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+/**
+ * A repo, keyed by our repo id: "owner/name" for models, "datasets/owner/name"
+ * for datasets (the Hub answers with the bare id under /api/datasets).
+ */
 export interface FakeRepo {
   sha: string;
   files: Record<string, Buffer>;
   gated?: boolean;
   pipelineTag?: string;
+  /** Hub tags, e.g. "task_categories:question-answering" on datasets. */
+  tags?: string[];
 }
+
+const DATASET = "datasets/";
+const isDataset = (id: string) => id.startsWith(DATASET);
+const bare = (id: string) => (isDataset(id) ? id.slice(DATASET.length) : id);
 
 export interface CdnFaults {
   /** Fail this many upcoming CDN requests with HTTP 500. */
@@ -78,7 +88,7 @@ export class FakeHub {
     if (path === "/api/models") {
       const q = (url.searchParams.get("search") ?? "").toLowerCase();
       const items = [...this.repos.entries()]
-        .filter(([id]) => id.toLowerCase().includes(q))
+        .filter(([id]) => !isDataset(id) && id.toLowerCase().includes(q))
         .map(([id, r]) => ({
           id,
           downloads: 10,
@@ -91,10 +101,29 @@ export class FakeHub {
       return json(res, 200, items);
     }
 
+    if (path === "/api/datasets") {
+      const q = (url.searchParams.get("search") ?? "").toLowerCase();
+      const filters = url.searchParams.getAll("filter");
+      const items = [...this.repos.entries()]
+        .filter(([id]) => isDataset(id) && bare(id).toLowerCase().includes(q))
+        .filter(([, r]) => filters.every((f) => (r.tags ?? []).includes(f)))
+        .map(([id, r]) => ({
+          id: bare(id),
+          downloads: 20,
+          likes: 2,
+          lastModified: "2026-01-01T00:00:00.000Z",
+          gated: r.gated ? "manual" : false,
+          private: false,
+          tags: r.tags ?? [],
+          mainSize: Object.values(r.files).reduce((n, b) => n + b.length, 0),
+        }));
+      return json(res, 200, items);
+    }
+
     const avatar = /^\/api\/(organizations|users)\/([^/]+)\/avatar$/.exec(path);
     if (avatar) {
       const owner = avatar[2]!;
-      const known = [...this.repos.keys()].some((id) => id.split("/")[0] === owner);
+      const known = [...this.repos.keys()].some((id) => bare(id).split("/")[0] === owner);
       if (avatar[1] === "organizations" && known) {
         return json(res, 200, { avatarUrl: `https://cdn-avatars.example/${owner}.png` });
       }
@@ -105,9 +134,9 @@ export class FakeHub {
       return this.#authorized(req) ? json(res, 200, { name: "tester" }) : json(res, 401, {});
     }
 
-    const info = /^\/api\/models\/(.+)\/revision\/([^/]+)$/.exec(path);
+    const info = /^\/api\/(models|datasets)\/(.+)\/revision\/([^/]+)$/.exec(path);
     if (info) {
-      const repo = this.repos.get(info[1]!);
+      const repo = this.repos.get(info[1] === "datasets" ? `${DATASET}${info[2]}` : info[2]!);
       if (!repo) return json(res, 401, { error: "Repository not found" });
       const siblings = Object.entries(repo.files).map(([rfilename, data]) =>
         data.length >= LFS_THRESHOLD
@@ -120,7 +149,7 @@ export class FakeHub {
           : { rfilename, size: data.length, blobId: gitBlob(data) },
       );
       return json(res, 200, {
-        id: info[1],
+        id: info[2],
         sha: repo.sha,
         pipeline_tag: repo.pipelineTag,
         gated: repo.gated ? "manual" : false,
@@ -142,6 +171,22 @@ export class FakeHub {
         gated: repo.gated ? "manual" : false,
         tags: ["safetensors", "region:us", "license:mit"],
         cardData: { license: "mit" },
+      });
+    }
+
+    const dsDetail = /^\/api\/datasets\/([^/]+\/[^/]+)$/.exec(path);
+    if (dsDetail) {
+      const repo = this.repos.get(`${DATASET}${dsDetail[1]}`);
+      if (!repo) return json(res, 401, { error: "Repository not found" });
+      return json(res, 200, {
+        id: dsDetail[1],
+        author: dsDetail[1]!.split("/")[0],
+        sha: repo.sha,
+        downloads: 20,
+        likes: 2,
+        gated: repo.gated ? "manual" : false,
+        tags: [...(repo.tags ?? []), "region:us", "license:cc-by-4.0"],
+        cardData: { license: "cc-by-4.0", pretty_name: "Test Corpus" },
       });
     }
 

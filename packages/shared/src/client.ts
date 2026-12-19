@@ -11,6 +11,9 @@ import type {
   ArchiveRequest,
   ArchiveStatus,
   FilesResponse,
+  HubDatasetDetail,
+  HubDatasetsPage,
+  HubDatasetsQuery,
   HubModelDetail,
   HubModelsPage,
   HubModelsQuery,
@@ -114,6 +117,11 @@ export function createApiClient(options: ClientOptions = {}) {
       avatarUrl: (author: string) => `${base}/api/hub/avatar?author=${encodeURIComponent(author)}`,
       /** Everything the model page needs: metadata, files, and the rendered card source. */
       model: (repoId: string) => get<HubModelDetail>("/api/hub/model", { repoId }),
+      /** Browse/search datasets like huggingface.co/datasets. */
+      datasets: (query: HubDatasetsQuery = {}) =>
+        get<HubDatasetsPage>("/api/hub/datasets", { ...query }),
+      /** Everything the dataset page needs. `repoId` is "datasets/owner/name". */
+      dataset: (repoId: string) => get<HubDatasetDetail>("/api/hub/dataset", { repoId }),
     },
 
     files: (repoId: string, revision?: string) =>

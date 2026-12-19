@@ -1,5 +1,6 @@
 /**
- * Layout of one archived model directory:
+ * Layout of one archived repo directory (datasets nest one level deeper, under
+ * `<store>/datasets/<owner>/<name>/`, mirroring their huggingface.co URL):
  *
  *   <store>/<owner>/<name>/            the model files, exactly as on the Hub
  *   <store>/<owner>/<name>/.hfc.json   metadata: the source of truth for this archive

@@ -1,11 +1,23 @@
 /**
  * Thin client for the Hugging Face Hub REST API. Only the endpoints the
- * archiver needs: model search, model metadata with per-file blob info, and
- * file resolve URLs. `endpoint` follows HF_ENDPOINT so tests (and mirrors) can
- * point it elsewhere.
+ * archiver needs: model and dataset search, repo metadata with per-file blob
+ * info, and file resolve URLs. `endpoint` follows HF_ENDPOINT so tests (and
+ * mirrors) can point it elsewhere.
+ *
+ * Repo ids are ours: "owner/name" for models, "datasets/owner/name" for
+ * datasets. The Hub API takes the bare id under /api/models or /api/datasets,
+ * while file URLs keep the prefix (huggingface.co/datasets/…/resolve/…).
  */
-import type { HubModel, HubModelDetail, HubModelsPage, HubSort } from "@hf-cloner/shared";
-import { isSafeRepoPath } from "@hf-cloner/shared";
+import type {
+  HubDataset,
+  HubDatasetDetail,
+  HubDatasetsPage,
+  HubModel,
+  HubModelDetail,
+  HubModelsPage,
+  HubSort,
+} from "@hf-cloner/shared";
+import { bareRepoId, DATASET_SIZES, isSafeRepoPath, repoType, toRepoId } from "@hf-cloner/shared";
 import { z } from "zod";
 
 export class HubError extends Error {
@@ -27,7 +39,10 @@ export interface RepoFile {
 }
 
 export interface RepoInfo {
-  /** Canonical id (legacy ids like "gpt2" resolve to "openai-community/gpt2"). */
+  /**
+   * Canonical repo id (legacy ids like "gpt2" resolve to "openai-community/gpt2");
+   * datasets keep their "datasets/" prefix.
+   */
   id: string;
   sha: string;
   pipelineTag: string | null;
@@ -87,6 +102,78 @@ const SORT_FIELD: Record<HubSort, string> = {
   created: "createdAt",
 };
 
+const DATASET_LIST_FIELDS = [
+  "author",
+  "downloads",
+  "likes",
+  "trendingScore",
+  "lastModified",
+  "createdAt",
+  "gated",
+  "private",
+  "tags",
+  "mainSize",
+] as const;
+
+const DatasetListItem = z.object({
+  id: z.string(),
+  author: z.string().optional(),
+  downloads: z.number().optional(),
+  likes: z.number().optional(),
+  trendingScore: z.number().optional(),
+  lastModified: z.string().optional(),
+  createdAt: z.string().optional(),
+  gated: Gated,
+  private: z.boolean().optional(),
+  tags: z.array(z.string()).default([]),
+  mainSize: z.number().optional(),
+});
+
+const DatasetDetailItem = DatasetListItem.extend({
+  sha: z.string(),
+  cardData: z
+    .object({
+      license: z.union([z.string(), z.array(z.string())]).optional(),
+      pretty_name: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
+/** Values of the "prefix:value" tags the Hub puts on datasets. */
+const tagValues = (tags: string[], prefix: string) =>
+  tags.filter((t) => t.startsWith(`${prefix}:`)).map((t) => t.slice(prefix.length + 1));
+
+const SIZE_RANK = new Map(DATASET_SIZES.map((f, i) => [f.id, i]));
+
+/** The largest row-count bucket tagged (datasets with several configs list one each). */
+function largestSizeCategory(tags: string[]): string | null {
+  const rank = (s: string) => SIZE_RANK.get(s) ?? -1;
+  return tagValues(tags, "size_categories").reduce<string | null>(
+    (best, s) => (best === null || rank(s) > rank(best) ? s : best),
+    null,
+  );
+}
+
+function toHubDataset(d: z.infer<typeof DatasetListItem>): HubDataset {
+  return {
+    id: toRepoId("dataset", d.id),
+    author: d.author ?? (d.id.includes("/") ? d.id.split("/")[0]! : null),
+    downloads: d.downloads ?? 0,
+    likes: d.likes ?? 0,
+    trendingScore: d.trendingScore ?? null,
+    lastModified: d.lastModified ?? null,
+    createdAt: d.createdAt ?? null,
+    tasks: tagValues(d.tags, "task_categories"),
+    modalities: tagValues(d.tags, "modality"),
+    formats: tagValues(d.tags, "format"),
+    sizeCategory: largestSizeCategory(d.tags),
+    sizeBytes: d.mainSize ?? null,
+    gated: isGated(d.gated),
+    private: d.private ?? false,
+  };
+}
+
 const MAX_CARD_BYTES = 512 * 1024;
 
 function toHubModel(m: z.infer<typeof ListItem>): HubModel {
@@ -112,6 +199,18 @@ const asList = (v: string | string[] | undefined) => (v == null ? [] : Array.isA
 export function stripFrontMatter(md: string): string {
   const m = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(md);
   return m ? md.slice(m[0].length) : md;
+}
+
+export interface DatasetsQuery {
+  q?: string;
+  task?: string;
+  modality?: string;
+  format?: string;
+  size?: string;
+  author?: string;
+  sort: HubSort;
+  cursor?: string;
+  limit: number;
 }
 
 export interface ModelsQuery {
@@ -158,6 +257,11 @@ export function nextCursor(link: string | null): string | null {
     }
   }
   return null;
+}
+
+/** API base for a repo: "/api/models/owner/name" or "/api/datasets/owner/name". */
+function repoApi(repoId: string): string {
+  return `/api/${repoType(repoId) === "dataset" ? "datasets" : "models"}/${bareRepoId(repoId)}`;
 }
 
 function encodePath(path: string): string {
@@ -219,7 +323,7 @@ export class HubClient {
       if (res.status === 403) {
         throw new HubError(
           403,
-          detail || "Access denied: accept the model's terms on the Hub first",
+          detail || "Access denied: accept the repository's terms on the Hub first",
         );
       }
       if (res.status === 429) throw new HubError(429, "Rate limited by the Hub; try again shortly");
@@ -279,6 +383,56 @@ export class HubClient {
     };
   }
 
+  /** Browse/search datasets like huggingface.co/datasets. */
+  async datasets(query: DatasetsQuery): Promise<HubDatasetsPage> {
+    const params = new URLSearchParams({
+      sort: SORT_FIELD[query.sort],
+      direction: "-1",
+      limit: String(query.limit),
+    });
+    if (query.q?.trim()) params.set("search", query.q.trim());
+    if (query.task) params.append("filter", `task_categories:${query.task}`);
+    if (query.modality) params.append("filter", `modality:${query.modality}`);
+    if (query.format) params.append("filter", `format:${query.format}`);
+    if (query.size) params.append("filter", `size_categories:${query.size}`);
+    if (query.author) params.set("author", query.author);
+    if (query.cursor) params.set("cursor", query.cursor);
+    for (const field of DATASET_LIST_FIELDS) params.append("expand[]", field);
+    const res = await this.#request(`/api/datasets?${params}`);
+    const datasets = z
+      .array(DatasetListItem)
+      .parse(await res.json())
+      .map(toHubDataset);
+    return { datasets, nextCursor: nextCursor(res.headers.get("link")) };
+  }
+
+  /** Everything a dataset page shows. `repoId` is "datasets/owner/name". */
+  async dataset(repoId: string): Promise<HubDatasetDetail> {
+    const params = new URLSearchParams();
+    for (const field of [...DATASET_LIST_FIELDS, "sha", "cardData"])
+      params.append("expand[]", field);
+    const [detail, info] = await Promise.all([
+      this.#json(`${repoApi(repoId)}?${params}`).then((d) => DatasetDetailItem.parse(d)),
+      this.repoInfo(repoId, "main"),
+    ]);
+    const hasReadme = info.files.some((f) => f.path === "README.md");
+    const card = hasReadme ? await this.#card(info.id, info.sha).catch(() => null) : null;
+    const tags = detail.tags.filter((t) => !t.startsWith("region:"));
+    return {
+      ...toHubDataset(detail),
+      id: info.id,
+      sha: info.sha,
+      tags,
+      license: asList(detail.cardData?.license)[0] ?? tagValues(tags, "license")[0] ?? null,
+      prettyName: detail.cardData?.pretty_name?.trim() || null,
+      totalBytes: info.files.reduce((n, f) => n + f.size, 0),
+      files: info.files.map((f) => ({ path: f.path, size: f.size, lfs: f.lfs })),
+      card,
+      cardBaseUrl: `${this.endpoint}/${info.id}/resolve/${info.sha}/`,
+      hubUrl: `${this.endpoint}/${info.id}`,
+    };
+  }
+
   async #card(repoId: string, sha: string): Promise<string | null> {
     const res = await this.#fetch(this.resolveUrl(repoId, sha, "README.md"), {
       headers: this.authHeaders(),
@@ -290,10 +444,10 @@ export class HubClient {
     return stripFrontMatter(text.length > MAX_CARD_BYTES ? text.slice(0, MAX_CARD_BYTES) : text);
   }
 
-  /** Metadata for a model revision, including every file's size and expected hash. */
+  /** Metadata for a model or dataset revision, including every file's size and expected hash. */
   async repoInfo(repoId: string, revision = "main"): Promise<RepoInfo> {
     const info = ModelInfo.parse(
-      await this.#json(`/api/models/${repoId}/revision/${encodeURIComponent(revision)}?blobs=true`),
+      await this.#json(`${repoApi(repoId)}/revision/${encodeURIComponent(revision)}?blobs=true`),
     );
     const files: RepoFile[] = [];
     for (const s of info.siblings) {
@@ -308,7 +462,7 @@ export class HubClient {
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
     return {
-      id: info.id,
+      id: toRepoId(repoType(repoId), info.id),
       sha: info.sha,
       pipelineTag: info.pipeline_tag ?? null,
       libraryName: info.library_name ?? null,
@@ -323,7 +477,7 @@ export class HubClient {
       .object({ sha: z.string() })
       .parse(
         await this.#json(
-          `/api/models/${repoId}/revision/${encodeURIComponent(revision)}?expand[]=sha`,
+          `${repoApi(repoId)}/revision/${encodeURIComponent(revision)}?expand[]=sha`,
         ),
       );
     return data.sha;
@@ -400,7 +554,7 @@ export class HubClient {
     }
   }
 
-  /** The resolve URL for a file at an exact commit. */
+  /** The resolve URL for a file at an exact commit (datasets resolve under /datasets/…). */
   resolveUrl(repoId: string, sha: string, path: string): string {
     return `${this.endpoint}/${repoId}/resolve/${sha}/${encodePath(path)}`;
   }

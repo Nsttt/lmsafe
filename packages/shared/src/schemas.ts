@@ -1,5 +1,5 @@
 /**
- * The wire contract between the server, the web app and the browser extension.
+ * The wire contract between the server and the web app.
  * Every JSON payload the API returns is described here; the server builds these
  * shapes and clients rely on them. Fields are camelCase throughout.
  */
@@ -86,7 +86,7 @@ export const Store = z.object({
   isDefault: z.boolean(),
   createdAt: z.string(),
   nModels: z.number(),
-  /** Bytes of archived model data in this store. */
+  /** Bytes of archived model and dataset data in this store. */
   usedBytes: z.number(),
   /** Free / total bytes on the filesystem holding the store (null if unreadable). */
   freeBytes: z.number().nullable(),
@@ -182,6 +182,69 @@ export const HubModelDetail = HubModel.extend({
 });
 export type HubModelDetail = z.infer<typeof HubModelDetail>;
 
+/**
+ * A dataset in a Hub listing. `id` is our repo id ("datasets/owner/name"); the
+ * facets come from the Hub's tags.
+ */
+export const HubDataset = z.object({
+  id: z.string(),
+  author: z.string().nullable(),
+  downloads: z.number(),
+  likes: z.number(),
+  trendingScore: z.number().nullable(),
+  lastModified: z.string().nullable(),
+  createdAt: z.string().nullable(),
+  /** Task categories, e.g. "question-answering". */
+  tasks: z.array(z.string()),
+  /** Modalities, e.g. "text", "image", "tabular". */
+  modalities: z.array(z.string()),
+  /** File formats, e.g. "parquet", "json". */
+  formats: z.array(z.string()),
+  /** Row-count bucket as the Hub tags it, e.g. "10K<n<100K". */
+  sizeCategory: z.string().nullable(),
+  /** Bytes on the main branch, when the Hub reports it. */
+  sizeBytes: z.number().nullable(),
+  gated: z.boolean(),
+  private: z.boolean(),
+});
+export type HubDataset = z.infer<typeof HubDataset>;
+
+export const HubDatasetsQuery = z.object({
+  q: z.string().trim().max(200).optional(),
+  /** Task category, e.g. "question-answering". */
+  task: z.string().trim().max(80).optional(),
+  modality: z.string().trim().max(40).optional(),
+  format: z.string().trim().max(40).optional(),
+  /** Row-count bucket, e.g. "10K<n<100K". */
+  size: z.string().trim().max(40).optional(),
+  author: z.string().trim().max(96).optional(),
+  sort: HubSort.default("trending"),
+  cursor: z.string().max(2000).optional(),
+  limit: z.number().int().min(1).max(100).default(30),
+});
+export type HubDatasetsQuery = z.input<typeof HubDatasetsQuery>;
+
+export const HubDatasetsPage = z.object({
+  datasets: z.array(HubDataset),
+  nextCursor: z.string().nullable(),
+});
+export type HubDatasetsPage = z.infer<typeof HubDatasetsPage>;
+
+export const HubDatasetDetail = HubDataset.extend({
+  sha: z.string(),
+  tags: z.array(z.string()),
+  license: z.string().nullable(),
+  /** Display name from the dataset card, when it sets one. */
+  prettyName: z.string().nullable(),
+  totalBytes: z.number(),
+  files: z.array(z.object({ path: z.string(), size: z.number(), lfs: z.boolean() })),
+  /** Dataset card markdown (README.md) with the YAML front matter stripped. */
+  card: z.string().nullable(),
+  cardBaseUrl: z.string(),
+  hubUrl: z.string(),
+});
+export type HubDatasetDetail = z.infer<typeof HubDatasetDetail>;
+
 export const FileEntry = z.object({
   path: z.string(),
   size: z.number(),
@@ -206,7 +269,7 @@ export const FilesResponse = z.object({
 });
 export type FilesResponse = z.infer<typeof FilesResponse>;
 
-/** Compact per-repo state, used by the browser extension on model pages. */
+/** Compact per-repo state for one model or dataset. */
 export const ArchiveStatus = z.object({
   repoId: z.string(),
   archived: z.boolean(),

@@ -7,12 +7,15 @@ import {
   type ArchiveStatus,
   type FilesResponse,
   HF_TOKEN_REQUIRED,
+  type HubDatasetDetail,
+  type HubDatasetsPage,
   type HubModelDetail,
   type HubModelsPage,
   type Job,
   type Me,
   type Settings,
   type Store,
+  type UpdateCheck,
   type UpdateDiff,
 } from "@hf-cloner/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -42,6 +45,26 @@ function resetRepo() {
   });
 }
 
+const DATASET = "datasets/acme/corpus";
+const shard = bytes(2 * 1024 * 1024 + 5, 21);
+
+function resetDataset() {
+  hub.setRepo(DATASET, {
+    sha: SHA1,
+    tags: [
+      "task_categories:question-answering",
+      "modality:text",
+      "format:parquet",
+      "size_categories:1K<n<10K",
+      "size_categories:10K<n<100K",
+    ],
+    files: {
+      "data/train-00000-of-00001.parquet": shard,
+      "README.md": Buffer.from("---\npretty_name: Test Corpus\n---\n# Corpus\n"),
+    },
+  });
+}
+
 let h: Harness;
 
 beforeAll(async () => {
@@ -53,6 +76,7 @@ afterAll(async () => {
 beforeEach(async () => {
   hub.faults = {};
   resetRepo();
+  resetDataset();
   h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token });
 });
 afterEach(async () => {
@@ -61,11 +85,13 @@ afterEach(async () => {
 
 const modelDir = () => join(h.home, "archives", "org", "model");
 
-async function archiveAndWait(body: Record<string, unknown> = { repoId: REPO }) {
+async function archiveAndWait(
+  body: { repoId: string } & Record<string, unknown> = { repoId: REPO },
+) {
   const r = await h.api<{ job: Job }>("POST", "/api/archives", body);
   expect(r.status, JSON.stringify(r.body)).toBe(200);
-  await h.waitFor(settled(REPO, "download"));
-  await h.waitFor(settled(REPO, "verify"));
+  await h.waitFor(settled(body.repoId, "download"));
+  await h.waitFor(settled(body.repoId, "verify"));
   return r.body.job;
 }
 
@@ -222,6 +248,84 @@ describe("discover", () => {
 
   it("rejects unsafe repo ids", async () => {
     expect((await h.api("GET", "/api/hub/model?repoId=../../etc")).status).toBe(400);
+  });
+});
+
+describe("datasets", () => {
+  beforeEach(() => h.login());
+
+  it("lists hub datasets by facet and serves dataset details", async () => {
+    const q = new URLSearchParams({ q: "corpus", task: "question-answering", modality: "text" });
+    const page = await h.api<HubDatasetsPage>("GET", `/api/hub/datasets?${q}`);
+    expect(page.status).toBe(200);
+    expect(page.body.datasets).toHaveLength(1);
+    expect(page.body.datasets[0]).toMatchObject({
+      id: DATASET,
+      author: "acme",
+      tasks: ["question-answering"],
+      modalities: ["text"],
+      formats: ["parquet"],
+      sizeCategory: "10K<n<100K", // the largest bucket tagged
+      sizeBytes: shard.length + 42,
+    });
+    const none = await h.api<HubDatasetsPage>("GET", "/api/hub/datasets?modality=image");
+    expect(none.body.datasets).toHaveLength(0);
+    const models = await h.api<HubModelsPage>("GET", "/api/hub/models");
+    expect(models.body.models.map((m) => m.id)).not.toContain(DATASET);
+
+    const detail = await h.api<HubDatasetDetail>("GET", `/api/hub/dataset?repoId=${DATASET}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      id: DATASET,
+      sha: SHA1,
+      prettyName: "Test Corpus",
+      license: "cc-by-4.0",
+      totalBytes: shard.length + 42,
+    });
+    expect(detail.body.card).toBe("# Corpus\n");
+    expect(detail.body.hubUrl).toBe(`${hub.hubUrl}/${DATASET}`);
+    expect(detail.body.files.map((f) => f.path)).toContain("data/train-00000-of-00001.parquet");
+
+    // Each detail route only serves its own kind.
+    expect((await h.api("GET", `/api/hub/model?repoId=${DATASET}`)).status).toBe(400);
+    expect((await h.api("GET", `/api/hub/dataset?repoId=${REPO}`)).status).toBe(400);
+    expect((await h.api("GET", "/api/hub/dataset?repoId=datasets/../etc")).status).toBe(400);
+  });
+
+  it("archives a dataset beside a model with the same owner/name", async () => {
+    hub.setRepo("acme/corpus", { sha: SHA2, files: { "config.json": config } });
+    await archiveAndWait({ repoId: DATASET });
+    await archiveAndWait({ repoId: "acme/corpus" });
+
+    const root = join(h.home, "archives");
+    const data = await readFile(
+      join(root, "datasets", "acme", "corpus", "data", "train-00000-of-00001.parquet"),
+    );
+    expect(data.equals(shard)).toBe(true);
+    expect((await readFile(join(root, "acme", "corpus", "config.json"))).equals(config)).toBe(true);
+    expect(hub.authLeakedToCdn).toBe(false);
+
+    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    expect(archives.find((a) => a.repoId === DATASET)).toMatchObject({
+      complete: true,
+      fullSnapshot: true,
+      nFiles: 2,
+      badFiles: [],
+    });
+    expect(archives.find((a) => a.repoId === "acme/corpus")).toMatchObject({ nFiles: 1 });
+
+    // Update checks go through the dataset API too.
+    hub.setRepo(DATASET, { ...hub.repos.get(DATASET)!, sha: SHA2 });
+    const check = await h.api<UpdateCheck>("POST", "/api/archives/check", { repoId: DATASET });
+    expect(check.body).toMatchObject({ localSha: SHA1, remoteSha: SHA2, updateAvailable: true });
+
+    // A store re-scan finds the dataset one level deeper.
+    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    const imported = await h.api<{ imported: number }>(
+      "POST",
+      `/api/stores/${stores[0]!.id}/import`,
+    );
+    expect(imported.body.imported).toBe(2);
   });
 });
 
