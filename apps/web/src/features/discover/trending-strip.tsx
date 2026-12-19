@@ -9,7 +9,7 @@ import { placeholders } from "@/components/ui/misc.tsx";
 import { errorMessage } from "@/lib/api.ts";
 import { getLastTask } from "@/lib/prefs.ts";
 import { archivesQuery, hubModelsQuery, isActiveJob, jobsQuery } from "@/lib/queries.ts";
-import { ModelCard, ModelCardSkeleton } from "./model-card.tsx";
+import { CatalogueRow, CatalogueRowSkeleton, CatalogueSheet } from "./catalogue.tsx";
 
 /** Six trending models in the task the user last browsed (text generation by default). */
 export function TrendingStrip({ onArchive }: { onArchive: (repoId: string) => void }) {
@@ -47,17 +47,17 @@ export function TrendingStrip({ onArchive }: { onArchive: (repoId: string) => vo
         </span>
       </SectionTitle>
       {results.isPending ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <CatalogueSheet>
           {placeholders(6).map((k) => (
-            <ModelCardSkeleton key={k} />
+            <CatalogueRowSkeleton key={k} />
           ))}
-        </div>
+        </CatalogueSheet>
       ) : results.isError ? (
         <ErrorState error={errorMessage(results.error)} onRetry={() => results.refetch()} />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <CatalogueSheet>
           {models.map((m) => (
-            <ModelCard
+            <CatalogueRow
               key={m.id}
               model={m}
               archive={archiveById.get(m.id)}
@@ -65,7 +65,7 @@ export function TrendingStrip({ onArchive }: { onArchive: (repoId: string) => vo
               onArchive={onArchive}
             />
           ))}
-        </div>
+        </CatalogueSheet>
       )}
     </section>
   );

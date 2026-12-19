@@ -23,7 +23,7 @@ import { ArchiveMenu, useArchiveOps } from "@/features/archives/archive-actions.
 import { ArchiveBadges } from "@/features/archives/archive-badges.tsx";
 import { ManageFiles } from "@/features/archives/manage-files.tsx";
 import { UpdateDialog } from "@/features/archives/update-dialog.tsx";
-import { modelParams } from "@/features/discover/model-card.tsx";
+import { modelParams } from "@/features/discover/catalogue.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
 import { errorMessage } from "@/lib/api.ts";
 import { archivesQuery, isActiveJob, jobsQuery } from "@/lib/queries.ts";

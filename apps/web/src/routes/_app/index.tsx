@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Progress, placeholders, Skeleton } from "@/components/ui/misc.tsx";
 import { ArchiveDialog } from "@/features/archive/archive-dialog.tsx";
-import { modelParams } from "@/features/discover/model-card.tsx";
+import { modelParams } from "@/features/discover/catalogue.tsx";
 import { RepoSearchBox } from "@/features/discover/repo-search-box.tsx";
 import { TrendingStrip } from "@/features/discover/trending-strip.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
@@ -78,7 +78,7 @@ function ArchiveLine({ archive }: { archive: Archive }) {
             </span>
           </>
         )}
-        {archive.updateAvailable ? <Badge tone="accent">update</Badge> : null}
+        {archive.updateAvailable ? <Badge tone="warning">update</Badge> : null}
         {archive.badFiles.length > 0 ? (
           <Badge tone="danger">{archive.badFiles.length} bad</Badge>
         ) : null}

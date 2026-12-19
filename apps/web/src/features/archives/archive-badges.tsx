@@ -7,7 +7,7 @@ export function ArchiveBadges({ archive }: { archive: Archive }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       {archive.updateAvailable ? (
-        <Badge tone="accent">
+        <Badge tone="warning">
           <RefreshCw /> update
         </Badge>
       ) : null}

@@ -25,7 +25,7 @@ export function Progress({
 }) {
   const clamped = Math.max(0, Math.min(100, value));
   const fill = {
-    accent: "bg-primary",
+    accent: "bg-info",
     success: "bg-success",
     warning: "bg-warning",
     danger: "bg-danger",

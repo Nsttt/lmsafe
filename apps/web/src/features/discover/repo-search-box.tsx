@@ -80,7 +80,7 @@ export function RepoSearchBox({
         value={value}
         onChange={(e) => setValue(e.target.value)}
         autoFocus={autoFocus}
-        placeholder="Search models, or paste a repo id / huggingface.co link"
+        placeholder="Search models or paste owner/name"
         aria-label="Search the Hugging Face Hub"
         className={cn(
           size === "lg" ? "h-12 pl-11 text-[15px]" : "h-10 pl-10",

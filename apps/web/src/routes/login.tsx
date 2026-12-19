@@ -82,7 +82,7 @@ function LoginPage() {
         <div className="mb-8 grid justify-items-center gap-4 text-center">
           <img src="/icon.svg" alt="" className="size-12 rounded-xl shadow-pop" />
           <div className="grid gap-1">
-            <h1 className="text-xl font-semibold tracking-tight">Sign in to hf-cloner</h1>
+            <h1 className="text-xl font-semibold tracking-tight">Sign in to LMSafe</h1>
             <p className="text-sm text-muted-foreground">
               Your self-hosted Hugging Face model archive
             </p>

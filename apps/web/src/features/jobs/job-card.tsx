@@ -71,7 +71,7 @@ export function JobCard({
     <article
       className={cn(
         "grid gap-3 rounded-lg border border-border bg-surface p-4 shadow-soft",
-        job.status === "running" && "border-primary/25",
+        job.status === "running" && "border-info/40",
         className,
       )}
     >
@@ -80,7 +80,7 @@ export function JobCard({
           <div
             className={cn(
               "grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground",
-              job.status === "running" && "bg-primary-soft text-primary-soft-foreground",
+              job.status === "running" && "bg-info-soft text-info-soft-foreground",
             )}
           >
             <Icon className="size-4" />

@@ -192,7 +192,7 @@ function StoreCard({ store }: { store: Store }) {
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={`Remove store “${store.name}”?`}
-        description="The store is forgotten by hf-cloner. Nothing is deleted from disk."
+        description="LMSafe forgets the store. Nothing is deleted from disk."
         confirmLabel="Remove store"
         destructive
         loading={remove.isPending}

@@ -1,63 +1,80 @@
+import { formatBytes, formatRate } from "@hf-cloner/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  Archive,
-  Compass,
-  HardDrive,
-  LayoutDashboard,
-  ListChecks,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  Settings,
-  Sun,
-} from "lucide-react";
+import { Check, LogOut, Menu, Monitor, Moon, Sun } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api.ts";
 import { type LiveStatus, useLiveStatus } from "@/lib/live.ts";
-import { isActiveJob, jobsQuery, meQuery } from "@/lib/queries.ts";
+import { isActiveJob, jobsQuery, meQuery, storesQuery, summaryQuery } from "@/lib/queries.ts";
 import { type ThemePreference, useTheme } from "@/lib/theme.ts";
 import { cn } from "@/lib/utils.ts";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu.tsx";
 import { Tooltip } from "./ui/misc.tsx";
 import { Sheet, SheetContent } from "./ui/sheet.tsx";
 
 const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard },
-  { to: "/discover", label: "Discover", icon: Compass },
-  { to: "/archives", label: "Archives", icon: Archive },
-  { to: "/jobs", label: "Jobs", icon: ListChecks },
-  { to: "/stores", label: "Stores", icon: HardDrive },
-  { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/", label: "Overview" },
+  { to: "/discover", label: "Discover" },
+  { to: "/archives", label: "Archives" },
+  { to: "/jobs", label: "Jobs" },
+  { to: "/stores", label: "Stores" },
+  { to: "/settings", label: "Settings" },
 ] as const;
+
+/** The LMSafe mark: a carbon tile with the safe's yellow dial. */
+export function LogoMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true" className={cn("size-6 shrink-0", className)}>
+      <rect width="64" height="64" rx="10" fill="#1b1b1b" />
+      <circle cx="32" cy="32" r="13" fill="none" stroke="#e3b505" strokeWidth="5" />
+      <rect x="29.5" y="10" width="5" height="9" rx="1" fill="#e3b505" />
+    </svg>
+  );
+}
 
 function Wordmark() {
   return (
-    <Link to="/" className="flex items-center gap-2.5 rounded-md">
-      <img src="/icon.svg" alt="" className="size-7 rounded-[7px]" />
-      <span className="text-[15px] font-semibold tracking-tight">hf-cloner</span>
+    <Link to="/" className="flex shrink-0 items-center gap-2 rounded-md" aria-label="LMSafe home">
+      <LogoMark />
+      <span className="text-[19px] font-bold tracking-[-0.02em]">LMSafe</span>
     </Link>
   );
 }
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function NavLinks({ onNavigate, vertical }: { onNavigate?: () => void; vertical?: boolean }) {
   const { data: jobs } = useQuery(jobsQuery);
   const active = jobs?.filter(isActiveJob).length ?? 0;
   return (
-    <nav className="grid gap-0.5" aria-label="Main">
-      {NAV.map(({ to, label, icon: Icon }) => (
+    <nav aria-label="Main" className={cn("flex", vertical ? "flex-col gap-0.5" : "h-14")}>
+      {NAV.map(({ to, label }) => (
         <Link
           key={to}
           to={to}
           onClick={onNavigate}
           activeOptions={{ exact: to === "/" }}
-          className="group flex h-9 items-center gap-3 rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-surface data-[status=active]:text-foreground data-[status=active]:shadow-soft dark:data-[status=active]:bg-muted"
+          className={cn(
+            "flex items-center gap-2 text-sm font-semibold transition-colors",
+            vertical
+              ? "h-10 rounded-md px-3 text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+              : "px-3 text-band-foreground/70 hover:text-band-foreground data-[status=active]:text-band-foreground data-[status=active]:shadow-[inset_0_-3px_0_var(--color-band-foreground)]",
+          )}
         >
-          <Icon className="size-4 shrink-0 transition-colors group-data-[status=active]:text-primary" />
-          <span className="flex-1">{label}</span>
+          {label}
           {to === "/jobs" && active > 0 ? (
-            <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">
+            <span
+              className={cn(
+                "num grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[10.5px] font-semibold",
+                vertical ? "bg-primary text-primary-foreground" : "bg-band-foreground text-band",
+              )}
+            >
               {active}
             </span>
           ) : null}
@@ -67,29 +84,42 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-const LIVE_COPY: Record<LiveStatus, { label: string; dot: string; hint: string }> = {
-  live: { label: "Live", dot: "bg-success", hint: "Receiving live updates" },
-  connecting: {
-    label: "Connecting",
-    dot: "bg-warning animate-pulse",
-    hint: "Connecting to the server…",
-  },
-  offline: { label: "Offline", dot: "bg-danger", hint: "Live updates lost — reconnecting" },
+const LIVE_COPY: Record<LiveStatus, { dot: string; hint: string }> = {
+  live: { dot: "bg-band-foreground", hint: "Live updates connected" },
+  connecting: { dot: "bg-band-foreground/40 animate-pulse", hint: "Connecting to the server…" },
+  offline: { dot: "bg-danger", hint: "Live updates lost, reconnecting" },
 };
 
-function LiveIndicator() {
-  const status = useLiveStatus();
-  const copy = LIVE_COPY[status];
+/** Transfer state and room left in the default store, straight from the server. */
+function MastheadStatus() {
+  const live = useLiveStatus();
+  const { data: summary } = useQuery(summaryQuery);
+  const { data: stores } = useQuery(storesQuery);
+  const store = stores?.find((s) => s.isDefault);
+  const running = summary?.runningJobs ?? 0;
+  const copy = LIVE_COPY[live];
   return (
-    <Tooltip content={copy.hint} side="top">
-      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="relative flex size-2">
-          {status === "live" ? (
-            <span className="absolute inset-0 animate-ping rounded-full bg-success/50 [animation-duration:2.4s]" />
+    <Tooltip content={copy.hint}>
+      <span className="hidden items-center gap-2 text-[12.5px] text-band-foreground md:inline-flex">
+        <span className={cn("size-2 rounded-full", copy.dot)} />
+        <span>
+          {running > 0 ? (
+            <>
+              <span className="num">{running}</span> transferring ·{" "}
+              <span className="num">{formatRate(summary?.rate ?? 0)}</span>
+            </>
+          ) : live === "offline" ? (
+            "Offline"
+          ) : (
+            "Idle"
+          )}
+          {store?.freeBytes != null ? (
+            <>
+              {" · "}
+              <span className="num">{formatBytes(store.freeBytes)}</span> free
+            </>
           ) : null}
-          <span className={cn("relative size-2 rounded-full", copy.dot)} />
         </span>
-        {copy.label}
       </span>
     </Tooltip>
   );
@@ -101,45 +131,15 @@ const THEMES: { value: ThemePreference; icon: typeof Sun; label: string }[] = [
   { value: "dark", icon: Moon, label: "Dark" },
 ];
 
-function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
-  return (
-    <div
-      className="inline-flex items-center rounded-md border border-border bg-surface p-0.5"
-      role="radiogroup"
-      aria-label="Theme"
-    >
-      {THEMES.map(({ value, icon: Icon, label }) => (
-        <Tooltip key={value} content={label}>
-          {/* biome-ignore lint/a11y/useSemanticElements: compact segmented control */}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={theme === value}
-            aria-label={label}
-            onClick={() => setTheme(value)}
-            className={cn(
-              "grid size-6 place-items-center rounded-[5px] text-muted-foreground transition-colors hover:text-foreground",
-              theme === value && "bg-muted text-foreground",
-            )}
-          >
-            <Icon className="size-3.5" />
-          </button>
-        </Tooltip>
-      ))}
-    </div>
-  );
-}
-
-function UserFooter() {
+function UserMenu() {
   const { data: me } = useQuery(meQuery);
+  const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
   const user = me?.user;
+  const initial = (user?.name || user?.email || "?").trim().charAt(0).toUpperCase();
 
   const logout = async () => {
-    setBusy(true);
     try {
       const { logoutUrl } = await api.auth.logout();
       queryClient.clear();
@@ -150,91 +150,81 @@ function UserFooter() {
       await navigate({ to: "/login" });
     } catch (e) {
       toast.error("Couldn't sign out", { description: errorMessage(e) });
-    } finally {
-      setBusy(false);
     }
   };
 
-  const initial = (user?.name || user?.email || "?").trim().charAt(0).toUpperCase();
-
   return (
-    <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface p-2 shadow-soft">
-      <div className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-semibold text-primary-soft-foreground">
-        {initial}
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-[13px] font-medium leading-tight">
-          <span className="truncate">{user?.name ?? "Signed in"}</span>
-          {user ? (
-            <span className="shrink-0 rounded-sm bg-muted px-1 py-px text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
-              {user.method === "oidc" ? "SSO" : "Local"}
-            </span>
-          ) : null}
-        </p>
-        <p className="truncate text-xs leading-tight text-muted-foreground">
-          {user?.email ?? (user?.method === "local" ? "Break-glass password" : "\u00a0")}
-        </p>
-      </div>
-      <Tooltip
-        content={user?.method === "oidc" ? "Sign out (also ends the SSO session)" : "Sign out"}
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="flex h-8 items-center gap-2 rounded-full border border-band-foreground py-0 pr-1 pl-1 text-[13px] sm:pr-3 font-semibold text-band-foreground transition-colors hover:bg-band-foreground/10"
+        aria-label="Account and theme"
       >
-        <button
-          type="button"
-          aria-label="Sign out"
-          disabled={busy}
-          onClick={logout}
-          className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-        >
-          <LogOut className="size-4" />
-        </button>
-      </Tooltip>
-    </div>
-  );
-}
-
-function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
-  return (
-    <div className="flex h-full flex-col gap-6 p-4">
-      <div className="flex h-8 items-center px-1">
-        <Wordmark />
-      </div>
-      <NavLinks onNavigate={onNavigate} />
-      <div className="mt-auto grid gap-3">
-        <div className="flex items-center justify-between px-1">
-          <LiveIndicator />
-          <ThemeToggle />
-        </div>
-        <UserFooter />
-      </div>
-    </div>
+        <span className="grid size-6 place-items-center rounded-full bg-band-foreground text-[11px] font-bold text-band">
+          {initial}
+        </span>
+        <span className="hidden max-w-32 truncate sm:inline">{user?.name ?? "Account"}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel>
+          <span className="block truncate text-sm font-semibold text-foreground">
+            {user?.name ?? "Signed in"}
+          </span>
+          <span className="block truncate text-xs font-normal text-muted-foreground">
+            {user?.email ?? (user?.method === "local" ? "Break-glass password" : "Single sign-on")}
+          </span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="label-caps text-muted-foreground">Theme</DropdownMenuLabel>
+        {THEMES.map(({ value, icon: Icon, label }) => (
+          <DropdownMenuItem key={value} onSelect={() => setTheme(value)}>
+            <Icon />
+            <span className="flex-1">{label}</span>
+            {theme === value ? <Check className="text-foreground" /> : null}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void logout()}>
+          <LogOut />
+          {user?.method === "oidc" ? "Sign out of SSO" : "Sign out"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_1fr]">
-      <aside className="sticky top-0 hidden h-dvh border-r border-border bg-sidebar lg:block">
-        <SidebarBody />
-      </aside>
-
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 backdrop-blur-md lg:hidden">
-        <Wordmark />
-        <div className="flex items-center gap-3">
-          <LiveIndicator />
+    <div className="min-h-dvh">
+      <header className="sticky top-0 z-40 border-b border-band-foreground bg-band text-band-foreground">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-4 px-4 sm:px-6">
           <button
             type="button"
             aria-label="Open menu"
             onClick={() => setOpen(true)}
-            className="grid size-9 place-items-center rounded-md border border-border bg-surface text-foreground"
+            className="-ml-1.5 grid size-9 place-items-center rounded-md hover:bg-band-foreground/10 lg:hidden"
           >
-            <Menu className="size-4" />
+            <Menu className="size-5" />
           </button>
+          <Wordmark />
+          <div className="ml-4 hidden lg:block">
+            <NavLinks />
+          </div>
+          <div className="ml-auto flex items-center gap-4">
+            <MastheadStatus />
+            <UserMenu />
+          </div>
         </div>
       </header>
+
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="left" title="Navigation">
-          <SidebarBody onNavigate={() => setOpen(false)} />
+        <SheetContent side="left" title="Navigation" className="w-72">
+          <div className="grid gap-6 p-4">
+            <div className="flex h-8 items-center px-1">
+              <Wordmark />
+            </div>
+            <NavLinks vertical onNavigate={() => setOpen(false)} />
+          </div>
         </SheetContent>
       </Sheet>
 

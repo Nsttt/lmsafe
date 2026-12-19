@@ -120,7 +120,7 @@ export function FilePicker({
                       {lock === "downloaded" ? (
                         <Badge tone="success">on disk</Badge>
                       ) : lock === "downloading" ? (
-                        <Badge tone="accent">in flight</Badge>
+                        <Badge tone="info">in flight</Badge>
                       ) : lock ? (
                         <Badge>{lock}</Badge>
                       ) : null}
