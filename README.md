@@ -122,20 +122,74 @@ or export them first.
 
 All configuration is environment variables. `.env.example` documents every one; the main ones:
 
-| Variable                                                          | Default                            | Purpose                                                                                           |
-| ----------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS.                             |
-| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                                                     |
-| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                                                |
-| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                                                       |
-| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                                                       |
-| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                                            |
-| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                                            |
-| `HF_TOKEN`                                                        | —                                  | Hugging Face token. Required: set it here or enter it on the first-run setup screen (which wins). |
-| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                                                        |
-| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                                              |
-| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.                                          |
-| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                                                           |
+| Variable                                                          | Default                            | Purpose                                                                                             |
+| ----------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS.                               |
+| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                                                       |
+| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                                                  |
+| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                                                         |
+| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                                                         |
+| `HFC_ARCHIVE_DIR`                                                 | `$HFC_HOME/archives`               | The default store's directory (more stores can be added in the UI).                                 |
+| `HFC_DB_JOURNAL`                                                  | `auto`                             | SQLite journal: `auto`, `wal` or `delete`. See [Storage](#storage-local-disks-nas-shares-and-fuse). |
+| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                                              |
+| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                                              |
+| `HF_TOKEN`                                                        | —                                  | Hugging Face token. Required: set it here or enter it on the first-run setup screen (which wins).   |
+| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                                                          |
+| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                                                |
+| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.                                            |
+| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                                                             |
+
+## Storage: local disks, NAS shares and FUSE
+
+LMSafe keeps two kinds of data, and they can live in different places:
+
+- **The database** (`$HFC_HOME/hf-cloner.db`): stores, jobs, sessions and the Hugging Face
+  token. It is small and is the only thing that needs care.
+- **Stores**: directories holding the archives themselves. Each archive carries a `.hfc.json`,
+  so a store survives a lost database: add it again and press _Rescan_.
+
+At startup LMSafe reads the mount table and logs where the database landed; Settings → Database
+and each store card show the same. What it does with that:
+
+| Where it lives                                                         | Database                                                                       | Stores                                                                                                     |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Local disk (ext4, xfs, btrfs, ZFS, APFS, a Docker volume)              | WAL journal. Other processes can read it, e.g. `sqlite3 hf-cloner.db .backup`. | Fully supported.                                                                                           |
+| NFS or SMB share, Docker Desktop bind mount, other network filesystems | Rollback journal and an exclusive lock held while LMSafe runs.                 | Fully supported.                                                                                           |
+| FUSE (sshfs, mergerfs, rclone, …)                                      | Same as a network share, plus a warning: prefer a local disk if it misbehaves. | rclone and S3-style mounts need a write cache (rclone: `--vfs-cache-mode writes`) for resumable downloads. |
+
+SQLite's WAL mode keeps its index in shared memory, which network filesystems can't provide, so
+on a share LMSafe switches to the classic rollback journal. The exclusive lock also means a
+second LMSafe instance pointed at the same database refuses to start instead of corrupting it.
+`HFC_DB_JOURNAL=wal` or `=delete` overrides the choice. On a share you'll see `hf-cloner.db-journal` next to the database the
+whole time: in exclusive mode SQLite reuses that file instead of recreating it per commit.
+
+**Running the database on a NAS share** works, with three rules:
+
+1. **Mount with `hard`, never `soft`.** A soft mount turns a NAS hiccup into a failed write in
+   the middle of a transaction. LMSafe warns at startup if it sees `soft`.
+2. **Keep file locking on.** NFSv4 locks by itself; NFSv3 needs the lock daemon (no `nolock`,
+   no `local_lock=all`), SMB needs byte-range locks (no `nobrl`). Without them the lock can't
+   stop a second machine, and LMSafe warns about it.
+3. **One instance per database.** Run LMSafe from one place; share the stores, not the database.
+
+While the NAS is unreachable on a hard mount, database calls wait for it, so LMSafe pauses
+with it and carries on when the share is back. If you want the UI to stay up during NAS
+maintenance, keep `HFC_HOME` on a local disk and put only the stores on the share; that is
+also the fastest setup.
+
+**Stores on shares** need no special setup. LMSafe probes each store with a time limit, so a
+NAS that disappears shows its stores as _not responding_ (and refuses new downloads into them)
+instead of hanging the app. Downloads are staged under `.hfc/` and only renamed into place
+after an fsync; `.hfc.json` is written the same way. Rescans look only where archives can be
+(`<owner>/<name>` and `datasets/<owner>/<name>`), skipping NAS housekeeping folders such as
+`@eaDir`, `#recycle` and `.snapshot`. A move between stores on different filesystems copies,
+fsyncs and only then deletes the original.
+
+**Permissions.** The Docker image runs as uid 1000. If your share belongs to another user (on
+a Synology that is often `1026:100`), run the container as that user with `user: "1026:100"`
+in `compose.yaml`, or map users on the NAS (`all_squash` with an `anonuid`). When a write is
+refused, the error names the uid and gid LMSafe ran as. FAT32 can't hold files over 4 GB, and
+SMB and exFAT reject some characters in file names; LMSafe reports both plainly.
 
 ## How it works
 

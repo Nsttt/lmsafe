@@ -32,7 +32,11 @@ RUN pnpm --filter @hf-cloner/web build \
 
 # -------------------------------------------------------------------- runtime
 FROM node:${NODE_VERSION}-slim
+# UV_THREADPOOL_SIZE: Node runs filesystem calls on a small thread pool. A NAS
+# that stops answering on a hard mount pins those threads; a bigger pool keeps
+# the API and the other stores responsive while it is gone.
 ENV NODE_ENV=production \
+    UV_THREADPOOL_SIZE=16 \
     HFC_HOME=/data \
     HFC_HOST=0.0.0.0 \
     HFC_PORT=7860 \

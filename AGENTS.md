@@ -27,6 +27,10 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 - **Downloads:** never send the Hub token to non-Hub origins; never place partial data at a final
   path (stage in `.hfc/parts`, rename when complete). `.hfc.json` is the source of truth; the
   `archives` table is a cache rebuilt by store import.
+- **Filesystems:** stores and the database may sit on NFS/SMB/FUSE. Renames into place follow an
+  fsync (`atomicWrite`, `syncDir`); store probes go through `withTimeout` (a dead hard mount blocks
+  forever); filesystem errors reach users via `describeError`. Never assume WAL: `db/index.ts` picks
+  the journal from the mount (`fs/mounts.ts`).
 - **Security:** mutating requests need `X-HFC-Request: 1`; keep new routes behind the auth hook
   unless deliberately listed in `PUBLIC_ROUTES`. A new route that calls the Hub belongs in
   `HUB_ROUTES` (428 `hf_token_required` until a token is configured).

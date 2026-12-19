@@ -18,12 +18,24 @@ services:
     ports:
       # Bound to localhost: let the reverse proxy be the only way in.
       - "127.0.0.1:7860:7860"
+    # The image runs as uid 1000. On a NAS share, run as the user that owns it
+    # instead (e.g. a Synology user is often 1026:100). See README "Storage".
+    # user: "1026:100"
     volumes:
       # Database, sessions and the default store (/data/archives).
       - hf-cloner-data:/data
-      # Extra stores: mount a disk, then add "/models" as a store in the UI.
+      # Extra stores: mount a disk or a share on the host, then add "/models" as a store in the UI.
       # - /mnt/models:/models
+      # Or let Docker mount an NFS export itself (see the nas-models volume below).
+      # - nas-models:/models
     stop_grace_period: 30s
 
 volumes:
   hf-cloner-data:
+  # An NFS export as a Docker volume. Use `hard` (never `soft`) and keep locking on.
+  # nas-models:
+  #   driver: local
+  #   driver_opts:
+  #     type: nfs
+  #     o: "addr=nas.lan,nfsvers=4.1,hard,rw"
+  #     device: ":/volume1/models"
