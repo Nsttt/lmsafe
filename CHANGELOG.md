@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to LMSafe are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-19
+
+The first release.
+
+### Discover
+
+- Browse the Hugging Face Hub the way huggingface.co does: trending, most downloaded, most
+  liked, recently updated or created, with search and infinite scroll.
+- Models filter by task and library; datasets filter by modality, row count, file format
+  and task. Entries show author avatars, size, recency, downloads and likes, plus whether
+  the repo is already in your safe.
+- Model and dataset pages with the rendered card, files, license and tags. Paste a
+  huggingface.co link or `owner/name` to open one directly.
+
+### Archive
+
+- Archive a whole model or dataset, or pick individual files. Stores are directories on
+  any disk; downloads that wouldn't fit are refused up front.
+- Resumable, parallel HTTP Range downloads that survive pauses, restarts, dropped
+  connections and stalled CDNs. Partial files never appear in the archive.
+- Every file is verified against the Hub's hashes and repaired once if corrupt. Update
+  checks show a per-file diff and fetch only what changed.
+- Jobs can be paused, resumed, cancelled, retried and reprioritised, with live progress.
+- Each archive carries a `.lmsafe.json`, so a store can be rescanned to rebuild the catalog.
+
+### Self-hosting
+
+- Sign-in through any OpenID Connect identity provider, with group
+  restrictions, plus an opt-in local password for break-glass access.
+- First-run setup for the required Hugging Face token, verified before it is saved.
+- Runs on local disks, NFS and SMB shares, FUSE mounts and Docker Desktop: SQLite picks
+  its journal and locking from the filesystem, a second instance on the same database is
+  refused, and unreachable shares show as such instead of hanging the app.
+- Multi-arch container image (`linux/amd64`, `linux/arm64`) at `ghcr.io/nsttt/lmsafe`,
+  running as a non-root user with a healthcheck and graceful shutdown.
+
+[Unreleased]: https://github.com/Nsttt/lmsafe/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Nsttt/lmsafe/releases/tag/v0.1.0
