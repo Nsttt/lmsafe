@@ -1,15 +1,18 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# hf-cloner
+# LMSafe
 
-A self-hosted archive for Hugging Face models and datasets. Browse the Hub the way you
+A self-hosted safe for Hugging Face models and datasets. Browse the Hub the way you
 would on huggingface.co, pick a model or dataset (or just the files you want), and
-hf-cloner downloads it to your own disks, verifies every byte against the Hub's hashes, tells you when
-the upstream repo changes, and updates only what changed.
+LMSafe downloads it to your own disks, verifies every byte against the Hub's hashes, tells
+you when the upstream repo changes, and updates only what changed.
 
 It is written in TypeScript,
 built as a monorepo with a modern web UI and single sign-on through your identity
 provider (any OpenID Connect server).
+
+> The code still carries its working name in places: environment variables are `HFC_*`,
+> and the Docker image, packages and database file are called `hf-cloner`.
 
 ## What it does
 

@@ -29,7 +29,7 @@ import { createHarness } from "./harness.ts";
 
 const MOUNTINFO = [
   "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw",
-  "40 22 0:45 / /mnt/nas rw,relatime shared:20 - nfs4 nas.lan:/volume1/models rw,vers=4.1,hard,proto=tcp,local_lock=none,addr=10.20.0.5",
+  "40 22 0:45 / /mnt/nas rw,relatime shared:20 - nfs4 nas.lan:/volume1/models rw,vers=4.1,hard,proto=tcp,local_lock=none,addr=192.0.2.5",
   "41 22 0:46 / /mnt/old rw,relatime - nfs nas.lan:/volume2 rw,vers=3,soft,nolock,proto=tcp",
   "42 22 0:47 / /mnt/smb rw,relatime - cifs //nas/share rw,vers=3.1.1,nobrl,uid=1000",
   "43 22 0:48 / /mnt/My\\040Drive rw,nosuid - fuse.rclone gdrive: rw,user_id=1000",
