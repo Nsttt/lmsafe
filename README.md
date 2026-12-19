@@ -7,9 +7,10 @@ would on huggingface.co, pick a model or dataset (or just the files you want), a
 LMSafe downloads it to your own disks, verifies every byte against the Hub's hashes, tells
 you when the upstream repo changes, and updates only what changed.
 
-It is written in TypeScript,
-built as a monorepo with a modern web UI and single sign-on through your identity
-provider (any OpenID Connect server).
+It is written in TypeScript, built as a monorepo with a modern web UI and single sign-on
+through your identity provider (any OpenID Connect server).
+
+![LMSafe's Discover page: Hugging Face models searched for "SmolLM2" in a two-column catalogue, two of them marked "In safe" and one transferring at 38%](assets/screenshots/discover.png)
 
 ## What it does
 
@@ -21,6 +22,17 @@ Switch the catalogue to **Datasets** to browse those the same way, filtered by m
 (text, image, audio, tabular, …), row count, file format and task; each dataset has a page
 with its dataset card, files, size and license. Pasting a huggingface.co model or dataset
 link opens it directly.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/datasets.png" alt="The Datasets catalogue filtered to Question Answering, with SQuAD marked In safe"></td>
+    <td width="50%"><img src="assets/screenshots/model-dark.png" alt="A model page in dark mode: the rendered model card beside the archive panel showing it archived"></td>
+  </tr>
+  <tr>
+    <td align="center">Datasets, filtered by modality, size, format and task</td>
+    <td align="center">A model page, here in the dark theme</td>
+  </tr>
+</table>
 
 **Archive.** Models and datasets archive the same way. One click archives a whole snapshot; the file picker archives a subset (say,
 one GGUF quantization out of twenty). Archives live in _stores_, which are directories on
@@ -43,6 +55,15 @@ The old copy stays usable until each replacement is complete.
 resume, cancel, retry, reprioritise ("run now" preempts the least advanced running job),
 or edit a paused download's file selection. Hashing runs in its own lane, so it never holds up
 the next download. Progress, speed and ETA update live in the browser.
+
+![The Jobs page: a 3.2 GB download at 78% with speed and ETA, above the history of finished downloads and verifications](assets/screenshots/jobs.png)
+
+**Works on a phone.** The whole app adapts to small screens, so you can check on a download or
+queue a model from the couch.
+
+<p align="center">
+  <img src="assets/screenshots/phone.png" width="320" alt="Discover on a phone: the same catalogue in a single column, with In safe and transfer progress">
+</p>
 
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
 on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
