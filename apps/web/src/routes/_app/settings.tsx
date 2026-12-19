@@ -1,4 +1,4 @@
-import type { Settings } from "@lmsafe/shared";
+import { MIN_PASSWORD_LENGTH, type Settings } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { KeyRound, ShieldCheck, UserRound } from "lucide-react";
@@ -152,13 +152,13 @@ function AccountCard() {
           <CardDescription>
             {user?.method === "oidc"
               ? "Your identity and password are managed by your identity provider."
-              : "You're using the local break-glass password configured on the server."}
+              : "You're signed in with the admin password."}
           </CardDescription>
         </div>
         {user ? (
-          <Badge tone={user.method === "oidc" ? "accent" : "warning"}>
+          <Badge tone={user.method === "oidc" ? "accent" : "outline"}>
             <ShieldCheck />
-            {user.method === "oidc" ? (me?.auth.oidcLabel ?? "SSO") : "Local password"}
+            {user.method === "oidc" ? (me?.auth.oidcLabel ?? "SSO") : "Password"}
           </Badge>
         ) : null}
       </CardHeader>
@@ -171,6 +171,112 @@ function AccountCard() {
           </Stat>
         </dl>
       </CardContent>
+    </Card>
+  );
+}
+
+/** Change the admin password created on first run; explain one set in the environment. */
+function PasswordCard({ settings }: { settings: Settings }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (settings.password === "none") return null;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (next !== confirm) {
+      setError("The new passwords don't match.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.settings.changePassword(current, next);
+      toast.success("Password changed");
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="grid gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <KeyRound className="size-4 text-muted-foreground" />
+            Admin password
+          </CardTitle>
+          <CardDescription>
+            {settings.password === "env" ? (
+              <>
+                Set by <code className="num text-foreground">LMSAFE_PASSWORD</code> on the server.
+                Change it there and restart LMSafe.
+              </>
+            ) : (
+              "Created on first run. Forgot it? Setting LMSAFE_PASSWORD on the server replaces it."
+            )}
+          </CardDescription>
+        </div>
+      </CardHeader>
+      {settings.password === "stored" ? (
+        <CardContent>
+          <form onSubmit={submit} className="grid gap-4 sm:max-w-md">
+            <Field label="Current password" htmlFor="current-password">
+              <Input
+                id="current-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={current}
+                onChange={(e) => setCurrent(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="New password"
+              htmlFor="next-password"
+              hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+            >
+              <Input
+                id="next-password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={MIN_PASSWORD_LENGTH}
+                value={next}
+                onChange={(e) => setNext(e.target.value)}
+              />
+            </Field>
+            <Field label="Repeat the new password" htmlFor="confirm-new-password" error={error}>
+              <Input
+                id="confirm-new-password"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                aria-invalid={error ? true : undefined}
+              />
+            </Field>
+            <div>
+              <Button
+                type="submit"
+                loading={busy}
+                disabled={!current || next.length < MIN_PASSWORD_LENGTH || !confirm}
+              >
+                Change password
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      ) : null}
     </Card>
   );
 }
@@ -260,6 +366,7 @@ function SettingsPage() {
       ) : (
         <>
           <HfTokenCard settings={settings.data} />
+          <PasswordCard settings={settings.data} />
           <EngineCard settings={settings.data} />
           <DatabaseCard settings={settings.data} />
         </>

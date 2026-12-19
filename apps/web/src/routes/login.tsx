@@ -1,4 +1,4 @@
-import { ApiError } from "@lmsafe/shared";
+import { ApiError, MIN_PASSWORD_LENGTH } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, isRedirect, redirect, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock, TriangleExclamationPoint } from "lucide-react";
@@ -51,6 +51,33 @@ function LoginPage() {
   const auth = me.data?.auth;
   const returnTo = safeRedirect(target);
 
+  const [confirm, setConfirm] = useState("");
+
+  const createPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password !== confirm) {
+      setError("The two passwords don't match.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.auth.setupPassword(password);
+      queryClient.setQueryData(qk.me, next);
+      await navigate({ href: returnTo, replace: true });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Someone (or another tab) finished setup first: show the normal sign-in.
+        await me.refetch();
+        setError("Sign-in was set up in the meantime. Sign in with that password.");
+      } else {
+        setError(errorMessage(err));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -75,8 +102,12 @@ function LoginPage() {
 
   return (
     <AuthFrame
-      title="Sign in"
-      lede="Your self-hosted archive of Hugging Face models."
+      title={auth?.passwordSetup ? "Create the admin password" : "Sign in"}
+      lede={
+        auth?.passwordSetup
+          ? "LMSafe has no sign-in yet. Choose the password you'll use to sign in."
+          : "Your self-hosted safe for Hugging Face models and datasets."
+      }
       footer={me.data ? <span className="num">v{me.data.version}</span> : null}
     >
       {oauthError ? (
@@ -96,12 +127,58 @@ function LoginPage() {
         </div>
       ) : me.isError ? (
         <p className="text-sm text-danger">Can't reach the server: {errorMessage(me.error)}</p>
-      ) : !auth?.oidc && !auth?.local ? (
+      ) : auth?.passwordSetup ? (
+        <form onSubmit={createPassword} className="grid gap-4">
+          <Field
+            label="Password"
+            htmlFor="new-password"
+            hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+          >
+            <Input
+              id="new-password"
+              type="password"
+              autoComplete="new-password"
+              autoFocus
+              required
+              minLength={MIN_PASSWORD_LENGTH}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="h-11"
+            />
+          </Field>
+          <Field label="Repeat it" htmlFor="confirm-password" error={error}>
+            <Input
+              id="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              className="h-11"
+              aria-invalid={error ? true : undefined}
+            />
+          </Field>
+          <Button
+            type="submit"
+            size="lg"
+            loading={busy}
+            disabled={password.length < MIN_PASSWORD_LENGTH || !confirm}
+          >
+            Create password and continue
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Until this is done, anyone who can open this page can claim LMSafe. Forgot it later? Set{" "}
+            <code className="num text-foreground">LMSAFE_PASSWORD</code> on the server to replace
+            it.
+          </p>
+        </form>
+      ) : !auth?.oidc && !auth?.password ? (
         <div className="grid gap-2 text-sm">
-          <p className="font-semibold">No login method is configured</p>
+          <p className="font-semibold">Sign-in isn't configured on the server</p>
           <p className="text-muted-foreground">
-            Set the <code className="num text-foreground">LMSAFE_OIDC_*</code> environment variables
-            to enable single sign-on, then restart the server.
+            This LMSafe was set up before, but no sign-in method is configured now. Set{" "}
+            <code className="num text-foreground">LMSAFE_PASSWORD</code> (or the OpenID Connect
+            settings) on the server and restart it.
           </p>
         </div>
       ) : (
@@ -115,15 +192,15 @@ function LoginPage() {
             </Button>
           ) : null}
 
-          {auth.oidc && auth.local ? (
+          {auth.oidc && auth.password ? (
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               <Separator className="flex-1" />
-              or use the local password
+              or use the admin password
               <Separator className="flex-1" />
             </div>
           ) : null}
 
-          {auth.local ? (
+          {auth.password ? (
             <form onSubmit={submit} className="grid gap-4">
               <Field label="Password" htmlFor="password" error={error}>
                 <div className="relative">
