@@ -1,0 +1,35 @@
+{
+  "name": "@hf-cloner/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch --import reylo/register src/main.ts",
+    "start": "node --enable-source-maps dist/main.js",
+    "db:dev": "node -e \"require('fs').mkdirSync('.data',{recursive:true})\" && reylo migrate dev",
+    "db:new": "reylo migrate new",
+    "typecheck": "pnpm db:prepare >/dev/null && tsc --noEmit --runExternalCode -p tsconfig.json",
+    "test": "pnpm db:prepare >/dev/null && vitest run",
+    "build": "pnpm db:prepare >/dev/null && rolldown -c rolldown.config.ts",
+    "start:src": "node --env-file-if-exists=../../.env --import reylo/register src/main.ts",
+    "db:prepare": "node -e \"require('fs').mkdirSync('.data',{recursive:true})\" && reylo migrate deploy"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/static": "11.0.0",
+    "@hf-cloner/shared": "workspace:*",
+    "fastify": "5.12.10",
+    "openid-client": "6.9.1",
+    "reylo": "0.12.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "rolldown": "1.5.1",
+    "vitest": "5.1.2"
+  }
+}

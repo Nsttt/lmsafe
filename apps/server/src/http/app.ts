@@ -1,0 +1,522 @@
+/**
+ * Fastify application: security middleware, the JSON API under /api, live
+ * events over SSE, and the built web app (SPA) for everything else.
+ */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import fastifyCookie from "@fastify/cookie";
+import fastifyHelmet from "@fastify/helmet";
+import fastifyStatic from "@fastify/static";
+import {
+  ArchiveRequest,
+  CSRF_HEADER,
+  FilesChangeRequest,
+  HfTokenRequest,
+  HubModelsQuery,
+  isValidRepoId,
+  JobFilesRequest,
+  LoginRequest,
+  type Me,
+  MoveRequest,
+  RepairRequest,
+  RepoRequest,
+  type Settings,
+  StoreCreateRequest,
+  UpdateRequest,
+} from "@hf-cloner/shared";
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  LogController,
+} from "fastify";
+import { z } from "zod";
+import { passwordMatches } from "../auth/local.ts";
+import { safeReturnTo } from "../auth/oidc.ts";
+import { SESSION_COOKIE, type Session } from "../auth/sessions.ts";
+import type { AppContext } from "../context.ts";
+import { UnsafePathError } from "../fs/archive-dir.ts";
+import { HubError } from "../hub/client.ts";
+import { JobConflictError } from "../jobs/manager.ts";
+import { AppError } from "../services/errors.ts";
+import { maskToken } from "../services/settings.ts";
+import { VERSION } from "../version.ts";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    session: Session | null;
+  }
+}
+
+/** Matched route patterns reachable without a session. */
+const PUBLIC_ROUTES = new Set([
+  "/api/health",
+  "/api/auth/me",
+  "/api/auth/login",
+  "/api/auth/oidc/login",
+  "/api/auth/oidc/callback",
+]);
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
+  const r = schema.safeParse(value);
+  if (!r.success) {
+    const issue = r.error.issues[0];
+    const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+    throw new AppError(400, `Invalid request: ${where}${issue?.message ?? "bad input"}`);
+  }
+  return r.data;
+}
+
+const RepoQuery = z.object({
+  repoId: z.string().trim().refine(isValidRepoId, "not a valid repo id (expected owner/name)"),
+  revision: z.string().trim().min(1).max(200).optional(),
+});
+
+const IdParams = z.object({ id: z.string().min(1).max(64) });
+
+export interface BuildAppOptions {
+  /** Shared pino logger; omit for a silent app (tests). */
+  logger?: FastifyBaseLogger;
+}
+
+export async function buildApp(
+  ctx: AppContext,
+  options: BuildAppOptions = {},
+): Promise<FastifyInstance> {
+  const { config } = ctx;
+  const app = Fastify({
+    ...(options.logger ? { loggerInstance: options.logger } : { logger: false }),
+    trustProxy: config.trustProxy,
+    bodyLimit: 1024 * 1024,
+    // Per-request access logs are noise for a single-user app (SSE + polling).
+    logController: new LogController({ disableRequestLogging: true }),
+  });
+
+  // Accept an empty body sent with a JSON content type (common from scripts/curl) as {}.
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+    const text = typeof body === "string" ? body : body.toString("utf8");
+    if (text.trim() === "") return done(null, {});
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      done(new AppError(400, "Malformed JSON body"), undefined);
+    }
+  });
+
+  await app.register(fastifyCookie);
+  await app.register(fastifyHelmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        // Radix positions popovers with inline styles; model cards use inline style attributes.
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        // Model cards embed images from the Hub and elsewhere.
+        imgSrc: ["'self'", "data:", "https:"],
+        fontSrc: ["'self'", "data:"],
+        connectSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        formAction: ["'self'"],
+        baseUri: ["'self'"],
+        objectSrc: ["'none'"],
+      },
+    },
+    hsts: config.secureCookies ? { maxAge: 31_536_000, includeSubDomains: false } : false,
+    crossOriginEmbedderPolicy: false,
+    frameguard: { action: "deny" },
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+  });
+
+  app.decorateRequest("session", null);
+
+  app.addHook("onRequest", async (req, reply) => {
+    if (config.allowedHosts.length > 0) {
+      const host = (req.host ?? "").replace(/:\d+$/, "").toLowerCase();
+      if (!config.allowedHosts.includes(host)) {
+        return reply.code(421).send({ error: "Host not allowed" });
+      }
+    }
+    // Only origin-form targets ("/path"). Fastify routes an absolute-form target
+    // ("http://host/api/x") to the same handler, so any check keyed on the raw
+    // URL could be skipped. Refuse those outright...
+    if (!req.url.startsWith("/")) return reply.code(400).send({ error: "Bad request target" });
+    // ...and decide on the route Fastify actually matched, never on the raw URL.
+    const route = req.routeOptions.url;
+    const rawPath = req.url.split("?", 1)[0] ?? "";
+    const isApi = (route ?? rawPath).startsWith("/api/");
+    if (!isApi) return;
+    reply.header("Cache-Control", "no-store");
+
+    if (!SAFE_METHODS.has(req.method)) {
+      // CSRF: a custom header can't be sent cross-site without a CORS preflight,
+      // which this server never grants.
+      if (req.headers[CSRF_HEADER.toLowerCase()] !== "1") {
+        return reply.code(403).send({ error: `Missing ${CSRF_HEADER} header` });
+      }
+      const site = req.headers["sec-fetch-site"];
+      if (site && site !== "same-origin" && site !== "none") {
+        return reply.code(403).send({ error: "Cross-site request refused" });
+      }
+    }
+    req.session = ctx.sessions.read(req.cookies[SESSION_COOKIE]);
+    const isPublic = route !== undefined && PUBLIC_ROUTES.has(route);
+    if (!req.session && !isPublic) {
+      return reply.code(401).send({ error: "Not signed in" });
+    }
+  });
+
+  app.setErrorHandler((err: unknown, req, reply) => {
+    if (err instanceof AppError)
+      return reply.code(err.status).send({ error: err.message, code: err.code });
+    if (err instanceof HubError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof JobConflictError) return reply.code(409).send({ error: err.message });
+    if (err instanceof UnsafePathError) return reply.code(400).send({ error: err.message });
+    const e = err as { statusCode?: number; message?: string };
+    if (e.statusCode && e.statusCode < 500) {
+      return reply.code(e.statusCode).send({ error: e.message ?? "Bad request" });
+    }
+    req.log.error({ err }, "unhandled error");
+    return reply.code(500).send({ error: "Internal server error" });
+  });
+
+  registerAuthRoutes(app, ctx);
+  registerApiRoutes(app, ctx);
+  registerEvents(app, ctx);
+  await registerWeb(app, ctx);
+  return app;
+}
+
+// ----------------------------------------------------------------------- auth
+
+function setSessionCookie(ctx: AppContext, reply: FastifyReply, raw: string) {
+  reply.setCookie(SESSION_COOKIE, raw, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: ctx.config.secureCookies,
+    path: "/",
+    maxAge: ctx.sessions.maxAgeSeconds,
+  });
+}
+
+function me(ctx: AppContext, req: FastifyRequest): Me {
+  return {
+    authenticated: Boolean(req.session),
+    user: req.session?.user ?? null,
+    auth: {
+      oidc: Boolean(ctx.oidc),
+      oidcLabel: ctx.config.oidc?.label ?? "SSO",
+      local: Boolean(ctx.config.localLogin),
+    },
+    version: VERSION,
+  };
+}
+
+function loginErrorRedirect(reply: FastifyReply, message: string) {
+  return reply.redirect(`/login?error=${encodeURIComponent(message)}`);
+}
+
+function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
+  app.get("/api/health", async () => ({ ok: true, version: VERSION }));
+  app.get("/api/auth/me", async (req) => me(ctx, req));
+
+  app.post("/api/auth/login", async (req, reply) => {
+    const local = ctx.config.localLogin;
+    if (!local) throw new AppError(404, "Local login is disabled");
+    const wait = ctx.throttle.lockedFor(req.ip);
+    if (wait > 0) throw new AppError(429, `Too many failed attempts; try again in ${wait}s`);
+    const { password } = parse(LoginRequest, req.body);
+    if (!passwordMatches(local.password, password)) {
+      ctx.throttle.fail(req.ip);
+      req.log.warn({ ip: req.ip }, "failed local login");
+      throw new AppError(401, "Wrong password");
+    }
+    ctx.throttle.succeed(req.ip);
+    const user = { id: "local", name: "Local admin", email: null, method: "local" as const };
+    setSessionCookie(ctx, reply, ctx.sessions.create(user, null));
+    req.session = { user, idToken: null };
+    return me(ctx, req);
+  });
+
+  app.post("/api/auth/logout", async (req, reply) => {
+    const session = req.session;
+    ctx.sessions.destroy(req.cookies[SESSION_COOKIE]);
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    let logoutUrl: string | null = null;
+    if (ctx.oidc && session?.user.method === "oidc" && ctx.config.publicUrl) {
+      logoutUrl = await ctx.oidc.endSessionUrl(session.idToken, `${ctx.config.publicUrl}/login`);
+    }
+    return { ok: true as const, logoutUrl };
+  });
+
+  app.get("/api/auth/oidc/login", async (req, reply) => {
+    if (!ctx.oidc) return loginErrorRedirect(reply, "Single sign-on is not configured");
+    const { returnTo } = (req.query ?? {}) as { returnTo?: string };
+    try {
+      const url = await ctx.oidc.authorizationUrl(safeReturnTo(returnTo));
+      return reply.redirect(url.href);
+    } catch (err) {
+      return loginErrorRedirect(reply, (err as Error).message);
+    }
+  });
+
+  app.get("/api/auth/oidc/callback", async (req, reply) => {
+    if (!ctx.oidc || !ctx.config.publicUrl)
+      return loginErrorRedirect(reply, "Single sign-on is not configured");
+    try {
+      const callbackUrl = new URL(req.url, ctx.config.publicUrl);
+      const { user, idToken, returnTo } = await ctx.oidc.callback(callbackUrl);
+      setSessionCookie(ctx, reply, ctx.sessions.create(user, idToken));
+      req.log.info({ user: user.id, name: user.name }, "signed in via OIDC");
+      return reply.redirect(returnTo);
+    } catch (err) {
+      return loginErrorRedirect(reply, (err as Error).message);
+    }
+  });
+}
+
+// ------------------------------------------------------------------------ api
+
+async function settingsView(ctx: AppContext): Promise<Settings> {
+  const token = ctx.settings.hfToken();
+  const user = token ? await ctx.cache.whoami.get(token, () => ctx.hub.whoami()) : null;
+  return {
+    version: VERSION,
+    hfToken: {
+      source: ctx.settings.hfTokenSource(),
+      preview: token ? maskToken(token) : null,
+      user,
+    },
+    engine: {
+      maxActive: ctx.config.engine.maxActive,
+      maxVerify: ctx.config.engine.maxVerify,
+      connections: ctx.config.engine.connections,
+      updateCheckHours: ctx.config.engine.updateCheckHours,
+      hfEndpoint: ctx.config.hf.endpoint,
+    },
+  };
+}
+
+function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
+  const { archives, manager, stores } = ctx;
+  const jobResult = (job: { toApi(): unknown }) => ({ job: job.toApi() });
+
+  app.get("/api/ping", async () => ({ ok: true as const, version: VERSION }));
+  app.get("/api/summary", async () => archives.summary());
+
+  // Hub browsing (cached briefly: Discover pages are re-requested a lot)
+  app.get("/api/hub/models", async (req) => {
+    const raw = (req.query ?? {}) as Record<string, string | undefined>;
+    const q = parse(HubModelsQuery, {
+      ...raw,
+      limit: raw.limit ? Number(raw.limit) : undefined,
+      q: raw.q || undefined,
+      task: raw.task || undefined,
+      library: raw.library || undefined,
+      author: raw.author || undefined,
+      cursor: raw.cursor || undefined,
+    });
+    return ctx.cache.models.get(JSON.stringify(q), () => ctx.hub.models(q));
+  });
+  app.get("/api/hub/model", async (req) => {
+    const { repoId } = parse(RepoQuery, req.query);
+    return ctx.cache.model.get(repoId, () => ctx.hub.model(repoId));
+  });
+
+  app.get("/api/files", async (req) => {
+    const { repoId, revision } = parse(RepoQuery, req.query);
+    return archives.files(repoId, revision);
+  });
+
+  // Archives
+  app.get("/api/archives", async () => ({ archives: archives.list() }));
+  app.get("/api/archives/status", async (req) =>
+    archives.status(parse(RepoQuery, req.query).repoId),
+  );
+  app.post("/api/archives", async (req) => {
+    const body = parse(ArchiveRequest, req.body);
+    if (!isValidRepoId(body.repoId)) throw new AppError(400, "Not a valid repo id");
+    return jobResult(await archives.archive(body));
+  });
+  app.delete("/api/archives", async (req) => {
+    await archives.remove(parse(RepoQuery, req.query).repoId);
+    return { ok: true as const };
+  });
+  app.post("/api/archives/check", async (req) =>
+    archives.checkUpdate(parse(RepoRequest, req.body).repoId),
+  );
+  app.post("/api/archives/check-all", async () => archives.checkAll());
+  app.get("/api/archives/diff", async (req) => archives.diff(parse(RepoQuery, req.query).repoId));
+  app.post("/api/archives/update", async (req) => {
+    const { repoId, mode } = parse(UpdateRequest, req.body);
+    return jobResult(await archives.update(repoId, mode));
+  });
+  app.post("/api/archives/verify", async (req) =>
+    jobResult(archives.verify(parse(RepoRequest, req.body).repoId)),
+  );
+  app.post("/api/archives/repair", async (req) => {
+    const { repoId, paths } = parse(RepairRequest, req.body);
+    return jobResult(await archives.repair(repoId, paths));
+  });
+  app.post("/api/archives/move", async (req) => {
+    const { repoId, storeId } = parse(MoveRequest, req.body);
+    return jobResult(await archives.move(repoId, storeId));
+  });
+  app.post("/api/archives/files", async (req) => {
+    const { repoId, paths } = parse(FilesChangeRequest, req.body);
+    return jobResult(await archives.addFiles(repoId, paths));
+  });
+  app.delete("/api/archives/files", async (req) => {
+    const { repoId, paths } = parse(FilesChangeRequest, req.body);
+    return { archive: await archives.removeFiles(repoId, paths) };
+  });
+
+  // Jobs
+  app.get("/api/jobs", async (req) => {
+    const { scope } = parse(
+      z.object({ scope: z.enum(["active", "all"]).default("all") }),
+      req.query,
+    );
+    return { jobs: manager.list(scope) };
+  });
+  app.delete("/api/jobs/finished", async () => ({ removed: manager.clearFinished() }));
+  app.get("/api/jobs/:id", async (req) => {
+    const job = manager.find(parse(IdParams, req.params).id);
+    if (!job) throw new AppError(404, "Job not found");
+    return { job };
+  });
+  const action = (
+    name: string,
+    fn: (id: string) => { toApi(): unknown } | Promise<{ toApi(): unknown }>,
+  ) =>
+    app.post(`/api/jobs/:id/${name}`, async (req) =>
+      jobResult(await fn(parse(IdParams, req.params).id)),
+    );
+  action("pause", (id) => manager.pause(id));
+  action("resume", (id) => manager.resume(id));
+  action("run-now", (id) => manager.runNow(id));
+  action("cancel", (id) => manager.cancel(id));
+  action("retry", (id) => archives.retry(id));
+  app.put("/api/jobs/:id/files", async (req) => {
+    const { id } = parse(IdParams, req.params);
+    const { files } = parse(JobFilesRequest, req.body);
+    return jobResult(await archives.setJobFiles(id, files));
+  });
+
+  // Stores
+  app.get("/api/stores", async () => ({ stores: await stores.list() }));
+  app.post("/api/stores", async (req) => {
+    const { name, path } = parse(StoreCreateRequest, req.body);
+    const created = await stores.create(name, path);
+    ctx.events.invalidate("stores");
+    const store = (await stores.list()).find((s) => s.id === created.id);
+    return { store };
+  });
+  app.post("/api/stores/:id/import", async (req) =>
+    archives.importStore(parse(IdParams, req.params).id),
+  );
+  app.post("/api/stores/:id/default", async (req) => {
+    stores.makeDefault(parse(IdParams, req.params).id);
+    ctx.events.invalidate("stores");
+    return { ok: true as const };
+  });
+  app.delete("/api/stores/:id", async (req) => {
+    stores.remove(parse(IdParams, req.params).id);
+    ctx.events.invalidate("stores");
+    return { ok: true as const };
+  });
+
+  // Settings
+  app.get("/api/settings", async () => settingsView(ctx));
+  app.put("/api/settings/hf-token", async (req) => {
+    const { token } = parse(HfTokenRequest, req.body);
+    ctx.settings.setHfToken(token || null);
+    ctx.cache.whoami.clear();
+    ctx.cache.model.clear(); // gated cards may now be visible
+    ctx.events.invalidate("settings");
+    return settingsView(ctx);
+  });
+}
+
+// --------------------------------------------------------------------- events
+
+const KEEPALIVE_MS = 20_000;
+
+function registerEvents(app: FastifyInstance, ctx: AppContext) {
+  // Open streams never go idle, so close() would wait on them forever: end them first.
+  const streams = new Set<import("node:http").ServerResponse>();
+  app.addHook("preClose", async () => {
+    for (const res of streams) res.end();
+  });
+
+  app.get("/api/events", (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    streams.add(res);
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no", // nginx: don't buffer the stream
+    });
+    const send = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const onJobs = () => send("jobs", { jobs: ctx.manager.list("all") });
+    const onInvalidate = (keys: string[]) => send("invalidate", { keys });
+    res.write("retry: 3000\n\n");
+    onJobs();
+    ctx.events.on("jobs", onJobs);
+    ctx.events.on("invalidate", onInvalidate);
+    const keepalive = setInterval(() => res.write(": keepalive\n\n"), KEEPALIVE_MS);
+    const cleanup = () => {
+      streams.delete(res);
+      clearInterval(keepalive);
+      ctx.events.off("jobs", onJobs);
+      ctx.events.off("invalidate", onInvalidate);
+    };
+    req.raw.on("close", cleanup);
+    res.on("error", cleanup);
+  });
+}
+
+// ------------------------------------------------------------------------ web
+
+async function registerWeb(app: FastifyInstance, ctx: AppContext) {
+  const root = ctx.config.webDir;
+  const hasWeb = existsSync(join(root, "index.html"));
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root,
+      wildcard: true,
+      index: false,
+      setHeaders(res, path) {
+        // Vite fingerprints everything under /assets.
+        if (path.includes(`${join(root, "assets")}`)) {
+          res.header("Cache-Control", "public, max-age=31536000, immutable");
+        } else {
+          res.header("Cache-Control", "no-cache");
+        }
+      },
+    });
+  } else {
+    ctx.log.warn({ webDir: root }, "web app not built; only the API is served (run `pnpm build`)");
+  }
+  if (hasWeb) {
+    // The static plugin refuses "/" (a directory); the SPA shell lives there.
+    app.get("/", (_req, reply) => {
+      reply.header("Cache-Control", "no-cache");
+      return reply.sendFile("index.html");
+    });
+  }
+  app.setNotFoundHandler((req, reply) => {
+    if (req.url.startsWith("/api/") || req.method !== "GET" || !hasWeb) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    reply.header("Cache-Control", "no-cache");
+    return reply.sendFile("index.html");
+  });
+}

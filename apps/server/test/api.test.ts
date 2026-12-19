@@ -1,0 +1,509 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { type AddressInfo, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  Archive,
+  ArchiveStatus,
+  FilesResponse,
+  HubModelDetail,
+  HubModelsPage,
+  Job,
+  Me,
+  Store,
+  UpdateDiff,
+} from "@hf-cloner/shared";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bytes, FakeHub } from "./fake-hub.ts";
+import { FakeOidc } from "./fake-oidc.ts";
+import { createHarness, type Harness, LOCAL_PASSWORD, settled } from "./harness.ts";
+
+const hub = new FakeHub();
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const REPO = "org/model";
+const weights = bytes(3 * 1024 * 1024 + 17, 11);
+const extra = bytes(100_000, 5);
+const config = Buffer.from('{"model_type":"test"}');
+const card = Buffer.from("---\nlicense: mit\n---\n# Test model\n\nHello ![logo](./logo.png)\n");
+
+function resetRepo() {
+  hub.setRepo(REPO, {
+    sha: SHA1,
+    pipelineTag: "text-generation",
+    files: {
+      "model.safetensors": weights,
+      "config.json": config,
+      "sub/extra.bin": extra,
+      "README.md": card,
+    },
+  });
+}
+
+let h: Harness;
+
+beforeAll(async () => {
+  await hub.start();
+});
+afterAll(async () => {
+  await hub.stop();
+});
+beforeEach(async () => {
+  hub.faults = {};
+  resetRepo();
+  h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token });
+});
+afterEach(async () => {
+  await h.close();
+});
+
+const modelDir = () => join(h.home, "archives", "org", "model");
+
+async function archiveAndWait(body: Record<string, unknown> = { repoId: REPO }) {
+  const r = await h.api<{ job: Job }>("POST", "/api/archives", body);
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  await h.waitFor(settled(REPO, "download"));
+  await h.waitFor(settled(REPO, "verify"));
+  return r.body.job;
+}
+
+describe("auth", () => {
+  it("guards the API and reports login methods", async () => {
+    const me = await h.api<Me>("GET", "/api/auth/me");
+    expect(me.body).toMatchObject({ authenticated: false, auth: { oidc: false, local: true } });
+    expect((await h.api("GET", "/api/archives")).status).toBe(401);
+  });
+
+  it("cannot be bypassed with an absolute-form request target", async () => {
+    // Regression: Fastify routes "GET http://host/api/x" to /api/x, while an auth
+    // check keyed on the raw URL saw no "/api/" prefix and let it through.
+    await h.app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = h.app.server.address() as AddressInfo;
+    const raw = (head: string) =>
+      new Promise<string>((resolve, reject) => {
+        const sock = connect(port, "127.0.0.1", () => sock.end(head));
+        let out = "";
+        sock.on("data", (d) => {
+          out += d;
+        });
+        sock.on("end", () => resolve(out));
+        sock.on("error", reject);
+      });
+    const get = await raw(
+      `GET http://x/api/archives HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`,
+    );
+    expect(get.split(" ", 2)[1]).toMatch(/^40[01]$/);
+    expect(get).not.toContain('"archives"');
+    const put = await raw(
+      `PUT http://x/api/settings/hf-token HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{"token":null}`,
+    );
+    expect(put.split(" ", 2)[1]).toMatch(/^40[0-3]$/);
+  });
+
+  it("requires the CSRF header on mutations", async () => {
+    const r = await h.api("POST", "/api/auth/login", { password: LOCAL_PASSWORD }, { csrf: false });
+    expect(r.status).toBe(403);
+  });
+
+  it("logs in, rejects wrong passwords and locks out brute force", async () => {
+    expect((await h.api("POST", "/api/auth/login", { password: "wrong" })).status).toBe(401);
+    await h.login();
+    const me = await h.api<Me>("GET", "/api/auth/me");
+    expect(me.body.user).toMatchObject({ method: "local" });
+    for (let i = 0; i < 5; i++)
+      await h.api("POST", "/api/auth/login", { password: "nope" }, { cookie: null });
+    const locked = await h.api(
+      "POST",
+      "/api/auth/login",
+      { password: LOCAL_PASSWORD },
+      { cookie: null },
+    );
+    expect(locked.status).toBe(429);
+  });
+
+  it("logs out and invalidates the session", async () => {
+    await h.login();
+    const cookie = h.cookie;
+    expect((await h.api("POST", "/api/auth/logout")).status).toBe(200);
+    expect((await h.api("GET", "/api/archives", undefined, { cookie })).status).toBe(401);
+  });
+});
+
+describe("shutdown", () => {
+  it("closes promptly while a live event stream is open", async () => {
+    // Regression: an open /api/events stream kept app.close() waiting forever.
+    await h.login();
+    await h.app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = h.app.server.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/api/events`, {
+      headers: { cookie: h.cookie },
+    });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    await reader.read(); // stream is live
+    const started = Date.now();
+    await h.app.close();
+    expect(Date.now() - started).toBeLessThan(3000);
+    await reader.cancel().catch(() => {});
+  });
+});
+
+describe("discover", () => {
+  beforeEach(() => h.login());
+
+  it("lists hub models and model details with the card", async () => {
+    const page = await h.api<HubModelsPage>("GET", "/api/hub/models?q=model&sort=downloads");
+    expect(page.body.models.map((m) => m.id)).toContain(REPO);
+    const detail = await h.api<HubModelDetail>("GET", `/api/hub/model?repoId=${REPO}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.sha).toBe(SHA1);
+    expect(detail.body.card?.startsWith("# Test model")).toBe(true); // front matter stripped
+    expect(detail.body.files).toHaveLength(4);
+  });
+
+  it("rejects unsafe repo ids", async () => {
+    expect((await h.api("GET", "/api/hub/model?repoId=../../etc")).status).toBe(400);
+  });
+});
+
+describe("archiving", () => {
+  beforeEach(() => h.login());
+
+  it("downloads, verifies and reports a full snapshot", async () => {
+    await archiveAndWait();
+    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    expect(archives).toHaveLength(1);
+    expect(archives[0]).toMatchObject({
+      repoId: REPO,
+      complete: true,
+      fullSnapshot: true,
+      nFiles: 4,
+      nDownloaded: 4,
+      badFiles: [],
+    });
+    expect(archives[0]?.verifiedAt).not.toBeNull();
+    expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights)).toBe(true);
+    expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
+    expect(hub.authLeakedToCdn).toBe(false);
+    const status = await h.api<ArchiveStatus>("GET", `/api/archives/status?repoId=${REPO}`);
+    expect(status.body).toMatchObject({ archived: true, complete: true, job: null });
+  });
+
+  it("archives selected files and adds more later at the same commit", async () => {
+    await archiveAndWait({ repoId: REPO, files: ["config.json"] });
+    let files = (await h.api<FilesResponse>("GET", `/api/files?repoId=${REPO}`)).body.files;
+    expect(files.filter((f) => f.downloaded).map((f) => f.path)).toEqual(["config.json"]);
+
+    hub.setRepo(REPO, { ...hub.repos.get(REPO)!, sha: SHA2 }); // upstream moved on
+    hub.repos.set(`${REPO}`, { ...hub.repos.get(REPO)! });
+    // the fake serves both shas with the same files
+    const add = await h.api<{ job: Job }>("POST", "/api/archives/files", {
+      repoId: REPO,
+      paths: ["sub/extra.bin"],
+    });
+    expect(add.status, JSON.stringify(add.body)).toBe(200);
+    expect(add.body.job.reason).toBe("add-files");
+    await h.waitFor((jobs) =>
+      jobs.filter((j) => j.type === "download").every((j) => j.status === "done"),
+    );
+    files = (await h.api<FilesResponse>("GET", `/api/files?repoId=${REPO}`)).body.files;
+    expect(
+      files
+        .filter((f) => f.downloaded)
+        .map((f) => f.path)
+        .sort(),
+    ).toEqual(["config.json", "sub/extra.bin"]);
+  });
+
+  it("deduplicates concurrent archive requests", async () => {
+    hub.faults = { chunkDelayMs: 20 };
+    const a = await h.api<{ job: Job }>("POST", "/api/archives", { repoId: REPO });
+    const b = await h.api<{ job: Job }>("POST", "/api/archives", { repoId: REPO });
+    expect(b.body.job.id).toBe(a.body.job.id);
+    await h.api("POST", `/api/jobs/${a.body.job.id}/cancel`);
+  });
+
+  it("pauses and resumes a running download without refetching", async () => {
+    hub.faults = { chunkDelayMs: 15 };
+    const { body } = await h.api<{ job: Job }>("POST", "/api/archives", { repoId: REPO });
+    await h.waitFor((jobs) => (jobs.find((j) => j.id === body.job.id)?.doneBytes ?? 0) > 500_000);
+    const paused = await h.api<{ job: Job }>("POST", `/api/jobs/${body.job.id}/pause`);
+    expect(paused.status).toBe(200);
+    const jobs = await h.waitFor(
+      (js) => js.find((j) => j.id === body.job.id)?.status === "paused",
+      3000,
+    );
+    const at = jobs.find((j) => j.id === body.job.id)!.doneBytes;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.ctx.manager.find(body.job.id)?.doneBytes).toBe(at); // nothing moves while paused
+
+    hub.faults = {};
+    const sentBefore = hub.cdnBytesSent;
+    expect((await h.api("POST", `/api/jobs/${body.job.id}/resume`)).status).toBe(200);
+    await h.waitFor(settled(REPO, "verify"));
+    expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights)).toBe(true);
+    expect(hub.cdnBytesSent - sentBefore).toBeLessThan(weights.length + extra.length);
+  });
+
+  it("refuses to archive more than the store can hold", async () => {
+    const big = Buffer.alloc(1); // the size reported by the hub is what matters
+    hub.setRepo("org/huge", { sha: SHA1, files: { "w.bin": big } });
+    const orig = hub.repos.get("org/huge")!;
+    // Pretend the file is 1 PB by patching the listing.
+    const spy = h.ctx.hub.repoInfo.bind(h.ctx.hub);
+    h.ctx.hub.repoInfo = async (id, rev) => {
+      const info = await spy(id, rev);
+      return id === "org/huge"
+        ? { ...info, files: info.files.map((f) => ({ ...f, size: 1e15 })) }
+        : info;
+    };
+    const r = await h.api<{ code: string }>("POST", "/api/archives", { repoId: "org/huge" });
+    expect(r.status).toBe(507);
+    expect(r.body.code).toBe("insufficient_space");
+    expect(orig).toBeDefined();
+  });
+});
+
+describe("updates, integrity and file management", () => {
+  beforeEach(() => h.login());
+
+  it("detects an update, diffs it and applies only the changes", async () => {
+    await archiveAndWait();
+    const newConfig = Buffer.from('{"model_type":"test","v":2}');
+    const added = bytes(5000, 9);
+    hub.setRepo(REPO, {
+      sha: SHA2,
+      files: {
+        "model.safetensors": weights, // unchanged
+        "config.json": newConfig, // changed
+        "README.md": card,
+        "new.bin": added, // new
+        // sub/extra.bin removed upstream
+      },
+    });
+    const check = await h.api<{ updateAvailable: boolean }>("POST", "/api/archives/check", {
+      repoId: REPO,
+    });
+    expect(check.body.updateAvailable).toBe(true);
+
+    const diff = (await h.api<UpdateDiff>("GET", `/api/archives/diff?repoId=${REPO}`)).body;
+    const by = Object.fromEntries(diff.files.map((f) => [f.path, f.status]));
+    expect(by).toEqual({
+      "model.safetensors": "unchanged",
+      "config.json": "changed",
+      "README.md": "unchanged",
+      "new.bin": "new",
+      "sub/extra.bin": "removed",
+    });
+
+    const sentBefore = hub.cdnBytesSent;
+    const up = await h.api<{ job: Job }>("POST", "/api/archives/update", {
+      repoId: REPO,
+      mode: "all",
+    });
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    await h.waitFor(
+      (jobs) =>
+        jobs.filter((j) => j.repoId === REPO && j.type === "verify").length >= 2 &&
+        jobs.every((j) => !["queued", "running"].includes(j.status)),
+    );
+
+    expect((await readFile(join(modelDir(), "config.json"))).equals(newConfig)).toBe(true);
+    expect((await readFile(join(modelDir(), "new.bin"))).equals(added)).toBe(true);
+    await expect(stat(join(modelDir(), "sub/extra.bin"))).rejects.toThrow();
+    expect(hub.cdnBytesSent - sentBefore).toBeLessThan(weights.length); // weights not refetched
+    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    expect(a).toMatchObject({ sha: SHA2, updateAvailable: false, complete: true, badFiles: [] });
+  });
+
+  it("finds corrupted files and repairs them", async () => {
+    await archiveAndWait();
+    const target = join(modelDir(), "model.safetensors");
+    const corrupted = Buffer.from(weights);
+    corrupted[1000] = (corrupted[1000]! + 1) % 256; // same size, different content
+    await writeFile(target, corrupted);
+
+    await h.api("POST", "/api/archives/verify", { repoId: REPO });
+    await h.waitFor(
+      (jobs) =>
+        jobs.filter((j) => j.type === "verify").length >= 2 &&
+        jobs.every((j) => !["queued", "running"].includes(j.status)),
+    );
+    let a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    expect(a.badFiles).toEqual(["model.safetensors"]);
+
+    const r = await h.api<{ job: Job }>("POST", "/api/archives/repair", { repoId: REPO });
+    expect(r.body.job.reason).toBe("repair");
+    await h.waitFor(
+      (jobs) =>
+        jobs.filter((j) => j.type === "verify").length >= 3 &&
+        jobs.every((j) => !["queued", "running"].includes(j.status)),
+    );
+    a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    expect(a.badFiles).toEqual([]);
+    expect((await readFile(target)).equals(weights)).toBe(true);
+  });
+
+  it("removes individual files", async () => {
+    await archiveAndWait();
+    const r = await h.api<{ archive: Archive }>("DELETE", "/api/archives/files", {
+      repoId: REPO,
+      paths: ["sub/extra.bin"],
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.archive).toMatchObject({ nFiles: 3, complete: true, fullSnapshot: false });
+    await expect(stat(join(modelDir(), "sub"))).rejects.toThrow(); // empty dir pruned
+  });
+
+  it("moves an archive to another store and deletes it", async () => {
+    await archiveAndWait();
+    const otherPath = await mkdtemp(join(tmpdir(), "hfc-store-"));
+    try {
+      const created = await h.api<{ store: Store }>("POST", "/api/stores", {
+        name: "second",
+        path: otherPath,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const overlap = await h.api("POST", "/api/stores", {
+        name: "nested",
+        path: join(otherPath, "x"),
+      });
+      expect(overlap.status).toBe(409);
+
+      await h.api("POST", "/api/archives/move", { repoId: REPO, storeId: created.body.store.id });
+      await h.waitFor(settled(REPO, "move"));
+      const moved = join(otherPath, "org", "model", "model.safetensors");
+      expect((await readFile(moved)).equals(weights)).toBe(true);
+      await expect(stat(modelDir())).rejects.toThrow();
+      const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+      expect(a.storeName).toBe("second");
+
+      expect((await h.api("DELETE", `/api/stores/${created.body.store.id}`)).status).toBe(409); // not empty
+      expect((await h.api("DELETE", `/api/archives?repoId=${REPO}`)).status).toBe(200);
+      await expect(stat(join(otherPath, "org"))).rejects.toThrow();
+      expect((await h.api("DELETE", `/api/stores/${created.body.store.id}`)).status).toBe(200);
+    } finally {
+      await rm(otherPath, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("persistence", () => {
+  it("rebuilds the catalog from .hfc.json files on import", async () => {
+    await h.login();
+    await archiveAndWait();
+    const home = h.home;
+    await h.app.close(); // not h.close(): that would delete the temp home and its archives
+    await h.ctx.close();
+    await rm(join(home, "hf-cloner.db"), { force: true });
+    await rm(join(home, "hf-cloner.db-wal"), { force: true });
+    await rm(join(home, "hf-cloner.db-shm"), { force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    await h.login();
+    expect(
+      (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives,
+    ).toHaveLength(0);
+    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    const imported = await h.api<{ imported: number }>(
+      "POST",
+      `/api/stores/${stores[0]!.id}/import`,
+    );
+    expect(imported.body.imported).toBe(1);
+    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    expect(a).toMatchObject({ repoId: REPO, complete: true, nFiles: 4 });
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("re-queues a download interrupted by a restart and resumes it", async () => {
+    await h.login();
+    hub.faults = { chunkDelayMs: 15 };
+    const { body } = await h.api<{ job: Job }>("POST", "/api/archives", { repoId: REPO });
+    await h.waitFor((jobs) => (jobs.find((j) => j.id === body.job.id)?.doneBytes ?? 0) > 300_000);
+    const home = h.home;
+    await h.ctx.manager.shutdown(); // like SIGTERM
+    await h.app.close();
+    h.ctx.db.close();
+    hub.faults = {};
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    await h.waitFor((jobs) => jobs.find((j) => j.id === body.job.id)?.status === "done");
+    expect(
+      (await readFile(join(home, "archives/org/model/model.safetensors"))).equals(weights),
+    ).toBe(true);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl });
+  });
+});
+
+describe("OIDC", () => {
+  const idp = new FakeOidc();
+  let oh: Harness;
+  beforeAll(async () => {
+    await idp.start();
+  });
+  afterAll(async () => {
+    await idp.stop();
+  });
+  beforeEach(async () => {
+    oh = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      HFC_LOCAL_LOGIN: "false",
+      HFC_PUBLIC_URL: "http://hfc.test",
+      HFC_OIDC_ISSUER: idp.issuer,
+      HFC_OIDC_CLIENT_ID: idp.clientId,
+      HFC_OIDC_CLIENT_SECRET: idp.clientSecret,
+      HFC_OIDC_ALLOWED_GROUPS: "admins",
+    });
+  });
+  afterEach(async () => {
+    await oh.close();
+  });
+
+  async function signIn(returnTo = "/archives") {
+    const start = await oh.api(
+      "GET",
+      `/api/auth/oidc/login?returnTo=${encodeURIComponent(returnTo)}`,
+    );
+    expect(start.status).toBe(302);
+    const authorize = String(start.headers.location);
+    expect(authorize.startsWith(`${idp.issuer}/authorize`)).toBe(true);
+    const res = await fetch(authorize, { redirect: "manual" });
+    const callback = new URL(String(res.headers.get("location")));
+    expect(callback.origin).toBe("http://hfc.test");
+    return oh.api("GET", callback.pathname + callback.search);
+  }
+
+  it("signs in through the provider with PKCE and returns to the page", async () => {
+    const me0 = await oh.api<Me>("GET", "/api/auth/me");
+    expect(me0.body.auth).toMatchObject({ oidc: true, local: false });
+    expect((await oh.api("POST", "/api/auth/login", { password: "x" })).status).toBe(404);
+
+    const done = await signIn("/archives");
+    expect(done.status).toBe(302);
+    expect(done.headers.location).toBe("/archives");
+    const me = await oh.api<Me>("GET", "/api/auth/me");
+    expect(me.body.user).toMatchObject({ id: "u-1", name: "Ada Lovelace", method: "oidc" });
+
+    const out = await oh.api<{ logoutUrl: string }>("POST", "/api/auth/logout");
+    expect(out.body.logoutUrl).toContain(`${idp.issuer}/logout`);
+    expect(out.body.logoutUrl).toContain("id_token_hint=");
+  });
+
+  it("rejects users outside the allowed groups", async () => {
+    idp.user = { sub: "u-2", name: "Mallory", groups: ["guests"] };
+    const done = await signIn();
+    expect(done.status).toBe(302);
+    expect(String(done.headers.location)).toMatch(/^\/login\?error=/);
+    expect((await oh.api<Me>("GET", "/api/auth/me")).body.authenticated).toBe(false);
+    idp.user = { sub: "u-1", name: "Ada Lovelace", email: "ada@example.com", groups: ["admins"] };
+  });
+
+  it("refuses open redirects and replayed state", async () => {
+    const done = await signIn("//evil.example/steal");
+    expect(done.headers.location).toBe("/");
+    const replay = await oh.api("GET", "/api/auth/oidc/callback?code=x&state=bogus");
+    expect(String(replay.headers.location)).toMatch(/^\/login\?error=/);
+  });
+});

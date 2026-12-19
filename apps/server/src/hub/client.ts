@@ -1,0 +1,350 @@
+/**
+ * Thin client for the Hugging Face Hub REST API. Only the endpoints the
+ * archiver needs: model search, model metadata with per-file blob info, and
+ * file resolve URLs. `endpoint` follows HF_ENDPOINT so tests (and mirrors) can
+ * point it elsewhere.
+ */
+import type { HubModel, HubModelDetail, HubModelsPage, HubSort } from "@hf-cloner/shared";
+import { isSafeRepoPath } from "@hf-cloner/shared";
+import { z } from "zod";
+
+export class HubError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HubError";
+    this.status = status;
+  }
+}
+
+/** One file in a repo revision, with the hash the Hub expects for it. */
+export interface RepoFile {
+  path: string;
+  size: number;
+  lfs: boolean;
+  /** sha256 for LFS files, the git blob sha1 for regular files. */
+  rhash: string | null;
+}
+
+export interface RepoInfo {
+  /** Canonical id (legacy ids like "gpt2" resolve to "openai-community/gpt2"). */
+  id: string;
+  sha: string;
+  pipelineTag: string | null;
+  libraryName: string | null;
+  gated: boolean;
+  files: RepoFile[];
+}
+
+const Gated = z.union([z.boolean(), z.string()]).optional();
+
+const ListItem = z.object({
+  id: z.string(),
+  author: z.string().optional(),
+  downloads: z.number().optional(),
+  likes: z.number().optional(),
+  trendingScore: z.number().optional(),
+  lastModified: z.string().optional(),
+  createdAt: z.string().optional(),
+  pipeline_tag: z.string().optional(),
+  library_name: z.string().optional(),
+  gated: Gated,
+  private: z.boolean().optional(),
+  safetensors: z.object({ total: z.number().optional() }).optional(),
+});
+
+const DetailItem = ListItem.extend({
+  sha: z.string(),
+  tags: z.array(z.string()).default([]),
+  cardData: z
+    .object({
+      license: z.union([z.string(), z.array(z.string())]).optional(),
+      base_model: z.union([z.string(), z.array(z.string())]).optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
+const LIST_FIELDS = [
+  "author",
+  "downloads",
+  "likes",
+  "trendingScore",
+  "lastModified",
+  "createdAt",
+  "pipeline_tag",
+  "library_name",
+  "gated",
+  "private",
+  "safetensors",
+] as const;
+
+const SORT_FIELD: Record<HubSort, string> = {
+  trending: "trendingScore",
+  downloads: "downloads",
+  likes: "likes",
+  updated: "lastModified",
+  created: "createdAt",
+};
+
+const MAX_CARD_BYTES = 512 * 1024;
+
+function toHubModel(m: z.infer<typeof ListItem>): HubModel {
+  return {
+    id: m.id,
+    author: m.author ?? (m.id.includes("/") ? m.id.split("/")[0]! : null),
+    downloads: m.downloads ?? 0,
+    likes: m.likes ?? 0,
+    trendingScore: m.trendingScore ?? null,
+    lastModified: m.lastModified ?? null,
+    createdAt: m.createdAt ?? null,
+    pipelineTag: m.pipeline_tag ?? null,
+    libraryName: m.library_name ?? null,
+    parameters: m.safetensors?.total ?? null,
+    gated: isGated(m.gated),
+    private: m.private ?? false,
+  };
+}
+
+const asList = (v: string | string[] | undefined) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+
+/** Strip a leading YAML front matter block from a model card. */
+export function stripFrontMatter(md: string): string {
+  const m = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(md);
+  return m ? md.slice(m[0].length) : md;
+}
+
+export interface ModelsQuery {
+  q?: string;
+  task?: string;
+  library?: string;
+  author?: string;
+  sort: HubSort;
+  cursor?: string;
+  limit: number;
+}
+
+const Sibling = z.object({
+  rfilename: z.string(),
+  size: z.number().optional(),
+  blobId: z.string().optional(),
+  lfs: z.object({ sha256: z.string(), size: z.number().optional() }).optional(),
+});
+
+const ModelInfo = z.object({
+  id: z.string(),
+  sha: z.string(),
+  pipeline_tag: z.string().optional(),
+  library_name: z.string().optional(),
+  gated: Gated,
+  siblings: z.array(Sibling).default([]),
+});
+
+const WhoAmI = z.object({ name: z.string() });
+
+const isGated = (g: boolean | string | undefined) => g !== undefined && g !== false;
+
+/** Pull the `cursor` of the rel="next" URL out of a Link header. */
+export function nextCursor(link: string | null): string | null {
+  if (!link) return null;
+  for (const part of link.split(",")) {
+    const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(part);
+    if (m) {
+      try {
+        return new URL(m[1]!).searchParams.get("cursor");
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+export interface HubClientOptions {
+  endpoint: string;
+  /** Called per request so a token changed in Settings applies immediately. */
+  getToken: () => string | null;
+  fetch?: typeof fetch;
+  userAgent?: string;
+}
+
+export class HubClient {
+  readonly endpoint: string;
+  readonly #getToken: () => string | null;
+  readonly #fetch: typeof fetch;
+  readonly #userAgent: string;
+
+  constructor(options: HubClientOptions) {
+    this.endpoint = options.endpoint.replace(/\/+$/, "");
+    this.#getToken = options.getToken;
+    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.#userAgent = options.userAgent ?? "hf-cloner";
+  }
+
+  /** Headers for a request to the Hub itself. Never sent to CDN redirect targets. */
+  authHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { "User-Agent": this.#userAgent };
+    const token = this.#getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+
+  async #json(path: string, signal?: AbortSignal): Promise<unknown> {
+    return (await this.#request(path, signal)).json();
+  }
+
+  async #request(path: string, signal?: AbortSignal): Promise<Response> {
+    const res = await this.#fetch(`${this.endpoint}${path}`, {
+      headers: { ...this.authHeaders(), Accept: "application/json" },
+      signal: signal ?? AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const body = (await res.json()) as { error?: string };
+        detail = body.error ?? "";
+      } catch {
+        // non-JSON error body
+      }
+      if (res.status === 401 || res.status === 404) {
+        throw new HubError(
+          404,
+          "Repository not found, or it is private/gated and needs an HF token with access",
+        );
+      }
+      if (res.status === 403) {
+        throw new HubError(
+          403,
+          detail || "Access denied: accept the model's terms on the Hub first",
+        );
+      }
+      if (res.status === 429) throw new HubError(429, "Rate limited by the Hub; try again shortly");
+      throw new HubError(502, `Hub request failed (${res.status})${detail ? `: ${detail}` : ""}`);
+    }
+    return res;
+  }
+
+  /** Browse/search models like huggingface.co/models. */
+  async models(query: ModelsQuery): Promise<HubModelsPage> {
+    const params = new URLSearchParams({
+      sort: SORT_FIELD[query.sort],
+      direction: "-1",
+      limit: String(query.limit),
+    });
+    if (query.q?.trim()) params.set("search", query.q.trim());
+    if (query.task) params.set("pipeline_tag", query.task);
+    if (query.library) params.set("library", query.library);
+    if (query.author) params.set("author", query.author);
+    if (query.cursor) params.set("cursor", query.cursor);
+    for (const field of LIST_FIELDS) params.append("expand[]", field);
+    const res = await this.#request(`/api/models?${params}`);
+    const models = z
+      .array(ListItem)
+      .parse(await res.json())
+      .map(toHubModel);
+    return { models, nextCursor: nextCursor(res.headers.get("link")) };
+  }
+
+  /** Everything a model page shows: metadata, files and the model card. */
+  async model(repoId: string): Promise<HubModelDetail> {
+    const params = new URLSearchParams();
+    for (const field of [...LIST_FIELDS, "sha", "tags", "cardData"])
+      params.append("expand[]", field);
+    const [detail, info] = await Promise.all([
+      this.#json(`/api/models/${repoId}?${params}`).then((d) => DetailItem.parse(d)),
+      this.repoInfo(repoId, "main"),
+    ]);
+    const hasReadme = info.files.some((f) => f.path === "README.md");
+    const card = hasReadme ? await this.#card(info.id, info.sha).catch(() => null) : null;
+    const tags = detail.tags.filter((t) => !t.startsWith("region:") && !t.startsWith("deploy:"));
+    return {
+      ...toHubModel(detail),
+      id: info.id,
+      sha: info.sha,
+      tags,
+      license:
+        asList(detail.cardData?.license)[0] ??
+        tags.find((t) => t.startsWith("license:"))?.slice(8) ??
+        null,
+      baseModels: asList(detail.cardData?.base_model),
+      totalBytes: info.files.reduce((n, f) => n + f.size, 0),
+      files: info.files.map((f) => ({ path: f.path, size: f.size, lfs: f.lfs })),
+      card,
+      cardBaseUrl: `${this.endpoint}/${info.id}/resolve/${info.sha}/`,
+      hubUrl: `${this.endpoint}/${info.id}`,
+    };
+  }
+
+  async #card(repoId: string, sha: string): Promise<string | null> {
+    const res = await this.#fetch(this.resolveUrl(repoId, sha, "README.md"), {
+      headers: this.authHeaders(),
+      redirect: "follow",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return stripFrontMatter(text.length > MAX_CARD_BYTES ? text.slice(0, MAX_CARD_BYTES) : text);
+  }
+
+  /** Metadata for a model revision, including every file's size and expected hash. */
+  async repoInfo(repoId: string, revision = "main"): Promise<RepoInfo> {
+    const info = ModelInfo.parse(
+      await this.#json(`/api/models/${repoId}/revision/${encodeURIComponent(revision)}?blobs=true`),
+    );
+    const files: RepoFile[] = [];
+    for (const s of info.siblings) {
+      // Never trust a path we will join onto the filesystem.
+      if (!isSafeRepoPath(s.rfilename)) continue;
+      files.push({
+        path: s.rfilename,
+        size: s.lfs?.size ?? s.size ?? 0,
+        lfs: Boolean(s.lfs),
+        rhash: s.lfs?.sha256 ?? s.blobId ?? null,
+      });
+    }
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    return {
+      id: info.id,
+      sha: info.sha,
+      pipelineTag: info.pipeline_tag ?? null,
+      libraryName: info.library_name ?? null,
+      gated: isGated(info.gated),
+      files,
+    };
+  }
+
+  /** Current commit sha of a revision (cheap: no file list). */
+  async remoteSha(repoId: string, revision = "main"): Promise<string> {
+    const data = z
+      .object({ sha: z.string() })
+      .parse(
+        await this.#json(
+          `/api/models/${repoId}/revision/${encodeURIComponent(revision)}?expand[]=sha`,
+        ),
+      );
+    return data.sha;
+  }
+
+  /** Account name for the current token, or null if there is no usable token. */
+  async whoami(): Promise<string | null> {
+    if (!this.#getToken()) return null;
+    try {
+      return WhoAmI.parse(await this.#json("/api/whoami-v2")).name;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The resolve URL for a file at an exact commit. */
+  resolveUrl(repoId: string, sha: string, path: string): string {
+    return `${this.endpoint}/${repoId}/resolve/${sha}/${encodePath(path)}`;
+  }
+
+  get fetch(): typeof fetch {
+    return this.#fetch;
+  }
+}

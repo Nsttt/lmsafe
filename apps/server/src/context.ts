@@ -1,0 +1,146 @@
+/**
+ * Composition root: builds every service from the config. The HTTP layer and
+ * tests both start from here.
+ */
+import type { HubModelDetail, HubModelsPage } from "@hf-cloner/shared";
+import { LoginThrottle } from "./auth/local.ts";
+import { OidcProvider } from "./auth/oidc.ts";
+import { SessionStore } from "./auth/sessions.ts";
+import type { Config } from "./config.ts";
+import { type Db, openDatabase } from "./db/index.ts";
+import { Events, type Log } from "./events.ts";
+import { TtlCache } from "./hub/cache.ts";
+import { HubClient } from "./hub/client.ts";
+import { JobManager } from "./jobs/manager.ts";
+import { createRunners } from "./jobs/runners.ts";
+import { ArchiveService } from "./services/archives.ts";
+import { SettingsService } from "./services/settings.ts";
+import { StoreService } from "./services/stores.ts";
+import { VERSION } from "./version.ts";
+
+export interface AppContext {
+  config: Config;
+  db: Db;
+  log: Log;
+  events: Events;
+  settings: SettingsService;
+  hub: HubClient;
+  stores: StoreService;
+  archives: ArchiveService;
+  manager: JobManager;
+  sessions: SessionStore;
+  oidc: OidcProvider | null;
+  throttle: LoginThrottle;
+  cache: {
+    models: TtlCache<HubModelsPage>;
+    model: TtlCache<HubModelDetail>;
+    whoami: TtlCache<string | null>;
+  };
+  close(): Promise<void>;
+}
+
+export async function createContext(
+  config: Config,
+  log: Log,
+  options: { fetch?: typeof fetch } = {},
+): Promise<AppContext> {
+  const { db, applied } = await openDatabase(config.dbPath);
+  if (applied.length) log.info({ migrations: applied }, "database migrated");
+
+  const events = new Events();
+  const settings = new SettingsService(db, config.hf.envToken);
+  const hub = new HubClient({
+    endpoint: config.hf.endpoint,
+    getToken: () => settings.hfToken(),
+    fetch: options.fetch,
+    userAgent: `hf-cloner/${VERSION}`,
+  });
+  const stores = new StoreService(db);
+  await stores.ensureDefault(config.archiveDir);
+
+  // The manager, runners and archive service reference each other; resolve lazily.
+  let manager: JobManager | null = null;
+  const getManager = () => {
+    if (!manager) throw new Error("job manager not ready");
+    return manager;
+  };
+  const archives = new ArchiveService({ db, hub, stores, manager: getManager, events, log });
+  const runners = createRunners({
+    db,
+    hub,
+    stores,
+    events,
+    log,
+    engine: config.engine,
+    manager: getManager,
+    repair: (repoId, paths, opts) => archives.repair(repoId, paths, opts),
+  });
+  manager = new JobManager({
+    db,
+    events,
+    log,
+    maxActive: config.engine.maxActive,
+    maxVerify: config.engine.maxVerify,
+    runners,
+    onDone: (job) => archives.onJobDone(job),
+  });
+  const jobManager = manager;
+
+  return {
+    config,
+    db,
+    log,
+    events,
+    settings,
+    hub,
+    stores,
+    archives,
+    manager: jobManager,
+    sessions: new SessionStore(db, config.sessionDays),
+    oidc: config.oidc ? new OidcProvider(config.oidc, log) : null,
+    throttle: new LoginThrottle(),
+    cache: {
+      models: new TtlCache(60_000),
+      model: new TtlCache(5 * 60_000, 200),
+      whoami: new TtlCache(10 * 60_000, 4),
+    },
+    async close() {
+      await jobManager.shutdown();
+      events.close();
+      db.close();
+    },
+  };
+}
+
+/** Periodic housekeeping: update checks, history and session pruning. */
+export function startMaintenance(ctx: AppContext): () => void {
+  const timers: NodeJS.Timeout[] = [];
+  const { updateCheckHours, jobHistoryDays } = ctx.config.engine;
+
+  const housekeeping = () => {
+    try {
+      ctx.manager.pruneHistory(jobHistoryDays);
+      ctx.sessions.prune();
+    } catch (err) {
+      ctx.log.warn({ err: (err as Error).message }, "housekeeping failed");
+    }
+  };
+  housekeeping();
+  timers.push(setInterval(housekeeping, 6 * 3_600_000));
+
+  if (updateCheckHours > 0) {
+    const check = () => {
+      ctx.archives
+        .checkAll()
+        .then((r) => ctx.log.info(r, "scheduled update check finished"))
+        .catch((err: Error) => ctx.log.warn({ err: err.message }, "scheduled update check failed"));
+    };
+    // First check a few minutes after boot, then on the interval.
+    timers.push(setTimeout(check, 5 * 60_000));
+    timers.push(setInterval(check, updateCheckHours * 3_600_000));
+  }
+  for (const t of timers) t.unref();
+  return () => {
+    for (const t of timers) clearInterval(t);
+  };
+}

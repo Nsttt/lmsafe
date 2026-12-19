@@ -1,0 +1,3 @@
+# Reylo reads this dev database to type every .sql query (see `pnpm db:dev`).
+# Production databases are migrated in-process at startup by migrate(db).
+direct_url: sqlite:./.data/dev.db

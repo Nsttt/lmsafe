@@ -1,0 +1,158 @@
+/**
+ * Layout of one archived model directory:
+ *
+ *   <store>/<owner>/<name>/            the model files, exactly as on the Hub
+ *   <store>/<owner>/<name>/.hfc.json   metadata: the source of truth for this archive
+ *   <store>/<owner>/<name>/.hfc/       internal staging (partial downloads, verify state)
+ *
+ * Partial downloads live under `.hfc/parts/` and are renamed into place only
+ * when complete, so the model directory never contains a truncated file.
+ */
+import { readFile, stat } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { isSafeRepoPath, isValidRepoId } from "@hf-cloner/shared";
+import { z } from "zod";
+import type { RepoFile, RepoInfo } from "../hub/client.ts";
+import { atomicWrite } from "./util.ts";
+
+export const META_NAME = ".hfc.json";
+export const INTERNAL_DIR = ".hfc";
+
+const MetaFile = z.object({
+  path: z.string(),
+  size: z.number(),
+  lfs: z.boolean(),
+  rhash: z.string().nullable(),
+});
+
+export const ArchiveMeta = z.object({
+  version: z.literal(1),
+  repoId: z.string(),
+  revision: z.string(),
+  sha: z.string(),
+  archivedAt: z.string(),
+  updatedAt: z.string(),
+  /** Every file of the revision is selected. */
+  fullSnapshot: z.boolean(),
+  pipelineTag: z.string().nullable().default(null),
+  libraryName: z.string().nullable().default(null),
+  /** The selected files. */
+  files: z.array(MetaFile),
+  /** Paths that must be (re)downloaded even if a file is present (updates, repairs). */
+  refetch: z.array(z.string()).default([]),
+});
+export type ArchiveMeta = z.infer<typeof ArchiveMeta>;
+
+export class UnsafePathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsafePathError";
+  }
+}
+
+/** Directory for a repo inside a store. Refuses ids that could escape the store. */
+export function modelDir(storePath: string, repoId: string): string {
+  if (!isValidRepoId(repoId)) throw new UnsafePathError(`unsafe repo id: ${repoId}`);
+  return join(storePath, ...repoId.split("/"));
+}
+
+/** Absolute path of a repo file inside a model dir, refusing traversal. */
+export function filePath(dir: string, rel: string): string {
+  if (!isSafeRepoPath(rel) || rel === META_NAME || rel.split("/")[0] === INTERNAL_DIR) {
+    throw new UnsafePathError(`unsafe file path: ${rel}`);
+  }
+  const root = resolve(dir);
+  const abs = resolve(root, rel);
+  if (!abs.startsWith(root + sep)) throw new UnsafePathError(`path escapes model dir: ${rel}`);
+  return abs;
+}
+
+export const internalDir = (dir: string) => join(dir, INTERNAL_DIR);
+export const partPath = (dir: string, rel: string) =>
+  `${join(dir, INTERNAL_DIR, "parts", ...rel.split("/"))}.part`;
+export const verifyStatePath = (dir: string) => join(dir, INTERNAL_DIR, "verify.json");
+
+/** True for names that belong to hf-cloner, not the model. */
+export const isInternalName = (name: string, rel: string) =>
+  rel === META_NAME || rel === INTERNAL_DIR || name.startsWith(".hfc-");
+
+export function buildMeta(
+  info: RepoInfo,
+  revision: string,
+  selected: string[] | null,
+  previous?: ArchiveMeta | null,
+): ArchiveMeta {
+  const wanted = selected ? new Set(selected) : null;
+  const files: RepoFile[] = wanted ? info.files.filter((f) => wanted.has(f.path)) : info.files;
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    repoId: info.id,
+    revision,
+    sha: info.sha,
+    archivedAt: previous?.archivedAt ?? now,
+    updatedAt: now,
+    fullSnapshot: files.length === info.files.length,
+    pipelineTag: info.pipelineTag,
+    libraryName: info.libraryName,
+    files: files.map((f) => ({ path: f.path, size: f.size, lfs: f.lfs, rhash: f.rhash })),
+    refetch: previous?.refetch.filter((p) => files.some((f) => f.path === p)) ?? [],
+  };
+}
+
+export async function readMeta(dir: string): Promise<ArchiveMeta | null> {
+  try {
+    return ArchiveMeta.parse(JSON.parse(await readFile(join(dir, META_NAME), "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+export async function writeMeta(dir: string, meta: ArchiveMeta): Promise<void> {
+  await atomicWrite(join(dir, META_NAME), `${JSON.stringify(meta, null, 2)}\n`);
+}
+
+export const totalSize = (meta: ArchiveMeta) => meta.files.reduce((n, f) => n + f.size, 0);
+
+/** Present with the expected size, and not queued for a refetch. */
+export async function isFileDone(dir: string, meta: ArchiveMeta, file: RepoFile): Promise<boolean> {
+  if (meta.refetch.includes(file.path)) return false;
+  return isFilePresent(dir, file.path, file.size);
+}
+
+export async function isFilePresent(dir: string, rel: string, size?: number): Promise<boolean> {
+  try {
+    const s = await stat(filePath(dir, rel));
+    return s.isFile() && (size === undefined || s.size === size);
+  } catch {
+    return false;
+  }
+}
+
+export interface DirState {
+  nFiles: number;
+  nDownloaded: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  complete: boolean;
+}
+
+/** Download state of a model dir, derived from the filesystem. */
+export async function dirState(dir: string, meta: ArchiveMeta): Promise<DirState> {
+  let nDownloaded = 0;
+  let downloadedBytes = 0;
+  for (const f of meta.files) {
+    if (await isFileDone(dir, meta, f)) {
+      nDownloaded++;
+      downloadedBytes += f.size;
+    }
+  }
+  const nFiles = meta.files.length;
+  return {
+    nFiles,
+    nDownloaded,
+    downloadedBytes,
+    totalBytes: totalSize(meta),
+    complete: nFiles > 0 && nDownloaded === nFiles,
+  };
+}

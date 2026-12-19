@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "contentMappers": [{ "package": "reylo" }],
+  "include": ["src", "test", "vitest.config.ts"]
+}
