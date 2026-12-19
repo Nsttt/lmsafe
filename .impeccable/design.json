@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-19T00:00:00Z",
+  "title": "Design System: LMSafe",
+  "extensions": {
+    "colorMeta": {
+      "carbon-ink": { "role": "primary", "displayName": "Carbon Ink", "canonical": "#1b1b1b", "darkValue": "#ece7da", "cssVar": "--primary", "tonalRamp": ["#0f0f0f", "#1b1b1b", "#3a3a37", "#55544f", "#63625c", "#8a887f", "#b5b1a5", "#e2ddd0"] },
+      "catalogue-yellow": { "role": "primary", "displayName": "Catalogue Yellow", "canonical": "#e3b505", "darkValue": "#e3b505", "cssVar": "--band", "tonalRamp": ["#2e2603", "#4a3b00", "#4f4205", "#8a6c04", "#c49c05", "#e3b505", "#f1d56a", "#f6e8a8"] },
+      "yellow-shadow": { "role": "primary", "displayName": "Yellow Shadow", "canonical": "#4f4205", "cssVar": "--band-muted" },
+      "yellow-wash": { "role": "primary", "displayName": "Yellow Wash", "canonical": "#f6e8a8", "darkValue": "#3b3313", "cssVar": "--primary-soft" },
+      "stock-green": { "role": "secondary", "displayName": "Stock Green", "canonical": "#2f6b3a", "darkValue": "#6fb57c", "cssVar": "--success", "tonalRamp": ["#14281a", "#1f3324", "#24532d", "#2f6b3a", "#4b8f58", "#6fb57c", "#9ed1a8", "#e1eadb"] },
+      "transfer-blue": { "role": "secondary", "displayName": "Transfer Blue", "canonical": "#2b5c9e", "darkValue": "#7aa5e6", "cssVar": "--info", "tonalRamp": ["#121d2c", "#1c2a3f", "#234b80", "#2b5c9e", "#4f7fc4", "#7aa5e6", "#a9c6f0", "#dfe6f1"] },
+      "update-amber": { "role": "secondary", "displayName": "Update Amber", "canonical": "#a3670a", "darkValue": "#d9a13c", "cssVar": "--warning", "tonalRamp": ["#24190a", "#3a2c12", "#74490a", "#a3670a", "#c3851f", "#d9a13c", "#ecc47a", "#f3e4c4"] },
+      "fault-red": { "role": "secondary", "displayName": "Fault Red", "canonical": "#b3261e", "darkValue": "#e5675c", "cssVar": "--danger", "tonalRamp": ["#2a1210", "#3b1d1a", "#8e1e18", "#b3261e", "#cc463d", "#e5675c", "#f2a59d", "#f5dcd7"] },
+      "newsprint": { "role": "neutral", "displayName": "Newsprint", "canonical": "#f4f1e8", "darkValue": "#161512", "cssVar": "--background", "tonalRamp": ["#161512", "#1d1c18", "#24221d", "#36332b", "#c4bda9", "#d8d3c4", "#ebe6d8", "#f4f1e8"] },
+      "sheet": { "role": "neutral", "displayName": "Sheet", "canonical": "#fbfaf5", "darkValue": "#1d1c18", "cssVar": "--surface" },
+      "sheet-shade": { "role": "neutral", "displayName": "Sheet Shade", "canonical": "#efebdf", "darkValue": "#24221d", "cssVar": "--surface-2" },
+      "muted-stock": { "role": "neutral", "displayName": "Muted Stock", "canonical": "#ebe6d8", "darkValue": "#2a2822", "cssVar": "--muted" },
+      "pencil-grey": { "role": "neutral", "displayName": "Pencil Grey", "canonical": "#63625c", "darkValue": "#a39e90", "cssVar": "--muted-foreground" },
+      "hairline": { "role": "neutral", "displayName": "Hairline", "canonical": "#d8d3c4", "darkValue": "#36332b", "cssVar": "--border" },
+      "field-rule": { "role": "neutral", "displayName": "Field Rule", "canonical": "#c4bda9", "darkValue": "#4a463b", "cssVar": "--input" },
+      "carbon-ground": { "role": "neutral", "displayName": "Carbon Ground (dark page)", "canonical": "#161512", "cssVar": "--background (.dark)" },
+      "carbon-sheet": { "role": "neutral", "displayName": "Carbon Sheet (dark surface)", "canonical": "#1d1c18", "cssVar": "--surface (.dark)" },
+      "carbon-paper-ink": { "role": "neutral", "displayName": "Carbon Paper Ink (dark text)", "canonical": "#ece7da", "cssVar": "--foreground (.dark)" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Page headings such as \"Models\"." },
+      "wordmark": { "displayName": "Wordmark", "purpose": "\"LMSafe\" in the masthead only." },
+      "title": { "displayName": "Title", "purpose": "The model line; owner prefix drops to regular Pencil Grey." },
+      "body": { "displayName": "Body", "purpose": "Controls, buttons, dialog copy." },
+      "meta": { "displayName": "Meta", "purpose": "Task names, dates, chips, masthead status, IN SAFE readout." },
+      "label": { "displayName": "Narrow Label", "purpose": "Column heads, facet group labels, menu section labels. Uppercase, Archivo at wdth 78." },
+      "figures": { "displayName": "Figures", "purpose": "Every data number: params, counts, sizes, rates, percentages. Azeret Mono, tabular." }
+    },
+    "themes": [
+      { "name": "light", "selector": ":root", "purpose": "Newsprint and carbon ink." },
+      { "name": "carbon-copy", "selector": ".dark", "purpose": "Warm near-black paper with paper-coloured ink; Catalogue Yellow unchanged. Applied before first paint by public/theme-init.js from the saved preference (light, dark, system)." }
+    ],
+    "shadows": [
+      { "name": "printed-edge", "value": "0 1px 0 hsl(var(--shadow-color) / 0.05)", "purpose": "Resting edge on buttons, inputs, selects, cards, active tab." },
+      { "name": "float", "value": "0 14px 32px -12px hsl(var(--shadow-color) / 0.32), 0 2px 6px hsl(var(--shadow-color) / 0.1)", "purpose": "Dialogs, alert dialogs and side sheets only." }
+    ],
+    "motion": [
+      { "name": "control-transition", "value": "150ms color, background-color, border-color, box-shadow, opacity", "purpose": "Buttons, chips and links." },
+      { "name": "progress-bar", "value": "width 700ms ease-out", "purpose": "Running-job bar in the IN SAFE readout." },
+      { "name": "overlay-enter", "value": "200ms fade + zoom from 0.97", "purpose": "Dialogs and sheets." },
+      { "name": "press", "value": "translateY(1px) on :active", "purpose": "Primary, secondary and destructive buttons." },
+      { "name": "reduced-motion", "value": "durations collapse to 0.01ms", "purpose": "prefers-reduced-motion: reduce." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px", "purpose": "Gutters widen to 24px; account name appears." },
+      { "name": "md", "value": "768px", "purpose": "Masthead status line appears." },
+      { "name": "lg", "value": "1024px", "purpose": "Masthead nav inline; facet rail docks as a 300px column." },
+      { "name": "xl", "value": "1280px", "purpose": "Catalogue sheet splits into two ruled columns." },
+      { "name": "row-spec (container)", "value": "32rem", "purpose": "Row becomes the six-column spec grid with column heads." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Masthead",
+      "kind": "nav",
+      "refersTo": "masthead",
+      "description": "The catalogue-yellow band: mark, wordmark, nav with an inset ink underline on the active link, status and account pill.",
+      "html": "<header class=\"ds-mast\"><span class=\"ds-mast-brand\"><svg viewBox=\"0 0 64 64\" width=\"24\" height=\"24\" aria-hidden=\"true\"><rect width=\"64\" height=\"64\" rx=\"10\" fill=\"#1b1b1b\"/><circle cx=\"32\" cy=\"32\" r=\"13\" fill=\"none\" stroke=\"#e3b505\" stroke-width=\"5\"/><rect x=\"29.5\" y=\"10\" width=\"5\" height=\"9\" rx=\"1\" fill=\"#e3b505\"/></svg>LMSafe</span><nav class=\"ds-mast-nav\"><a href=\"#\">Overview</a><a href=\"#\" aria-current=\"page\">Discover</a><a href=\"#\">Archives</a><a href=\"#\">Jobs</a></nav><span class=\"ds-mast-status\"><i></i>Idle · <b>17.9 GB</b> free</span></header>",
+      "css": ".ds-mast { display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 24px; background: var(--band, #e3b505); color: var(--band-foreground, #1b1b1b); border-bottom: 1px solid var(--band-foreground, #1b1b1b); font-family: 'Archivo Variable', system-ui, sans-serif; } .ds-mast-brand { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; } .ds-mast-nav { display: flex; height: 56px; margin-left: 16px; } .ds-mast-nav a { display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 600; color: color-mix(in srgb, currentColor 70%, transparent); text-decoration: none; transition: color 150ms; } .ds-mast-nav a:hover, .ds-mast-nav a[aria-current] { color: var(--band-foreground, #1b1b1b); } .ds-mast-nav a[aria-current] { box-shadow: inset 0 -3px 0 var(--band-foreground, #1b1b1b); } .ds-mast-nav a:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; } .ds-mast-status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; } .ds-mast-status i { width: 8px; height: 8px; border-radius: 9999px; background: currentColor; } .ds-mast-status b { font-family: 'Azeret Mono Variable', ui-monospace, monospace; font-weight: 400; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Catalogue Row with IN SAFE Readout",
+      "kind": "custom",
+      "refersTo": "catalogue-row",
+      "description": "Signature component: a ruled spec line under narrow column heads, ending in the IN SAFE readout at a fixed column.",
+      "html": "<section class=\"ds-sheet\"><div class=\"ds-heads\"><span>Task</span><span>Params</span><span>Updated</span><span class=\"r\">Downloads</span><span class=\"r\">Likes</span><span class=\"s\">In safe</span></div><article class=\"ds-row\"><h3><a href=\"#\"><span>HuggingFaceTB/</span>SmolLM2-135M-Instruct</a></h3><span class=\"m\">Text Generation</span><span class=\"n\">135M</span><span class=\"m\">last year</span><span class=\"n r\">1.1M</span><span class=\"n r\">490</span><span class=\"ds-safe ok\"><i></i><a href=\"#\">In safe</a> · <span class=\"n\">1.8 GB</span></span></article><article class=\"ds-row\"><h3><a href=\"#\"><span>bartowski/</span>SmolLM2-360M-Instruct-GGUF</a></h3><span class=\"m\">Text Generation</span><span class=\"n\">GGUF</span><span class=\"m\">2 years ago</span><span class=\"n r\">43.2K</span><span class=\"n r\">8</span><span class=\"ds-safe\"><i></i><button type=\"button\">Add to safe</button></span></article></section>",
+      "css": ".ds-sheet { background: var(--surface, #fbfaf5); border: 1px solid var(--border, #d8d3c4); border-top: 2px solid var(--foreground, #1b1b1b); font-family: 'Archivo Variable', system-ui, sans-serif; color: var(--foreground, #1b1b1b); } .ds-heads, .ds-row { display: grid; grid-template-columns: 6.25rem 2.75rem 4.75rem 3.5rem 3rem minmax(8rem, 1fr); column-gap: 10px; padding: 0 16px; } .ds-heads { height: 36px; align-items: end; padding-bottom: 8px; border-bottom: 1px solid var(--foreground, #1b1b1b); } .ds-heads span { font-stretch: 78%; font-weight: 650; font-size: 11px; line-height: 16px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted-foreground, #63625c); } .ds-heads .s { padding-left: 12px; } .r { text-align: right; } .ds-row { row-gap: 6px; padding-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border, #d8d3c4); transition: background-color 150ms; } .ds-row:hover { background: color-mix(in srgb, var(--surface-2, #efebdf) 70%, transparent); } .ds-row h3 { grid-column: 1 / 6; margin: 0; font-size: 14.5px; line-height: 20px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-row h3 a { color: inherit; text-decoration: none; } .ds-row h3 a:hover { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; } .ds-row h3 a span { font-weight: 400; color: var(--muted-foreground, #63625c); } .ds-row .m { grid-row: 2; font-size: 12.5px; color: var(--muted-foreground, #63625c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-row > .n { grid-row: 2; } .n { font-family: 'Azeret Mono Variable', ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 11.5px; letter-spacing: -0.02em; } .ds-safe { grid-column: 6; grid-row: 1 / 3; align-self: center; padding-left: 12px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted-foreground, #63625c); } .ds-safe i { width: 9px; height: 9px; border-radius: 9999px; border: 1.5px solid var(--muted-foreground, #63625c); box-sizing: border-box; flex-shrink: 0; } .ds-safe button, .ds-safe a { font: inherit; font-weight: 600; color: var(--foreground, #1b1b1b); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--border, #d8d3c4); text-decoration-thickness: 1.5px; text-underline-offset: 3px; transition: text-decoration-color 150ms; } .ds-safe button:hover { text-decoration-color: currentColor; } .ds-safe button:focus-visible, .ds-safe a:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; } .ds-safe.ok i { background: var(--success, #2f6b3a); border-color: var(--success, #2f6b3a); } .ds-safe.ok a { color: var(--success, #2f6b3a); text-decoration: none; } .ds-safe.ok a:hover { text-decoration: underline; } .ds-safe.ok .n { font-size: 11px; color: var(--foreground, #1b1b1b); }"
+    },
+    {
+      "name": "Index Tab",
+      "kind": "chip",
+      "refersTo": "index-tab",
+      "description": "Facet chip in the rail; active tabs take the masthead yellow.",
+      "html": "<div class=\"ds-tabs\"><button type=\"button\" class=\"ds-tab\" aria-pressed=\"true\">Text Generation</button><button type=\"button\" class=\"ds-tab\" aria-pressed=\"false\">Translation</button><button type=\"button\" class=\"ds-tab\" aria-pressed=\"false\">Fill-Mask</button></div>",
+      "css": ".ds-tabs { display: flex; flex-wrap: wrap; gap: 6px; } .ds-tab { border-radius: 4px; border: 1px solid var(--border, #d8d3c4); background: var(--surface, #fbfaf5); color: color-mix(in srgb, var(--foreground, #1b1b1b) 85%, transparent); padding: 3px 8px; font: 400 12.5px/18px 'Archivo Variable', system-ui, sans-serif; cursor: pointer; transition: color 150ms, border-color 150ms, background-color 150ms; } .ds-tab:hover { border-color: var(--input, #c4bda9); color: var(--foreground, #1b1b1b); } .ds-tab[aria-pressed=\"true\"] { background: var(--band, #e3b505); color: var(--band-foreground, #1b1b1b); border-color: color-mix(in srgb, var(--band-muted, #4f4205) 50%, transparent); font-weight: 600; } .ds-tab:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; }"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "filter-chip",
+      "description": "Removable yellow chip naming an active query or facet.",
+      "html": "<span class=\"ds-fchip\">“SmolLM2”<button type=\"button\" aria-label=\"Remove filter\"><svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></span>",
+      "css": ".ds-fchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--band-muted, #4f4205) 50%, transparent); background: var(--band, #e3b505); color: var(--band-foreground, #1b1b1b); font: 600 12.5px 'Archivo Variable', system-ui, sans-serif; } .ds-fchip button { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; } .ds-fchip button:hover { background: color-mix(in srgb, var(--band-foreground, #1b1b1b) 10%, transparent); } .ds-fchip button:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Carbon ink action; presses down a pixel.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Archive model</button>",
+      "css": ".ds-btn-primary { height: 36px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--primary, #1b1b1b); color: var(--primary-foreground, #fbfaf5); font: 500 14px 'Archivo Variable', system-ui, sans-serif; box-shadow: 0 1px 0 hsl(var(--shadow-color, 40 20% 12%) / 0.05); cursor: pointer; transition: background-color 150ms; } .ds-btn-primary:hover { background: var(--primary-hover, #3a3a37); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Sheet-coloured button with a hairline border.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Filters</button>",
+      "css": ".ds-btn-secondary { height: 36px; padding: 0 16px; border: 1px solid var(--border, #d8d3c4); border-radius: 6px; background: var(--surface, #fbfaf5); color: var(--foreground, #1b1b1b); font: 500 14px 'Archivo Variable', system-ui, sans-serif; box-shadow: 0 1px 0 hsl(var(--shadow-color, 40 20% 12%) / 0.05); cursor: pointer; transition: background-color 150ms; } .ds-btn-secondary:hover { background: var(--surface-2, #efebdf); } .ds-btn-secondary:active { transform: translateY(1px); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--ring, #1b1b1b); outline-offset: 2px; }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "The Discover search: field-rule border, inset search icon and Enter keycap.",
+      "html": "<label class=\"ds-search\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input placeholder=\"Search models or paste owner/name\" aria-label=\"Search\"><kbd>Enter</kbd></label>",
+      "css": ".ds-search { position: relative; display: block; width: 320px; } .ds-search svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted-foreground, #63625c); pointer-events: none; } .ds-search input { width: 100%; height: 40px; padding: 0 80px 0 40px; border: 1px solid var(--input, #c4bda9); border-radius: 6px; background: var(--surface, #fbfaf5); color: var(--foreground, #1b1b1b); font: 400 14px 'Archivo Variable', system-ui, sans-serif; box-shadow: 0 1px 0 hsl(var(--shadow-color, 40 20% 12%) / 0.05); outline: none; transition: border-color 150ms, box-shadow 150ms; } .ds-search input:focus-visible { border-color: var(--ring, #1b1b1b); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring, #1b1b1b) 20%, transparent); } .ds-search kbd { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); padding: 2px 6px; border: 1px solid var(--border, #d8d3c4); border-radius: 3px; background: var(--muted, #ebe6d8); color: var(--muted-foreground, #63625c); font: 400 11px 'Azeret Mono Variable', ui-monospace, monospace; }"
+    },
+    {
+      "name": "State Badges",
+      "kind": "chip",
+      "refersTo": "badge-success",
+      "description": "Archive-state badges: each state ink on its wash.",
+      "html": "<span class=\"ds-badges\"><span class=\"ds-badge ok\">Complete</span><span class=\"ds-badge info\">Downloading</span><span class=\"ds-badge warn\">Update</span><span class=\"ds-badge bad\">2 failed</span><span class=\"ds-badge\">Partial</span></span>",
+      "css": ".ds-badges { display: flex; flex-wrap: wrap; gap: 6px; } .ds-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border, #d8d3c4); background: var(--muted, #ebe6d8); color: var(--muted-foreground, #63625c); font: 500 12px/16px 'Archivo Variable', system-ui, sans-serif; white-space: nowrap; } .ds-badge.ok { border-color: transparent; background: var(--success-soft, #e1eadb); color: var(--success-soft-foreground, #24532d); } .ds-badge.info { border-color: transparent; background: var(--info-soft, #dfe6f1); color: var(--info-soft-foreground, #234b80); } .ds-badge.warn { border-color: transparent; background: var(--warning-soft, #f3e4c4); color: var(--warning-soft-foreground, #74490a); } .ds-badge.bad { border-color: transparent; background: var(--danger-soft, #f5dcd7); color: var(--danger-soft-foreground, #8e1e18); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Supply Catalogue",
+    "overview": "LMSafe sets the Hub as a printed parts catalogue. The page is newsprint, the content sits on a paler sheet, and every model is one ruled spec line whose columns (task, params, updated, downloads, likes) align like a price list. The line ends in the IN SAFE readout, which answers the one question the catalogue exists for: is this part already on my shelf? Structure is carried by rules, not by boxes or shadows. A heavy carbon rule opens each sheet and closes its footer, hairlines separate lines, and a catalogue-yellow band runs across the top as the masthead.\n\nDensity is high and deliberate. Rows are about 74px tall, figures are set in a tabular monospace so columns read down cleanly, and labels are a narrow uppercase cut of the same family, the way a catalogue sets its column heads. Colour is spent sparingly: yellow marks where you are and what you have filtered by; green, blue, amber and red are reserved for archive state and never decorate.\n\nA dark \"carbon copy\" variant inverts the paper into warm near-black (#161512) with paper-coloured ink. The catalogue-yellow band stays exactly the same in both modes, so the masthead and active filters read as the same printed object whichever way the page is lit.",
+    "keyCharacteristics": [
+      "Newsprint ground, paler sheet, carbon ink; warm neutrals only, never cool grey.",
+      "Rules carry structure: a 2px carbon rule heads every catalogue sheet, 1px hairlines divide rows.",
+      "One yellow band: the masthead, active filters and text selection share it.",
+      "Archive state is colour-coded and positionally fixed (the IN SAFE column).",
+      "Archivo for words, Archivo at 78% width uppercase for labels, Azeret Mono for figures.",
+      "Small radii (3–8px); shadows only on floating layers."
+    ],
+    "rules": [
+      { "name": "The One Band Rule", "body": "Catalogue Yellow means \"masthead or active filter\". It is never a button fill, a link colour, or decoration, and it does not change in dark mode.", "section": "colors" },
+      { "name": "The State Ink Rule", "body": "Green, blue, amber and red carry status only: green is in safe, blue is moving, amber is needs attention (update available, gated access), red is failure (failed files, offline, destructive actions). They are never used for emphasis, categories or decoration.", "section": "colors" },
+      { "name": "The Warm Paper Rule", "body": "Every neutral is a warm paper tone. No cool greys, no pure white sheets (#fbfaf5 is the lightest surface), no pure black ink.", "section": "colors" },
+      { "name": "The Figures Are Mono Rule", "body": "Every number that is data (counts, sizes, rates, percentages, free space) is set in Azeret Mono with tabular figures, wrapped on its own so surrounding words stay in Archivo.", "section": "typography" },
+      { "name": "The Narrow Label Rule", "body": "Uppercase only ever appears in the narrow label cut, small and tracked. Never set full-width Archivo in caps, and never use caps for headings or buttons.", "section": "typography" },
+      { "name": "The Rules Not Shadows Rule", "body": "Anything that lives on the page is separated by a rule or a tone change. A shadow larger than the printed edge means the element floats above the page; nothing in the document flow gets one.", "section": "elevation" },
+      { "name": "The Heavy Rule Rule", "body": "A catalogue sheet opens with a 2px Carbon Ink top rule, its column heads close with a 1px Carbon Ink rule, and its footer opens with one. Hairlines are for between lines only.", "section": "elevation" }
+    ],
+    "dos": [
+      "**Do** separate content with rules: 2px Carbon Ink to open a sheet, 1px ink under heads, 1px Hairline (#d8d3c4) between lines.",
+      "**Do** end every model line with the IN SAFE readout at a fixed column, using the dot vocabulary above.",
+      "**Do** set every data figure in Azeret Mono with tabular figures, and keep the words around it in Archivo.",
+      "**Do** use the narrow uppercase label (11px, 650, 0.07em, 78% width) for column heads and group labels.",
+      "**Do** keep Catalogue Yellow (#e3b505) identical in light and dark modes.",
+      "**Do** define every colour as a semantic token on `:root` with its carbon-copy value under `.dark`; components reference only the semantic names."
+    ],
+    "donts": [
+      "**Don't** use soft, rounded model cards on a grey canvas; models are ruled lines on a sheet.",
+      "**Don't** give in-flow elements a shadow beyond the 1px printed edge; reserve the float shadow for dialogs, sheets and menus.",
+      "**Don't** use the state inks (green, blue, amber, red) for anything except status.",
+      "**Don't** use Catalogue Yellow as a button fill, link colour or decoration.",
+      "**Don't** introduce cool greys, pure white surfaces or pure black ink.",
+      "**Don't** invent totals or counts the data does not provide; the tally counts only what is shown.",
+      "**Don't** use Hugging Face branding, logo or trade dress."
+    ]
+  }
+}
