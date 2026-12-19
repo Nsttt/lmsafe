@@ -54,16 +54,30 @@ files: point a fresh install at a store, press _Rescan_, and the catalog is rebu
 ### Docker Compose (recommended)
 
 ```bash
-cp .env.example .env        # set LMSAFE_PUBLIC_URL and the OIDC settings
-docker compose up -d --build
+curl -fsSLO https://raw.githubusercontent.com/Nsttt/lmsafe/main/compose.yaml
+curl -fsSL https://raw.githubusercontent.com/Nsttt/lmsafe/main/.env.example -o .env
+# edit .env: set LMSAFE_PUBLIC_URL and the OIDC settings
+docker compose up -d
 ```
+
+Compose pulls `ghcr.io/nsttt/lmsafe`, a multi-arch image (`linux/amd64`, `linux/arm64`, so
+NAS boxes and Raspberry Pis work too). Tags:
+
+| Tag      | What it is                                           |
+| -------- | ---------------------------------------------------- |
+| `0.1.0`  | An exact release. Pin this for predictable upgrades. |
+| `0.1`    | The latest patch of a minor release.                 |
+| `latest` | The latest release.                                  |
+| `edge`   | The current `main` branch, rebuilt on every push.    |
+
+To build from a checkout instead, clone the repo and uncomment `build: .` in `compose.yaml`.
 
 The container listens on `127.0.0.1:7860` and keeps its database, sessions and the default
 store in the `lmsafe-data` volume. Put your reverse proxy (Traefik, Caddy, nginx) in front
 with TLS and route your domain to it. For more disks, mount them into the container
 (see `compose.yaml`) and add them as stores in the UI.
 
-The image is about 115 MB (Node 26 slim, non-root user) and has a healthcheck. It shuts down
+The image is about 100 MB (Node 26 slim, non-root user) and has a healthcheck. It shuts down
 gracefully: running downloads are parked and resume on the next start.
 
 ### First run: connect Hugging Face
@@ -243,3 +257,18 @@ pnpm dev                # API on :7860 (watch mode) + web on http://localhost:51
 The server tests run the real HTTP stack against an in-process fake Hub whose CDN can inject
 failures, stalls and ignored `Range` headers, and a fake OIDC provider that checks PKCE and signs
 real RS256 ID tokens.
+
+### Releasing
+
+1. Set the new version in every `package.json` (the root, `apps/server`, `apps/web`,
+   `packages/shared`).
+2. Move the `[Unreleased]` notes in `CHANGELOG.md` under a `## [x.y.z] - date` heading.
+3. Commit, then tag and push: `git tag vx.y.z && git push origin main vx.y.z`.
+
+The Release workflow checks that the tag matches the version and has a changelog section,
+runs the full gate, publishes the image to `ghcr.io/nsttt/lmsafe` with SBOM and provenance,
+and creates the GitHub Release from the changelog. Every push to `main` also publishes `edge`.
+
+## License
+
+[MIT](LICENSE)
