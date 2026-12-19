@@ -6,6 +6,24 @@ All notable changes to LMSafe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- OpenID Connect is now optional. Password sign-in is the default: set `LMSAFE_PASSWORD`, or
+  create the admin password in the browser on first run when no sign-in method is configured.
+  A password created on first run is stored hashed and can be changed in Settings (which signs
+  out other password sessions); `LMSAFE_PASSWORD` replaces it if it is forgotten. Once OIDC is
+  configured, only `LMSAFE_PASSWORD` keeps a password beside it.
+- `LMSAFE_LOCAL_PASSWORD` is now `LMSAFE_PASSWORD`, which turns password sign-in on by itself.
+  The 0.1 pair (`LMSAFE_LOCAL_LOGIN=true` with `LMSAFE_LOCAL_PASSWORD`) still works; a password
+  that 0.1 had switched off stays off.
+- Password checks are counted against the per-IP lockout before they run, and at most two run
+  at once, so bursts of guesses can't get past the limit or tie up the file I/O threads.
+
+### Fixed
+
+- Blank values in `.env` (such as the empty OIDC lines in `.env.example`) are treated as unset
+  instead of failing validation at startup.
+
 ## [0.1.0] - 2026-12-19
 
 The first release.

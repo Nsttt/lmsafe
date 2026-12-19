@@ -77,7 +77,7 @@ files: point a fresh install at a store, press _Rescan_, and the catalog is rebu
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Nsttt/lmsafe/main/compose.yaml
 curl -fsSL https://raw.githubusercontent.com/Nsttt/lmsafe/main/.env.example -o .env
-# edit .env: set LMSAFE_PUBLIC_URL and the OIDC settings
+# edit .env: set LMSAFE_PUBLIC_URL (everything else is optional)
 docker compose up -d
 ```
 
@@ -101,20 +101,33 @@ with TLS and route your domain to it. For more disks, mount them into the contai
 The image is about 100 MB (Node 26 slim, non-root user) and has a healthcheck. It shuts down
 gracefully: running downloads are parked and resume on the next start.
 
-### First run: connect Hugging Face
+### First run: an admin password, then Hugging Face
 
-LMSafe browses and downloads through a Hugging Face access token, and it requires one. After the
-first sign-in, a setup screen asks for a token (a **Read** token from
+Open LMSafe in a browser. If you haven't configured a way to sign in (no `LMSAFE_PASSWORD`, no
+OpenID Connect provider), the first screen asks you to create the admin password: you're signed in
+with it right away and use it from then on. Do this before the instance is reachable by anyone
+else, because until then whoever opens the page first can claim it. To decide the password up
+front instead, set `LMSAFE_PASSWORD` (at least 12 characters) in `.env`; that also skips the
+screen, and it replaces a first-run password if you ever forget yours.
+
+LMSafe browses and downloads through a Hugging Face access token, and it requires one. After
+signing in, a second setup screen asks for a token (a **Read** token from
 [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) is enough). LMSafe checks
 it with the Hub before saving, then stores it on the server, so it is asked for once and never
 again. You can replace or remove it later in Settings. To skip the screen entirely, set
 `HF_TOKEN` in `.env` instead. Until a token is configured, every Hub-facing API endpoint answers
 `428` with the code `hf_token_required`.
 
-### Sign-in with OpenID Connect
+### Sign-in
 
-LMSafe is an OpenID Connect client, so it works with any compliant identity provider. In
-yours:
+Password sign-in is the default: the admin password from the first run, or `LMSAFE_PASSWORD`.
+Failed attempts are locked out per IP after 5 tries. A password created on first run can be
+changed in Settings; one from `LMSAFE_PASSWORD` is changed in `.env`.
+
+#### Optional: single sign-on with OpenID Connect
+
+If you already run an identity provider, LMSafe can use it instead of (or alongside) the
+password. LMSafe is an OpenID Connect client, so any compliant provider works. In yours:
 
 1. Create a **confidential** OAuth2/OpenID client with the redirect URI
    `https://models.example.com/api/auth/oidc/callback` and the `openid`, `profile` and
@@ -134,11 +147,10 @@ LMSAFE_OIDC_ALLOWED_GROUPS=lmsafe-users
 ```
 
 The login uses the authorization code flow with PKCE, state and nonce. Signing out also ends
-the provider session (RP-initiated logout) when the provider supports it.
-
-A break-glass local password exists for first setup or when the identity provider is down.
-It is off by default; enable it with `LMSAFE_LOCAL_LOGIN=true` and `LMSAFE_LOCAL_PASSWORD`
-(at least 12 characters, per-IP lockout after 5 failures).
+the provider session (RP-initiated logout) when the provider supports it. With OIDC configured
+and no `LMSAFE_PASSWORD`, single sign-on is the only way in: a password created on first run
+stops working, and sessions signed in with it end. Set `LMSAFE_PASSWORD` as well to keep a
+password for when the provider is down.
 
 ### Without Docker
 
@@ -147,7 +159,7 @@ Requires Node.js 26 and pnpm 12.
 ```bash
 pnpm install
 pnpm build
-LMSAFE_LOCAL_LOGIN=true LMSAFE_LOCAL_PASSWORD='change-me-please' pnpm start
+LMSAFE_PASSWORD='change-me-please' pnpm start
 ```
 
 Then open http://127.0.0.1:7860. `pnpm start` reads the environment only, so pass the variables
@@ -159,10 +171,10 @@ All configuration is environment variables. `.env.example` documents every one; 
 
 | Variable                                                                   | Default                         | Purpose                                                                                             |
 | -------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `LMSAFE_PUBLIC_URL`                                                        | —                               | Public https URL. Required for OIDC; enables secure cookies and HSTS.                               |
-| `LMSAFE_OIDC_ISSUER`, `LMSAFE_OIDC_CLIENT_ID`, `LMSAFE_OIDC_CLIENT_SECRET` | —                               | OIDC sign-in.                                                                                       |
+| `LMSAFE_PUBLIC_URL`                                                        | —                               | Public https URL. Enables secure cookies and HSTS; required for OIDC.                               |
+| `LMSAFE_OIDC_ISSUER`, `LMSAFE_OIDC_CLIENT_ID`, `LMSAFE_OIDC_CLIENT_SECRET` | —                               | Optional single sign-on.                                                                            |
 | `LMSAFE_OIDC_ALLOWED_GROUPS`                                               | —                               | Restrict sign-in to these groups (`groups` claim).                                                  |
-| `LMSAFE_LOCAL_LOGIN`, `LMSAFE_LOCAL_PASSWORD`                              | off                             | Break-glass password login.                                                                         |
+| `LMSAFE_PASSWORD`                                                          | first-run setup                 | Admin password (12+ characters). Without it, you create one on first run.                           |
 | `LMSAFE_HOME`                                                              | `~/.lmsafe` (`/data` in Docker) | Database and default store.                                                                         |
 | `LMSAFE_ARCHIVE_DIR`                                                       | `$LMSAFE_HOME/archives`         | The default store's directory (more stores can be added in the UI).                                 |
 | `LMSAFE_DB_JOURNAL`                                                        | `auto`                          | SQLite journal: `auto`, `wal` or `delete`. See [Storage](#storage-local-disks-nas-shares-and-fuse). |
@@ -263,7 +275,7 @@ filesystem.
 
 ```bash
 pnpm install
-cp .env.example .env    # for dev, e.g. LMSAFE_LOCAL_LOGIN=true + LMSAFE_LOCAL_PASSWORD
+cp .env.example .env    # for dev, e.g. LMSAFE_PASSWORD=some-dev-password
 pnpm dev                # API on :7860 (watch mode) + web on http://localhost:5173
 ```
 
