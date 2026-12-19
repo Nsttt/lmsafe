@@ -11,6 +11,7 @@ import {
   ArchiveRequest,
   CSRF_HEADER,
   FilesChangeRequest,
+  HF_TOKEN_REQUIRED,
   HfTokenRequest,
   HubModelsQuery,
   isValidRepoId,
@@ -58,6 +59,25 @@ const PUBLIC_ROUTES = new Set([
   "/api/auth/oidc/callback",
 ]);
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Routes that talk to the Hub. They need a Hugging Face token: until one is
+ * configured (first-run setup in the UI, or HF_TOKEN), they answer 428.
+ */
+const HUB_ROUTES = new Set([
+  "GET /api/hub/models",
+  "GET /api/hub/model",
+  "GET /api/files",
+  "POST /api/archives",
+  "POST /api/archives/check",
+  "POST /api/archives/check-all",
+  "GET /api/archives/diff",
+  "POST /api/archives/update",
+  "POST /api/archives/repair",
+  "POST /api/archives/files",
+  "POST /api/jobs/:id/retry",
+  "PUT /api/jobs/:id/files",
+]);
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
   const r = schema.safeParse(value);
@@ -167,6 +187,16 @@ export async function buildApp(
     if (!req.session && !isPublic) {
       return reply.code(401).send({ error: "Not signed in" });
     }
+    if (
+      route !== undefined &&
+      HUB_ROUTES.has(`${req.method} ${route}`) &&
+      !ctx.settings.hfToken()
+    ) {
+      return reply.code(428).send({
+        error: "Connect a Hugging Face token to browse and archive models",
+        code: HF_TOKEN_REQUIRED,
+      });
+    }
   });
 
   app.setErrorHandler((err: unknown, req, reply) => {
@@ -211,6 +241,7 @@ function me(ctx: AppContext, req: FastifyRequest): Me {
       oidcLabel: ctx.config.oidc?.label ?? "SSO",
       local: Boolean(ctx.config.localLogin),
     },
+    setup: { hfToken: Boolean(ctx.settings.hfToken()) },
     version: VERSION,
   };
 }
@@ -433,8 +464,15 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get("/api/settings", async () => settingsView(ctx));
   app.put("/api/settings/hf-token", async (req) => {
     const { token } = parse(HfTokenRequest, req.body);
-    ctx.settings.setHfToken(token || null);
     ctx.cache.whoami.clear();
+    if (token) {
+      // Verify with the Hub before saving, so a typo never becomes the stored token.
+      const user = await ctx.hub.verifyToken(token);
+      ctx.settings.setHfToken(token);
+      void ctx.cache.whoami.get(token, async () => user);
+    } else {
+      ctx.settings.setHfToken(null);
+    }
     ctx.cache.model.clear(); // gated cards may now be visible
     ctx.events.invalidate("settings");
     return settingsView(ctx);

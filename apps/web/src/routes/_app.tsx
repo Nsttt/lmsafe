@@ -10,6 +10,10 @@ export const Route = createFileRoute("/_app")({
     if (!me.authenticated) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
+    // First run: the app needs a Hugging Face token before anything else.
+    if (!me.setup.hfToken) {
+      throw redirect({ to: "/setup", search: { redirect: location.href } });
+    }
     return { me };
   },
   component: AppLayout,

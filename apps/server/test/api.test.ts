@@ -2,16 +2,18 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  Archive,
-  ArchiveStatus,
-  FilesResponse,
-  HubModelDetail,
-  HubModelsPage,
-  Job,
-  Me,
-  Store,
-  UpdateDiff,
+import {
+  type Archive,
+  type ArchiveStatus,
+  type FilesResponse,
+  HF_TOKEN_REQUIRED,
+  type HubModelDetail,
+  type HubModelsPage,
+  type Job,
+  type Me,
+  type Settings,
+  type Store,
+  type UpdateDiff,
 } from "@hf-cloner/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bytes, FakeHub } from "./fake-hub.ts";
@@ -145,6 +147,54 @@ describe("shutdown", () => {
     await h.app.close();
     expect(Date.now() - started).toBeLessThan(3000);
     await reader.cancel().catch(() => {});
+  });
+});
+
+describe("Hugging Face token setup", () => {
+  it("counts an HF_TOKEN from the environment as configured", async () => {
+    await h.login();
+    expect((await h.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(true);
+  });
+
+  it("requires a verified token before the Hub can be used, and keeps it across restarts", async () => {
+    const home = await mkdtemp(join(tmpdir(), "hfc-setup-"));
+    let s = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+    try {
+      await s.login();
+      expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(false);
+
+      const blocked = await s.api<{ code: string }>("GET", "/api/hub/models?q=model");
+      expect(blocked.status).toBe(428);
+      expect(blocked.body.code).toBe(HF_TOKEN_REQUIRED);
+      expect((await s.api("POST", "/api/archives", { repoId: REPO })).status).toBe(428);
+      expect((await s.api("GET", "/api/archives")).status).toBe(200); // local data stays reachable
+
+      const bad = await s.api<{ error: string }>("PUT", "/api/settings/hf-token", {
+        token: "hf_wrong",
+      });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toMatch(/rejected this token/);
+      expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(false);
+
+      const ok = await s.api<Settings>("PUT", "/api/settings/hf-token", { token: hub.token });
+      expect(ok.status).toBe(200);
+      expect(ok.body.hfToken).toMatchObject({ source: "ui", user: "tester" });
+      expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(true);
+      expect((await s.api("GET", "/api/hub/models?q=model")).status).toBe(200);
+
+      await s.app.close();
+      await s.ctx.close();
+      s = await createHarness({ HF_ENDPOINT: hub.hubUrl, HFC_HOME: home });
+      await s.login();
+      expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(true);
+
+      await s.api("PUT", "/api/settings/hf-token", { token: null });
+      expect((await s.api<Me>("GET", "/api/auth/me")).body.setup.hfToken).toBe(false);
+    } finally {
+      await s.app.close().catch(() => {});
+      await s.ctx.close().catch(() => {});
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 

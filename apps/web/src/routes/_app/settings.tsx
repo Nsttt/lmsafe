@@ -1,6 +1,6 @@
 import type { Settings } from "@hf-cloner/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { KeyRound, ShieldCheck, UserRound } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
@@ -33,6 +33,7 @@ const SOURCE_COPY: Record<Settings["hfToken"]["source"], string> = {
 
 function HfTokenCard({ settings }: { settings: Settings }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -45,6 +46,11 @@ function HfTokenCard({ settings }: { settings: Settings }) {
       queryClient.setQueryData(qk.settings, updated);
       setToken("");
       setConfirmClear(false);
+      const me = await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
+      if (!me.setup.hfToken) {
+        await navigate({ to: "/setup", search: { redirect: "/settings" } });
+        return;
+      }
       toast.success(
         next
           ? updated.hfToken.user
@@ -73,8 +79,10 @@ function HfTokenCard({ settings }: { settings: Settings }) {
             Hugging Face token
           </CardTitle>
           <CardDescription>
-            Needed for gated and private models. A token set here takes precedence over the{" "}
-            <code className="num text-foreground">HF_TOKEN</code> environment variable.
+            LMSafe browses and downloads through this token, and it unlocks gated and private
+            models. A token saved here takes precedence over the{" "}
+            <code className="num text-foreground">HF_TOKEN</code> environment variable. New tokens
+            are checked with the Hub before they are saved.
           </CardDescription>
         </div>
         <Badge tone={hf.source === "none" ? "neutral" : "success"}>{SOURCE_COPY[hf.source]}</Badge>
@@ -119,7 +127,7 @@ function HfTokenCard({ settings }: { settings: Settings }) {
         open={confirmClear}
         onOpenChange={setConfirmClear}
         title="Clear the saved token?"
-        description="Gated and private models won't be reachable unless HF_TOKEN is set in the environment."
+        description="Unless HF_TOKEN is set in the server environment, LMSafe will ask for a token again before you can browse or archive."
         confirmLabel="Clear token"
         destructive
         loading={busy}

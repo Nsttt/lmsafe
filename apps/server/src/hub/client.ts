@@ -329,6 +329,37 @@ export class HubClient {
     return data.sha;
   }
 
+  /**
+   * Check a token with the Hub before it is saved. Resolves to the account name;
+   * rejects with a 400 HubError when the Hub refuses the token.
+   */
+  async verifyToken(token: string): Promise<string> {
+    let res: Response;
+    try {
+      res = await this.#fetch(`${this.endpoint}/api/whoami-v2`, {
+        headers: {
+          "User-Agent": this.#userAgent,
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err) {
+      throw new HubError(
+        502,
+        `Could not reach the Hub to check the token: ${(err as Error).message}`,
+      );
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new HubError(
+        400,
+        "Hugging Face rejected this token. Check that it was copied whole and has not been revoked.",
+      );
+    }
+    if (!res.ok) throw new HubError(502, `The Hub could not check the token (HTTP ${res.status})`);
+    return WhoAmI.parse(await res.json()).name;
+  }
+
   /** Account name for the current token, or null if there is no usable token. */
   async whoami(): Promise<string | null> {
     if (!this.#getToken()) return null;

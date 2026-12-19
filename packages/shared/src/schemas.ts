@@ -268,9 +268,17 @@ export const Me = z.object({
     oidcLabel: z.string(),
     local: z.boolean(),
   }),
+  /** First-run setup still owed before the app can be used. */
+  setup: z.object({
+    /** A verified Hugging Face token is configured (from Settings or HF_TOKEN). */
+    hfToken: z.boolean(),
+  }),
   version: z.string(),
 });
 export type Me = z.infer<typeof Me>;
+
+/** Error code the API returns (HTTP 428) while no Hugging Face token is configured. */
+export const HF_TOKEN_REQUIRED = "hf_token_required";
 
 export const Settings = z.object({
   version: z.string(),
