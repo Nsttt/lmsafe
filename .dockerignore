@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/.turbo
+**/.data
+**/reylo/.cache
+**/*.tsbuildinfo
+.git
+.env
+.env.*
+!.env.example
+coverage

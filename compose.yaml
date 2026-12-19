@@ -1,0 +1,29 @@
+# hf-cloner with Docker Compose.
+#
+#   cp .env.example .env   # then fill in OIDC and the public URL
+#   docker compose up -d --build
+#
+# Put it behind your reverse proxy (Traefik, Caddy, nginx) with TLS, and point
+# HFC_PUBLIC_URL at the public https URL. Sign-in goes through your OIDC
+# provider; see README.md for the provider setup.
+services:
+  hf-cloner:
+    build: .
+    image: hf-cloner:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Behind a reverse proxy: trust X-Forwarded-* for client IPs.
+      HFC_TRUST_PROXY: "true"
+    ports:
+      # Bound to localhost: let the reverse proxy be the only way in.
+      - "127.0.0.1:7860:7860"
+    volumes:
+      # Database, sessions and the default store (/data/archives).
+      - hf-cloner-data:/data
+      # Extra stores: mount a disk, then add "/models" as a store in the UI.
+      # - /mnt/models:/models
+    stop_grace_period: 30s
+
+volumes:
+  hf-cloner-data:
