@@ -360,6 +360,36 @@ export class HubClient {
     return WhoAmI.parse(await res.json()).name;
   }
 
+  /**
+   * Avatar image URL for an author (organisation or user), as huggingface.co
+   * shows next to each model. Null when the author has none or doesn't exist.
+   */
+  async avatarUrl(author: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(author)) return null;
+    for (const kind of ["organizations", "users"] as const) {
+      const res = await this.#fetch(
+        `${this.endpoint}/api/${kind}/${encodeURIComponent(author)}/avatar`,
+        {
+          headers: { ...this.authHeaders(), Accept: "application/json" },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        continue;
+      }
+      const data = z.object({ avatarUrl: z.string() }).safeParse(await res.json());
+      if (!data.success) continue;
+      // Only ever hand the browser an https image URL.
+      try {
+        if (new URL(data.data.avatarUrl).protocol === "https:") return data.data.avatarUrl;
+      } catch {
+        // malformed URL from the Hub: treat as no avatar
+      }
+    }
+    return null;
+  }
+
   /** Account name for the current token, or null if there is no usable token. */
   async whoami(): Promise<string | null> {
     if (!this.#getToken()) return null;

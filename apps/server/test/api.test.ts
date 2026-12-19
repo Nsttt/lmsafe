@@ -211,6 +211,15 @@ describe("discover", () => {
     expect(detail.body.files).toHaveLength(4);
   });
 
+  it("serves author avatars as cached https redirects", async () => {
+    const ok = await h.api("GET", "/api/hub/avatar?author=org");
+    expect(ok.status).toBe(302);
+    expect(ok.headers.location).toBe("https://cdn-avatars.example/org.png");
+    expect(String(ok.headers["cache-control"])).toContain("max-age=86400");
+    expect((await h.api("GET", "/api/hub/avatar?author=nobody")).status).toBe(404);
+    expect((await h.api("GET", "/api/hub/avatar?author=../etc")).status).toBe(400);
+  });
+
   it("rejects unsafe repo ids", async () => {
     expect((await h.api("GET", "/api/hub/model?repoId=../../etc")).status).toBe(400);
   });

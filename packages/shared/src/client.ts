@@ -110,6 +110,8 @@ export function createApiClient(options: ClientOptions = {}) {
     hub: {
       /** Browse/search the Hub like huggingface.co/models (filtered, sorted, paginated). */
       models: (query: HubModelsQuery = {}) => get<HubModelsPage>("/api/hub/models", { ...query }),
+      /** Image URL for an author's avatar (redirects to the Hub CDN; 404 when there is none). */
+      avatarUrl: (author: string) => `${base}/api/hub/avatar?author=${encodeURIComponent(author)}`,
       /** Everything the model page needs: metadata, files, and the rendered card source. */
       model: (repoId: string) => get<HubModelDetail>("/api/hub/model", { repoId }),
     },

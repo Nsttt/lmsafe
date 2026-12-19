@@ -35,6 +35,7 @@ export interface AppContext {
     models: TtlCache<HubModelsPage>;
     model: TtlCache<HubModelDetail>;
     whoami: TtlCache<string | null>;
+    avatars: TtlCache<string | null>;
   };
   close(): Promise<void>;
 }
@@ -103,6 +104,7 @@ export async function createContext(
       models: new TtlCache(60_000),
       model: new TtlCache(5 * 60_000, 200),
       whoami: new TtlCache(10 * 60_000, 4),
+      avatars: new TtlCache(24 * 3_600_000, 5000),
     },
     async close() {
       await jobManager.shutdown();

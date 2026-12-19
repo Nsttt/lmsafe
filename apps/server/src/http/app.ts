@@ -67,6 +67,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const HUB_ROUTES = new Set([
   "GET /api/hub/models",
   "GET /api/hub/model",
+  "GET /api/hub/avatar",
   "GET /api/files",
   "POST /api/archives",
   "POST /api/archives/check",
@@ -355,6 +356,21 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get("/api/hub/model", async (req) => {
     const { repoId } = parse(RepoQuery, req.query);
     return ctx.cache.model.get(repoId, () => ctx.hub.model(repoId));
+  });
+
+  // Author avatars for the catalogue: resolve once a day, then send the browser to the CDN.
+  app.get("/api/hub/avatar", async (req, reply) => {
+    const { author } = parse(
+      z.object({ author: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/, "invalid author") }),
+      req.query,
+    );
+    const url = await ctx.cache.avatars.get(author, () => ctx.hub.avatarUrl(author));
+    if (!url) {
+      reply.header("Cache-Control", "private, max-age=3600");
+      return reply.code(404).send({ error: "No avatar" });
+    }
+    reply.header("Cache-Control", "private, max-age=86400");
+    return reply.redirect(url);
   });
 
   app.get("/api/files", async (req) => {

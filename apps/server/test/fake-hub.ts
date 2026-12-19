@@ -91,6 +91,16 @@ export class FakeHub {
       return json(res, 200, items);
     }
 
+    const avatar = /^\/api\/(organizations|users)\/([^/]+)\/avatar$/.exec(path);
+    if (avatar) {
+      const owner = avatar[2]!;
+      const known = [...this.repos.keys()].some((id) => id.split("/")[0] === owner);
+      if (avatar[1] === "organizations" && known) {
+        return json(res, 200, { avatarUrl: `https://cdn-avatars.example/${owner}.png` });
+      }
+      return json(res, 404, { error: "not found" });
+    }
+
     if (path === "/api/whoami-v2") {
       return this.#authorized(req) ? json(res, 200, { name: "tester" }) : json(res, 401, {});
     }
