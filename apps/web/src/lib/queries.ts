@@ -1,0 +1,134 @@
+import type { HubModelsQuery, Job, JobStatus, Summary } from "@hf-cloner/shared";
+import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import { api } from "./api.ts";
+
+/** Every query key the app uses, in one place. */
+export const qk = {
+  me: ["me"] as const,
+  summary: ["summary"] as const,
+  archives: ["archives"] as const,
+  archiveStatus: (repoId: string) => ["archives", "status", repoId] as const,
+  diff: (repoId: string) => ["archives", "diff", repoId] as const,
+  files: (repoId: string) => ["files", repoId] as const,
+  jobs: ["jobs"] as const,
+  stores: ["stores"] as const,
+  settings: ["settings"] as const,
+  hubModels: (query: HubModelsQuery) => ["hub", "models", query] as const,
+  hubModel: (repoId: string) => ["hub", "model", repoId] as const,
+};
+
+export const meQuery = queryOptions({
+  queryKey: qk.me,
+  queryFn: () => api.auth.me(),
+  staleTime: 60_000,
+});
+
+export const summaryQuery = queryOptions({
+  queryKey: qk.summary,
+  queryFn: () => api.summary(),
+  staleTime: 10_000,
+});
+
+export const archivesQuery = queryOptions({
+  queryKey: qk.archives,
+  queryFn: async () => (await api.archives.list()).archives,
+  staleTime: 15_000,
+});
+
+export const jobsQuery = queryOptions({
+  queryKey: qk.jobs,
+  queryFn: async () => (await api.jobs.list("all")).jobs,
+  // The SSE stream keeps this fresh; poll slowly as a fallback when it's down.
+  staleTime: 5_000,
+});
+
+export const storesQuery = queryOptions({
+  queryKey: qk.stores,
+  queryFn: async () => (await api.stores.list()).stores,
+  staleTime: 15_000,
+});
+
+export const settingsQuery = queryOptions({
+  queryKey: qk.settings,
+  queryFn: () => api.settings.get(),
+  staleTime: 30_000,
+});
+
+export const filesQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: qk.files(repoId),
+    queryFn: () => api.files(repoId),
+    staleTime: 10_000,
+  });
+
+export const diffQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: qk.diff(repoId),
+    queryFn: () => api.archives.diff(repoId),
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+/** Paginated Hub browse/search; pages chain through `nextCursor`. */
+export const hubModelsQuery = (query: Omit<HubModelsQuery, "cursor">) =>
+  infiniteQueryOptions({
+    queryKey: qk.hubModels(query),
+    queryFn: ({ pageParam }) => api.hub.models({ ...query, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    staleTime: 60_000,
+  });
+
+export const hubModelQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: qk.hubModel(repoId),
+    queryFn: () => api.hub.model(repoId),
+    staleTime: 5 * 60_000,
+  });
+
+// Local copies of the status groups: importing runtime values from the shared
+// schemas module would pull all of zod into the browser bundle.
+const ACTIVE_STATUSES: ReadonlySet<JobStatus> = new Set(["queued", "running", "paused"]);
+const FINISHED_STATUSES: ReadonlySet<JobStatus> = new Set([
+  "done",
+  "error",
+  "retried",
+  "cancelled",
+]);
+
+export function isActiveJob(job: Job): boolean {
+  return ACTIVE_STATUSES.has(job.status);
+}
+
+export function isFinishedJob(job: Job): boolean {
+  return FINISHED_STATUSES.has(job.status);
+}
+
+const STATUS_ORDER: Record<string, number> = { running: 0, queued: 1, paused: 2 };
+
+/** Active jobs in queue order: running, then queued (server order), then paused. */
+export function activeJobs(jobs: readonly Job[]): Job[] {
+  return jobs
+    .map((job, index) => ({ job, index }))
+    .filter(({ job }) => isActiveJob(job))
+    .sort(
+      (a, b) =>
+        (STATUS_ORDER[a.job.status] ?? 9) - (STATUS_ORDER[b.job.status] ?? 9) || a.index - b.index,
+    )
+    .map(({ job }) => job);
+}
+
+/** Apply a live jobs snapshot: replace the jobs list and patch the summary counters. */
+export function applyJobsSnapshot(queryClient: QueryClient, jobs: Job[]): void {
+  queryClient.setQueryData(qk.jobs, jobs);
+  queryClient.setQueryData<Summary>(qk.summary, (prev) => {
+    if (!prev) return prev;
+    const running = jobs.filter((j) => j.status === "running");
+    return {
+      ...prev,
+      activeJobs: jobs.filter(isActiveJob).length,
+      runningJobs: running.length,
+      rate: running.reduce((sum, j) => sum + j.rate, 0),
+    };
+  });
+}
