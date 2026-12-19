@@ -5,8 +5,10 @@
     "includes": [
       "**",
       "!assets",
+      "!DESIGN.md",
+      "!.impeccable",
+      "!**/.impeccable",
       "!**/routeTree.gen.ts",
-      "!**/drizzle/meta",
       "!**/.wxt",
       "!**/.output"
     ]
