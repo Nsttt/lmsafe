@@ -1,6 +1,6 @@
 ---
 name: LMSafe
-description: A self-hosted model safe, set as a printed supply catalogue: dense ruled spec lines, each saying whether the part is on your shelf.
+description: "A self-hosted model safe, set as a printed supply catalogue: dense ruled two-line entries, the ones already on your shelf marked as such."
 colors:
   carbon-ink: "#1b1b1b"
   carbon-ink-hover: "#3a3a37"
@@ -133,11 +133,12 @@ components:
     padding: "14px 16px"
   catalogue-row-hover:
     backgroundColor: "{colors.sheet-shade}"
-  column-head:
+  author-avatar:
+    backgroundColor: "{colors.muted-stock}"
     textColor: "{colors.pencil-grey}"
-    typography: "{typography.label}"
-    height: "36px"
-    padding: "0 16px 8px"
+    rounded: "{rounded.sm}"
+    width: "16px"
+    height: "16px"
   badge-success:
     backgroundColor: "{colors.stock-green-wash}"
     textColor: "{colors.stock-green}"
@@ -166,9 +167,9 @@ components:
 
 **Creative North Star: "The Supply Catalogue"**
 
-LMSafe sets the Hub as a printed parts catalogue. The page is newsprint, the content sits on a paler sheet, and every model is one ruled spec line whose columns (task, params, updated, downloads, likes) align like a price list. The line ends in the IN SAFE readout, which answers the one question the catalogue exists for: is this part already on my shelf? Structure is carried by rules, not by boxes or shadows. A heavy carbon rule opens each sheet and closes its footer, hairlines separate lines, and a catalogue-yellow band runs across the top as the masthead.
+LMSafe sets the Hub as a printed parts catalogue. The page is newsprint, the content sits on a paler sheet, and every model is a two-line ruled entry, the way the Hub itself lists models: the author's avatar and the model id, then one dotted meta line (task, size, updated, downloads, likes). Models already on your shelf, or on their way to it, carry the IN SAFE readout on the title line, which answers the one question the catalogue exists for: is this part already in the safe? Untracked models carry nothing, so what you own stands out. Structure is carried by rules, not by boxes or shadows. A heavy carbon rule opens each sheet and closes its footer, hairlines separate lines, and a catalogue-yellow band runs across the top as the masthead.
 
-Density is high and deliberate. Rows are about 74px tall, figures are set in a tabular monospace so columns read down cleanly, and labels are a narrow uppercase cut of the same family, the way a catalogue sets its column heads. Colour is spent sparingly: yellow marks where you are and what you have filtered by; green, blue, amber and red are reserved for archive state and never decorate.
+Density is high and deliberate. Rows are about 74px tall, figures are set in a tabular monospace, and labels are a narrow uppercase cut of the same family, the way a catalogue sets its section heads. Colour is spent sparingly: yellow marks where you are and what you have filtered by; green, blue, amber and red are reserved for archive state and never decorate.
 
 A dark "carbon copy" variant inverts the paper into warm near-black (#161512) with paper-coloured ink. The catalogue-yellow band stays exactly the same in both modes, so the masthead and active filters read as the same printed object whichever way the page is lit.
 
@@ -176,7 +177,7 @@ A dark "carbon copy" variant inverts the paper into warm near-black (#161512) wi
 - Newsprint ground, paler sheet, carbon ink; warm neutrals only, never cool grey.
 - Rules carry structure: a 2px carbon rule heads every catalogue sheet, 1px hairlines divide rows.
 - One yellow band: the masthead, active filters and text selection share it.
-- Archive state is colour-coded and positionally fixed (the IN SAFE column).
+- Archive state is colour-coded and appears only where it exists: the IN SAFE readout, right-aligned on the title line of tracked models.
 - Archivo for words, Archivo at 78% width uppercase for labels, Azeret Mono for figures.
 - Small radii (3–8px); shadows only on floating layers.
 
@@ -185,14 +186,14 @@ A dark "carbon copy" variant inverts the paper into warm near-black (#161512) wi
 A warm paper-and-ink palette with one printed yellow and four state inks.
 
 ### Primary
-- **Carbon Ink** (#1b1b1b): body text, primary buttons, the heavy rule over each catalogue sheet and under column heads, the focus ring. In dark mode it becomes Carbon Paper Ink (#ece7da), so primary buttons invert to light-on-dark.
+- **Carbon Ink** (#1b1b1b): body text, primary buttons, the heavy rule over each catalogue sheet and over its footer, the focus ring. In dark mode it becomes Carbon Paper Ink (#ece7da), so primary buttons invert to light-on-dark.
 - **Catalogue Yellow** (#e3b505): the masthead band, active index tabs, active filter chips, the Filters count pip, `::selection`, `theme-color`, and the dial in the mark. Always carries Carbon Ink text. Identical in light and dark.
 - **Yellow Shadow** (#4f4205): the 50%-alpha edge on yellow chips so they sit on the sheet without a shadow.
 - **Yellow Wash** (#f6e8a8) with **Yellow Wash Ink** (#4a3b00): the soft accent badge and the "↵ Open owner/name" hint inside the search field. Dark: #3b3313 / #f1d56a.
 
 ### Secondary (state inks)
-- **Stock Green** (#2f6b3a): "In safe". Filled dot plus green link in the IN SAFE column; the "n in safe" count in the tally. Wash #e1eadb. Dark: #6fb57c on #1f3324.
-- **Transfer Blue** (#2b5c9e): anything moving. Running jobs show a 3px blue bar on a blue wash with "42% · 48 MB/s"; queued and paused jobs show a dashed blue ring. Wash #dfe6f1. Dark: #7aa5e6 on #1c2a3f.
+- **Stock Green** (#2f6b3a): "In safe". Filled dot plus green link in the IN SAFE readout; the "n in safe" count in the tally. Wash #e1eadb. Dark: #6fb57c on #1f3324.
+- **Transfer Blue** (#2b5c9e): anything moving. Running jobs draw a 2px blue progress rule along the entry's bottom edge and read "42% · 48 MB/s" in blue; queued and paused jobs show a dashed blue ring. Wash #dfe6f1. Dark: #7aa5e6 on #1c2a3f.
 - **Update Amber** (#a3670a): an archived model with a newer Hub revision, and the gated-model lock. Wash #f3e4c4. Dark: #d9a13c on #3a2c12.
 - **Fault Red** (#b3261e): failed files, offline status, destructive buttons. Hover #961f19, wash #f5dcd7. Dark: #e5675c on #3b1d1a.
 
@@ -200,9 +201,9 @@ A warm paper-and-ink palette with one printed yellow and four state inks.
 - **Newsprint** (#f4f1e8): the page ground behind sheets. Dark: Carbon Ground (#161512).
 - **Sheet** (#fbfaf5): catalogue sheets, the facet rail, cards, inputs, dialogs. Dark: Carbon Sheet (#1d1c18).
 - **Sheet Shade** (#efebdf): row hover (at 70%) and secondary-button hover. Dark: #24221d.
-- **Muted Stock** (#ebe6d8): neutral badges, keycaps, ghost hover. Dark: #2a2822.
-- **Pencil Grey** (#63625c): owner prefixes, meta text, column heads, tally. Dark: Carbon Pencil (#a39e90).
-- **Hairline** (#d8d3c4): row dividers, sheet edges, rail border, idle chip borders. Dark: Carbon Rule (#36332b).
+- **Muted Stock** (#ebe6d8): neutral badges, keycaps, ghost hover, the author-avatar tile behind a missing or loading image. Dark: #2a2822.
+- **Pencil Grey** (#63625c): owner prefixes, the meta line, group labels, tally, the avatar fallback initial. Dark: Carbon Pencil (#a39e90).
+- **Hairline** (#d8d3c4): row dividers, the meta-line dots, sheet edges, rail border, idle chip borders. Dark: Carbon Rule (#36332b).
 - **Field Rule** (#c4bda9): input and select borders, chip hover borders, scrollbar thumb. Dark: #4a463b.
 
 ### Named Rules
@@ -219,30 +220,30 @@ A warm paper-and-ink palette with one printed yellow and four state inks.
 **Label Font:** Archivo Variable at `wdth` 78, uppercase
 **Figures Font:** Azeret Mono Variable (with ui-monospace, SF Mono, Menlo)
 
-**Character:** A grotesque that can narrow itself into catalogue column heads, paired with a squarish monospace for every number. Words and figures are set differently on purpose: a figure is always mono and tabular, even inside a sentence ("90 shown · 1 in safe").
+**Character:** A grotesque that can narrow itself into catalogue section labels, paired with a squarish monospace for every number. Words and figures are set differently on purpose: a figure is always mono and tabular, even inside a sentence ("90 shown · 1 in safe").
 
 ### Hierarchy
 - **Display** (700, 26px, line-height 1, -0.02em): page headings such as "Models". The tally sits beside it at 13px regular in Pencil Grey.
 - **Wordmark** (700, 19px, -0.02em): "LMSafe" in the masthead only.
-- **Title** (600, 14.5px, 20px): the model line. The owner prefix drops to regular weight in Pencil Grey so the model name carries the line.
+- **Title** (600, 14.5px, 20px): the model entry's first line, after a 16px author avatar. The owner prefix ("owner/") drops to regular weight in Pencil Grey so the model name carries the line.
 - **Rail heading** (600, 15px): "Tasks", "Libraries".
 - **Body** (400, 14px, 20px): controls, buttons, dialog copy.
-- **Meta** (400, 12.5px): task names, relative dates, chip labels, masthead status, the IN SAFE readout.
-- **Label** (650, 11px, 16px, 0.07em, uppercase, 78% width): column heads, facet group labels, menu section labels.
-- **Figures** (Azeret Mono, 11–11.5px, -0.02em, tabular): params, downloads, likes, sizes, rates, percentages, counts.
+- **Meta** (400, 12.5px): the entry's meta line (task, "Updated …"), chip labels, masthead status, the IN SAFE readout.
+- **Label** (650, 11px, 16px, 0.07em, uppercase, 78% width): facet group labels, menu section labels.
+- **Figures** (Azeret Mono, 11–11.5px, -0.02em, tabular): params or packaging format (set in full ink on the meta line), downloads, likes, sizes, rates, percentages, counts.
 
 ### Named Rules
 **The Figures Are Mono Rule.** Every number that is data (counts, sizes, rates, percentages, free space) is set in Azeret Mono with tabular figures, wrapped on its own so surrounding words stay in Archivo.
 
-**The Narrow Label Rule.** Uppercase only ever appears in the narrow label cut, small and tracked. Never set full-width Archivo in caps, and never use caps for headings or buttons.
+**The Narrow Label Rule.** Uppercase only ever appears in the narrow label cut, small and tracked. Never set full-width Archivo in caps, and never use caps for headings or buttons. The single initial in the author-avatar fallback tile is a monogram, not a label, and is the one exception.
 
 ## Layout
 
 The shell is a 56px sticky yellow masthead spanning the viewport, content capped at 1600px with 16px gutters (24px from `sm`). Below it, Discover is a two-track grid from `lg` (1024px): a 300px facet rail on the Sheet with a right hairline, its contents sticky under the masthead and scrolling on their own, then a main column capped at 1320px.
 
-The catalogue sheet is the core layout object. From `xl` (1280px) it splits into two ruled columns filled left to right, the second column carrying a left hairline; below `xl` it is a single column. Each half is a container: at 32rem and wider a row lays out as a six-column spec grid (task 6.25rem, params 2.75rem, updated 4.75rem, downloads 3.5rem, likes 3rem, IN SAFE minmax(8rem, 1fr)), with downloads and likes right-aligned. Narrower, the row collapses to the name, one dotted meta line, and the IN SAFE readout beside or below it. Column heads repeat per half and stick under the masthead.
+The catalogue sheet is the core layout object. From `xl` (1280px) it splits into two ruled columns filled left to right, the second column carrying a left hairline; below `xl` it is a single column. There are no column heads and no data columns: every entry is the same two lines at every width. The title line wraps, so the model name keeps at least 16rem and a tracked model's IN SAFE readout sits right-aligned beside it, dropping under the name when the row is too narrow. The meta line wraps freely. Entries measure about 74px on desktop and about 95px on a 390px phone.
 
-Below `lg` the rail moves into a left sheet behind a "Filters" button with a yellow count pip, and the masthead nav moves into a left drawer behind a menu button. Rhythm is tight: 6px between chips, 10px between row columns, 16px between page blocks and row padding, 24px for rail padding.
+Below `lg` the rail moves into a left sheet behind a "Filters" button with a yellow count pip, and the masthead nav moves into a left drawer behind a menu button. Rhythm is tight: 6px between chips and between an entry's two lines, 8px from avatar to id, 16px between page blocks, row padding and title-line items, 24px for rail padding.
 
 ## Elevation & Depth
 
@@ -255,29 +256,34 @@ The system is flat and ruled. Depth comes from paper tone (Newsprint ground unde
 ### Named Rules
 **The Rules Not Shadows Rule.** Anything that lives on the page is separated by a rule or a tone change. A shadow larger than the printed edge means the element floats above the page; nothing in the document flow gets one.
 
-**The Heavy Rule Rule.** A catalogue sheet opens with a 2px Carbon Ink top rule, its column heads close with a 1px Carbon Ink rule, and its footer opens with one. Hairlines are for between lines only.
+**The Heavy Rule Rule.** A catalogue sheet opens with a 2px Carbon Ink top rule and its footer opens with a 1px Carbon Ink rule. Hairlines are for between entries only.
 
 ## Shapes
 
-Corners are barely softened, like die-cut card stock: 3px on small inner controls (keycaps, chip close targets), 4px on chips, badges and filter tabs, 6px on buttons, inputs and selects, 8px on cards and dialogs. The catalogue sheet itself is square. Full rounding is reserved for state dots (9px), the jobs count pip, the account avatar and the account pill in the masthead. The mark is a carbon tile (10/64 radius) holding a yellow safe dial with a handle at twelve o'clock.
+Corners are barely softened, like die-cut card stock: 3px on small inner controls (keycaps, chip close targets) and on the 16px author avatar (5px on the 28–32px avatar in the model page heading), 4px on chips, badges and filter tabs, 6px on buttons, inputs and selects, 8px on cards and dialogs. The catalogue sheet itself is square. Full rounding is reserved for state dots (9px), the jobs count pip, the account avatar and the account pill in the masthead. The mark is a carbon tile (10/64 radius) holding a yellow safe dial with a handle at twelve o'clock.
 
 ## Components
 
 ### Masthead
 The yellow band. Wordmark at left, then nav links in Archivo 600 at 14px; idle links sit at 70% ink, the active link gets full ink and a 3px inset ink underline at the band's bottom edge. Right side: a live dot plus "Idle · 17.9 GB free" (figures mono), and an account pill outlined in ink with an ink avatar disc showing a yellow initial. Bottom edge is a 1px ink rule.
 
-### Catalogue Sheet and Row (signature)
-A square Sheet with a hairline border and a 2px ink top rule. Rows are 14px × 16px padded, divided by hairlines, and shade to Sheet Shade at 70% on hover. The model name links to the model page and underlines (1.5px, 3px offset) on hover. Gated models carry an amber lock after the name. When the Hub has no parameter count, the params cell names the packaging format instead (GGUF, MLX, ONNX, GPTQ, AWQ, EXL2, MLC), else an em dash. The footer is ruled in ink and set in meta Pencil Grey.
+### Catalogue Sheet and Entry (signature)
+A square Sheet with a hairline border and a 2px ink top rule. Entries are 14px × 16px padded, divided by hairlines, and shade to Sheet Shade at 70% on hover or when their link has keyboard focus. Each entry is two lines, 6px apart:
+- **Title line:** a 16px author avatar (3px radius; the Hub avatar for the owner, or the owner's initial on Muted Stock when there is none), then "owner/" in regular Pencil Grey and the name in 600, truncating, and an amber lock after it for gated models. A tracked model's IN SAFE readout sits right-aligned at the end of this line.
+- **Meta line:** 12.5px Pencil Grey: task icon and task label · params (or, when the Hub has no count, the packaging format: GGUF, MLX, ONNX, GPTQ, AWQ, EXL2, MLC) in mono at full ink · "Updated …" · download icon and count · heart icon and count. Missing items are dropped, never replaced with a dash.
+
+The dots are clipped leading separators: every meta item carries its own Hairline dot (empty alt text) in a 16px slot, and the line is pulled 20px left inside an overflow-clipped box, so the first item on any wrapped line hides its dot and no line ends in a stray separator.
+
+The whole entry is one link to the model page, stretched over the entry (`after:absolute after:inset-0`); the In safe links sit above it at `z-10` so they stay clickable. Focus underlines the id (1.5px, 3px offset). There is no per-entry "Add to safe": archiving starts from the model page, in its header and its archive panel; the model page title carries a 28–32px author avatar. The footer is ruled in ink and set in meta Pencil Grey.
 
 ### IN SAFE Readout (signature)
-Always the last column, always at the same x. A 9px dot plus 12.5px text:
-- **Absent:** hollow Pencil Grey ring, "Add to safe" in 600 with a hairline underline that darkens on hover.
+Shown only for models in the safe or in the job queue; untracked entries show nothing. A 9px dot plus 12.5px text, right-aligned on the title line:
 - **In safe:** filled green dot, green "In safe" link, then "· 1.8 GB" in mono.
 - **Partial:** hollow green ring, "Partial" link, "12/30" in mono.
 - **Update:** filled amber dot, "In safe · update" with the amber word as the link.
 - **Failed:** filled red dot, "In safe · n failed" with the red words as the link.
 - **Queued / Paused:** dashed blue ring, "Queued" or "Paused 42%".
-- **Running:** blue dot, a 3px blue progress bar (max 112px) over "42% · 48 MB/s" in mono blue; width animates over 700ms ease-out.
+- **Running:** blue dot and "42% · 48 MB/s" in mono blue (verify and move jobs read "Verifying 42%" / "Moving 42%"), while a 2px Transfer Blue rule draws along the entry's bottom edge, scaling from the left over 700ms ease-out.
 
 ### Index Tabs (facet chips)
 4px-radius ruled chips, 12.5px, 3px × 8px. Idle: Sheet fill, hairline border, ink at 85%, hover brightens border to Field Rule and text to full ink. Active: Catalogue Yellow fill, 600 weight, Yellow Shadow edge at 50%. Groups are headed by a narrow label with a 14px line icon.
@@ -302,15 +308,16 @@ Sheet fill, Field Rule border, 6px radius, printed-edge shadow. The Discover sea
 ## Do's and Don'ts
 
 ### Do:
-- **Do** separate content with rules: 2px Carbon Ink to open a sheet, 1px ink under heads, 1px Hairline (#d8d3c4) between lines.
-- **Do** end every model line with the IN SAFE readout at a fixed column, using the dot vocabulary above.
+- **Do** separate content with rules: 2px Carbon Ink to open a sheet, 1px ink over its footer, 1px Hairline (#d8d3c4) between entries.
+- **Do** set every model as the two-line entry (avatar and id, then one dotted meta line), and show the IN SAFE readout only on models that are tracked, using the dot vocabulary above.
 - **Do** set every data figure in Azeret Mono with tabular figures, and keep the words around it in Archivo.
-- **Do** use the narrow uppercase label (11px, 650, 0.07em, 78% width) for column heads and group labels.
+- **Do** use the narrow uppercase label (11px, 650, 0.07em, 78% width) for group and section labels.
 - **Do** keep Catalogue Yellow (#e3b505) identical in light and dark modes.
 - **Do** define every colour as a semantic token on `:root` with its carbon-copy value under `.dark`; components reference only the semantic names.
 
 ### Don't:
-- **Don't** use soft, rounded model cards on a grey canvas; models are ruled lines on a sheet.
+- **Don't** use soft, rounded model cards on a grey canvas; models are ruled entries on a sheet.
+- **Don't** lay model data out in a spec grid with column heads, and don't put per-entry archive buttons in the list; the action belongs on the model page.
 - **Don't** give in-flow elements a shadow beyond the 1px printed edge; reserve the float shadow for dialogs, sheets and menus.
 - **Don't** use the state inks (green, blue, amber, red) for anything except status.
 - **Don't** use Catalogue Yellow as a button fill, link colour or decoration.
