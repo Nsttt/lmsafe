@@ -2,4 +2,175 @@
 
 # hf-cloner
 
-Created in [T3 Code](https://t3.codes).
+A self-hosted archive for Hugging Face models. Browse the Hub the way you would on
+huggingface.co, pick a model (or just the files you want), and hf-cloner downloads
+it to your own disks, verifies every byte against the Hub's hashes, tells you when
+the upstream repo changes, and updates only what changed.
+
+It is written in TypeScript,
+built as a monorepo with a modern web UI and single sign-on through your identity
+provider (any OpenID Connect server).
+
+## What it does
+
+**Discover.** Trending, most downloaded, most liked or recently updated models, filtered
+by task (text generation, image-text-to-text, speech recognition, …) and library
+(Transformers, GGUF, MLX, Diffusers, …), with search and infinite scroll. Each model has a
+page with its rendered model card, files, license, parameter count, base models and tags.
+
+**Archive.** One click archives a whole snapshot; the file picker archives a subset (say,
+one GGUF quantization out of twenty). Archives live in _stores_, which are directories on
+any disk you mount. A store shows its free space, and a download that wouldn't fit is refused
+up front, counting everything already queued for that store.
+
+**A download engine that survives real life.** Files download over parallel HTTP range
+requests with byte-level resume. Pause, a restart of the server, a dropped connection or a
+stalled CDN all continue from the bytes already on disk. Partial files are staged under
+`.hfc/` and moved into place only when complete, so a model directory never contains a
+truncated file.
+
+**Integrity and updates.** Every finished download is verified (SHA-256 for LFS files,
+the git blob hash for regular files) and a corrupted file is re-downloaded automatically,
+once. Archives are checked for upstream changes every 12 hours (configurable). An update shows
+a per-file diff (changed, new, removed, missing) and fetches only the changed files.
+The old copy stays usable until each replacement is complete.
+
+**Jobs you can steer.** Downloads, moves between stores and verifications run as jobs: pause,
+resume, cancel, retry, reprioritise ("run now" preempts the least advanced running job),
+or edit a paused download's file selection. Hashing runs in its own lane, so it never holds up
+the next download. Progress, speed and ETA update live in the browser.
+
+**Your data stays readable without the app.** Each model directory holds the files exactly as
+on the Hub plus a `.hfc.json` describing the archive. The database is only a cache of those
+files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt.
+
+## Run it
+
+### Docker Compose (recommended)
+
+```bash
+cp .env.example .env        # set HFC_PUBLIC_URL and the OIDC settings
+docker compose up -d --build
+```
+
+The container listens on `127.0.0.1:7860` and keeps its database, sessions and the default
+store in the `hf-cloner-data` volume. Put your reverse proxy (Traefik, Caddy, nginx) in front
+with TLS and route your domain to it. For more disks, mount them into the container
+(see `compose.yaml`) and add them as stores in the UI.
+
+The image is about 115 MB (Node 26 slim, non-root user) and has a healthcheck. It shuts down
+gracefully: running downloads are parked and resume on the next start.
+
+### Sign-in with OpenID Connect
+
+hf-cloner is an OpenID Connect client, so it works with any compliant identity provider. In
+yours:
+
+1. Create a **confidential** OAuth2/OpenID client with the redirect URI
+   `https://models.example.com/api/auth/oidc/callback` and the `openid`, `profile` and
+   `email` scopes.
+2. Grant access to the users or groups who should be able to sign in.
+3. Copy the provider's **issuer URL** (the one serving `/.well-known/openid-configuration`),
+   the client ID and the secret into `.env`:
+
+```env
+HFC_PUBLIC_URL=https://models.example.com
+HFC_OIDC_ISSUER=https://auth.example.com
+HFC_OIDC_CLIENT_ID=...
+HFC_OIDC_CLIENT_SECRET=...
+HFC_OIDC_LABEL=SSO
+# optional: only members of these groups (from the "groups" claim) may sign in
+HFC_OIDC_ALLOWED_GROUPS=hf-cloner-users
+```
+
+The login uses the authorization code flow with PKCE, state and nonce. Signing out also ends
+the provider session (RP-initiated logout) when the provider supports it.
+
+A break-glass local password exists for first setup or when the identity provider is down.
+It is off by default; enable it with `HFC_LOCAL_LOGIN=true` and `HFC_LOCAL_PASSWORD`
+(at least 12 characters, per-IP lockout after 5 failures).
+
+### Without Docker
+
+Requires Node.js 26 and pnpm 12.
+
+```bash
+pnpm install
+pnpm build
+HFC_LOCAL_LOGIN=true HFC_LOCAL_PASSWORD='change-me-please' pnpm start
+```
+
+Then open http://127.0.0.1:7860. `pnpm start` reads the environment only, so pass the variables
+or export them first.
+
+## Configuration
+
+All configuration is environment variables. `.env.example` documents every one; the main ones:
+
+| Variable                                                          | Default                            | Purpose                                                               |
+| ----------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
+| `HFC_PUBLIC_URL`                                                  | —                                  | Public https URL. Required for OIDC; enables secure cookies and HSTS. |
+| `HFC_OIDC_ISSUER`, `HFC_OIDC_CLIENT_ID`, `HFC_OIDC_CLIENT_SECRET` | —                                  | OIDC sign-in.                                                         |
+| `HFC_OIDC_ALLOWED_GROUPS`                                         | —                                  | Restrict sign-in to these groups (`groups` claim).                    |
+| `HFC_LOCAL_LOGIN`, `HFC_LOCAL_PASSWORD`                           | off                                | Break-glass password login.                                           |
+| `HFC_HOME`                                                        | `~/.hf-cloner` (`/data` in Docker) | Database and default store.                                           |
+| `HFC_TRUST_PROXY`                                                 | `false` (`true` in compose)        | Trust `X-Forwarded-*` from your proxy.                                |
+| `HFC_ALLOWED_HOSTS`                                               | any                                | Host header allowlist.                                                |
+| `HF_TOKEN`                                                        | —                                  | Hub token for gated or private models (can also be set in Settings).  |
+| `HF_ENDPOINT`                                                     | `https://huggingface.co`           | Hub endpoint, for mirrors.                                            |
+| `HFC_MAX_ACTIVE` / `HFC_MAX_VERIFY`                               | `1` / `1`                          | Concurrent transfer and verify jobs.                                  |
+| `HFC_CONNECTIONS` / `HFC_CHUNK_MB`                                | `8` / `32`                         | Parallel connections per download, and range chunk size.              |
+| `HFC_UPDATE_CHECK_HOURS`                                          | `12`                               | Automatic update checks (`0` disables).                               |
+
+## How it works
+
+```
+apps/
+  server/     Fastify API, job engine, Hub client       (Node 26, TypeScript)
+  web/        React SPA                                 (Vite 8, TanStack Router/Query, Tailwind 4)
+packages/
+  shared/     zod schemas for the API contract, typed client, formatting
+```
+
+**Downloads.** The Hub's `/resolve/` endpoint redirects LFS files to a CDN and Xet-backed files to
+the Xet bridge, and both honour HTTP `Range`. So a single segmented downloader covers every file type
+without a Xet client. Each file downloads into a preallocated `.part` with a sidecar recording which
+byte ranges are on disk; a pool of connections pulls chunks across the job's files. Checkpoints fsync
+the data before recording it, signed CDN URLs are cached until they expire, a connection that goes
+quiet is retried with backoff, and the auth token is never sent to CDN redirect targets.
+
+**Database.** SQLite through Node's built-in `node:sqlite` (no native modules). Queries are plain
+`.sql` files in `apps/server/src/db/queries/`, typed by [reylo](https://reylo.dev) from the live
+schema at compile time, and migrations (`apps/server/reylo/`) run in-process at startup. The
+production build is one bundle with the queries compiled and the migrations embedded.
+
+**Live updates.** The browser holds one Server-Sent Events stream: a snapshot of all jobs whenever
+progress changes (throttled to 4 Hz), and invalidation events when archives, stores or settings
+change.
+
+**Security.** Session cookies are `HttpOnly` and `SameSite=Lax` (plus `Secure` over https).
+Only a SHA-256 of the session id is stored. Every mutating request needs an `X-HFC-Request` header,
+which cross-site pages cannot send without a CORS preflight the server never grants. Cross-site
+fetches are refused via `Sec-Fetch-Site`. Responses carry a strict CSP, `X-Frame-Options: DENY`
+and HSTS over https. Repo ids and file paths from the Hub are validated before they touch the
+filesystem.
+
+## Development
+
+```bash
+pnpm install
+cp .env.example .env    # for dev, e.g. HFC_LOCAL_LOGIN=true + HFC_LOCAL_PASSWORD
+pnpm dev                # API on :7860 (watch mode) + web on http://localhost:5173
+```
+
+| Command                                         | What it does                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------- |
+| `pnpm check`                                    | Biome lint + typecheck (including SQL) + all tests                  |
+| `pnpm test`                                     | Unit and integration tests (fake Hub, fake CDN, fake OIDC provider) |
+| `pnpm build`                                    | Web app + server bundle                                             |
+| `pnpm --filter @hf-cloner/server db:new <name>` | Write a migration after editing `reylo/schema.sql`                  |
+| `pnpm --filter @hf-cloner/server db:dev`        | Apply it to the dev database                                        |
+
+The server tests run the real HTTP stack against an in-process fake Hub whose CDN can inject
+failures, stalls and ignored `Range` headers, and a fake OIDC provider that checks PKCE and signs
+real RS256 ID tokens.
