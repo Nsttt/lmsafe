@@ -6,6 +6,8 @@ All notable changes to LMSafe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Changed
 
 - OpenID Connect is now optional. Password sign-in is the default: set `LMSAFE_PASSWORD`, or
@@ -60,5 +62,6 @@ The first release.
 - Multi-arch container image (`linux/amd64`, `linux/arm64`) at `ghcr.io/nsttt/lmsafe`,
   running as a non-root user with a healthcheck and graceful shutdown.
 
-[Unreleased]: https://github.com/Nsttt/lmsafe/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Nsttt/lmsafe/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Nsttt/lmsafe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Nsttt/lmsafe/releases/tag/v0.1.0

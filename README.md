@@ -86,8 +86,8 @@ NAS boxes and Raspberry Pis work too). Tags:
 
 | Tag      | What it is                                           |
 | -------- | ---------------------------------------------------- |
-| `0.1.0`  | An exact release. Pin this for predictable upgrades. |
-| `0.1`    | The latest patch of a minor release.                 |
+| `0.2.0`  | An exact release. Pin this for predictable upgrades. |
+| `0.2`    | The latest patch of a minor release.                 |
 | `latest` | The latest release.                                  |
 | `edge`   | The current `main` branch, rebuilt on every push.    |
 

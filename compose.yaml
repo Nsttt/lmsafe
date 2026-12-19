@@ -3,7 +3,7 @@
 #   cp .env.example .env   # then set LMSAFE_PUBLIC_URL; the rest is optional
 #   docker compose up -d
 #
-# Pulls the published image. Pin a version (ghcr.io/nsttt/lmsafe:0.1.0) for
+# Pulls the published image. Pin a version (ghcr.io/nsttt/lmsafe:0.2.0) for
 # predictable upgrades, or uncomment `build: .` to build from this checkout.
 #
 # Put it behind your reverse proxy (Traefik, Caddy, nginx) with TLS, and point
