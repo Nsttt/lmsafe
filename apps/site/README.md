@@ -23,7 +23,16 @@ social image with the site's fonts. Run `pnpm assets` from this directory to reg
 them while editing. When changing the artwork, update the image URL version and alt
 text in `src/layouts/Site.astro`.
 
-The root build includes the site. Publishing is separate from the LMSafe container
-release. From `apps/site`, build with `pnpm build` and run
-`pnpm exec cf deploy dist --profile personal` with the domain owner's profile.
-The assets-only Worker and custom domain are defined in `cloudflare.config.ts`.
+## Previews and deployment
+
+Cloudflare Workers Builds connects this repository to the `lmsafe-nstlopez` Worker.
+It watches `apps/site/`, `assets/screenshots/`, and the root package manifest, pnpm
+lockfile and workspace configuration. Push a site change to a branch and open the
+Cloudflare check on the pull request to find its preview. Further pushes to that
+branch update the same preview.
+
+Merging a site change into `main` publishes it to [lmsafe.nstlopez.com](https://lmsafe.nstlopez.com)
+independently of the LMSafe container release. Workers Builds installs and builds
+the site workspace from the repository root, then runs `pnpm exec cf previews deploy dist`
+for branches or `pnpm exec cf deploy dist` for production from `apps/site`.
+The Worker and custom domain are defined in `cloudflare.config.ts`.
