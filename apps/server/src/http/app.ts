@@ -1,6 +1,7 @@
 /**
  * Fastify application: security middleware, the JSON API under /api, live
- * events over SSE, and the built web app (SPA) for everything else.
+ * events over SSE, the MCP endpoint at /mcp with its OAuth sign-in, and the
+ * built web app (SPA) for everything else.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import fastifyCookie from "@fastify/cookie";
 import fastifyHelmet from "@fastify/helmet";
 import fastifyStatic from "@fastify/static";
 import {
+  ApiTokenCreateRequest,
   ArchiveRequest,
   CSRF_HEADER,
   FilesChangeRequest,
@@ -25,7 +27,6 @@ import {
   RepairRequest,
   RepoRequest,
   repoType,
-  type Settings,
   StoreCreateRequest,
   UpdateRequest,
 } from "@lmsafe/shared";
@@ -41,15 +42,17 @@ import { z } from "zod";
 import { safeReturnTo } from "../auth/oidc.ts";
 import { PasswordBusyError } from "../auth/password.ts";
 import { SESSION_COOKIE, type Session } from "../auth/sessions.ts";
+import { bearerToken } from "../auth/tokens.ts";
 import type { AppContext } from "../context.ts";
 import { UnsafePathError } from "../fs/archive-dir.ts";
 import { describeError } from "../fs/errors.ts";
-import { toApiFilesystem } from "../fs/mounts.ts";
 import { HubError } from "../hub/client.ts";
 import { JobConflictError } from "../jobs/manager.ts";
+import { MCP_PATH, registerMcp } from "../mcp/endpoint.ts";
 import { AppError } from "../services/errors.ts";
-import { maskToken } from "../services/settings.ts";
+import { settingsView, updateHfToken } from "../services/settings-view.ts";
 import { VERSION } from "../version.ts";
+import { publicBase, registerOAuthRoutes, resourceMetadataUrl } from "./oauth-routes.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -149,6 +152,17 @@ export async function buildApp(
     }
   });
 
+  // OAuth token and revocation requests are form-encoded (RFC 6749). A form can't
+  // carry X-LMSafe-Request, so this opens nothing on the cookie API.
+  app.addContentTypeParser(
+    "application/x-www-form-urlencoded",
+    { parseAs: "string" },
+    (_req, body, done) => {
+      const text = typeof body === "string" ? body : body.toString("utf8");
+      done(null, Object.fromEntries(new URLSearchParams(text)));
+    },
+  );
+
   await app.register(fastifyCookie);
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: {
@@ -189,6 +203,25 @@ export async function buildApp(
     if (!req.url.startsWith("/")) return reply.code(400).send({ error: "Bad request target" });
     // ...and decide on the route Fastify actually matched, never on the raw URL.
     const route = req.routeOptions.url;
+    if (route === MCP_PATH) {
+      // Programs: an OAuth access token or a Settings token in the Authorization
+      // header, never the session cookie.
+      reply.header("Cache-Control", "no-store");
+      const presented = bearerToken(req.headers.authorization);
+      req.apiToken = ctx.tokens.verify(presented);
+      if (!req.apiToken) {
+        // Points MCP clients at the OAuth sign-in (RFC 9728).
+        const challenge = `Bearer resource_metadata="${resourceMetadataUrl(publicBase(ctx, req))}"`;
+        reply.header(
+          "WWW-Authenticate",
+          presented ? `${challenge}, error="invalid_token"` : challenge,
+        );
+        return reply.code(401).send({
+          error: "Sign in to LMSafe from your MCP client, or use a token created in Settings",
+        });
+      }
+      return;
+    }
     const rawPath = req.url.split("?", 1)[0] ?? "";
     const isApi = (route ?? rawPath).startsWith("/api/");
     if (!isApi) return;
@@ -258,6 +291,8 @@ export async function buildApp(
   registerAuthRoutes(app, ctx);
   registerApiRoutes(app, ctx);
   registerEvents(app, ctx);
+  registerMcp(app, ctx);
+  registerOAuthRoutes(app, ctx);
   await registerWeb(app, ctx);
   return app;
 }
@@ -392,33 +427,6 @@ function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
 }
 
 // ------------------------------------------------------------------------ api
-
-async function settingsView(ctx: AppContext): Promise<Settings> {
-  const token = ctx.settings.hfToken();
-  const user = token ? await ctx.cache.whoami.get(token, () => ctx.hub.whoami()) : null;
-  return {
-    version: VERSION,
-    password: ctx.passwords.source(),
-    hfToken: {
-      source: ctx.settings.hfTokenSource(),
-      preview: token ? maskToken(token) : null,
-      user,
-    },
-    engine: {
-      maxActive: ctx.config.engine.maxActive,
-      maxVerify: ctx.config.engine.maxVerify,
-      connections: ctx.config.engine.connections,
-      updateCheckHours: ctx.config.engine.updateCheckHours,
-      hfEndpoint: ctx.config.hf.endpoint,
-    },
-    database: {
-      path: ctx.dbStorage.path,
-      filesystem: toApiFilesystem(ctx.dbStorage.fs, ctx.dbStorage.warnings),
-      journal: ctx.dbStorage.journal,
-      exclusive: ctx.dbStorage.exclusive,
-    },
-  };
-}
 
 function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   const { archives, manager, stores } = ctx;
@@ -583,23 +591,27 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     return { ok: true as const };
   });
 
+  // MCP access: Settings tokens and OAuth grants. Managed with a session only, so
+  // an MCP client can't mint more access for itself.
+  app.get("/api/tokens", async () => ({ tokens: ctx.tokens.list() }));
+  app.post("/api/tokens", async (req) => {
+    const { name, readOnly } = parse(ApiTokenCreateRequest, req.body);
+    const created = ctx.tokens.create(name, readOnly, req.session?.user.name ?? "unknown");
+    req.log.info({ token: created.token.id, name, readOnly }, "API token created");
+    return created;
+  });
+  app.delete("/api/tokens/:id", async (req) => {
+    const { id } = parse(IdParams, req.params);
+    if (!ctx.tokens.revoke(id)) throw new AppError(404, "Token not found");
+    req.log.info({ token: id }, "API token revoked");
+    return { ok: true as const };
+  });
+
   // Settings
   app.get("/api/settings", async () => settingsView(ctx));
-  app.put("/api/settings/hf-token", async (req) => {
-    const { token } = parse(HfTokenRequest, req.body);
-    ctx.cache.whoami.clear();
-    if (token) {
-      // Verify with the Hub before saving, so a typo never becomes the stored token.
-      const user = await ctx.hub.verifyToken(token);
-      ctx.settings.setHfToken(token);
-      void ctx.cache.whoami.get(token, async () => user);
-    } else {
-      ctx.settings.setHfToken(null);
-    }
-    ctx.cache.model.clear(); // gated cards may now be visible
-    ctx.events.invalidate("settings");
-    return settingsView(ctx);
-  });
+  app.put("/api/settings/hf-token", async (req) =>
+    updateHfToken(ctx, parse(HfTokenRequest, req.body).token),
+  );
 
   app.put("/api/settings/password", async (req, reply) => {
     const { current, password } = parse(PasswordChangeRequest, req.body);

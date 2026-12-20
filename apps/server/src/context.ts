@@ -8,9 +8,11 @@ import type {
   HubModelDetail,
   HubModelsPage,
 } from "@lmsafe/shared";
+import { OAuthServer } from "./auth/oauth.ts";
 import { OidcProvider } from "./auth/oidc.ts";
 import { LoginThrottle, PasswordService } from "./auth/password.ts";
 import { SessionStore } from "./auth/sessions.ts";
+import { ApiTokenService } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
 import { type Db, type DbStorage, openDatabase } from "./db/index.ts";
 import { Events, type Log } from "./events.ts";
@@ -37,6 +39,10 @@ export interface AppContext {
   archives: ArchiveService;
   manager: JobManager;
   sessions: SessionStore;
+  /** Access to the MCP endpoint: Settings tokens and OAuth grants. */
+  tokens: ApiTokenService;
+  /** OAuth sign-in for MCP clients. */
+  oauth: OAuthServer;
   oidc: OidcProvider | null;
   throttle: LoginThrottle;
   /** Admin password: from LMSAFE_PASSWORD, or created on first run. */
@@ -133,6 +139,8 @@ export async function createContext(
     archives,
     manager: jobManager,
     sessions,
+    tokens: new ApiTokenService(db),
+    oauth: new OAuthServer(db),
     oidc: config.oidc ? new OidcProvider(config.oidc, log) : null,
     throttle: new LoginThrottle(),
     passwords,
@@ -161,6 +169,8 @@ export function startMaintenance(ctx: AppContext): () => void {
     try {
       ctx.manager.pruneHistory(jobHistoryDays);
       ctx.sessions.prune();
+      ctx.tokens.prune();
+      ctx.oauth.pruneClients();
     } catch (err) {
       ctx.log.warn({ err: (err as Error).message }, "housekeeping failed");
     }

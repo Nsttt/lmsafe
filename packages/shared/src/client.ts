@@ -1,12 +1,16 @@
 /**
  * Typed client for the LMSafe HTTP API. The web app is the only client; it
- * runs same-origin and authenticates with the session cookie.
+ * runs same-origin and authenticates with the session cookie. (Programs use the
+ * MCP endpoint at `/mcp`, signing in through OAuth or with an API token.)
  *
  * Every request carries `X-LMSafe-Request: 1`. Browsers cannot add a custom header
  * to a cross-origin request without a CORS preflight (which the server never
  * grants), so the server uses it as the CSRF guard for cookie-authenticated calls.
  */
 import type {
+  ApiToken,
+  ApiTokenCreated,
+  ApiTokenCreateRequest,
   Archive,
   ArchiveRequest,
   ArchiveStatus,
@@ -19,6 +23,8 @@ import type {
   HubModelsQuery,
   Job,
   Me,
+  OAuthDecisionRequest,
+  OAuthRequest,
   Settings,
   Store,
   Summary,
@@ -177,6 +183,22 @@ export function createApiClient(options: ClientOptions = {}) {
         post<{ ok: true }>(`/api/stores/${encodeURIComponent(id)}/default`),
       remove: (id: string) =>
         request<{ ok: true }>("DELETE", `/api/stores/${encodeURIComponent(id)}`),
+    },
+
+    tokens: {
+      list: () => get<{ tokens: ApiToken[] }>("/api/tokens"),
+      /** The response carries the secret; it is never shown again. */
+      create: (req: ApiTokenCreateRequest) => post<ApiTokenCreated>("/api/tokens", req),
+      revoke: (id: string) =>
+        request<{ ok: true }>("DELETE", `/api/tokens/${encodeURIComponent(id)}`),
+    },
+
+    oauth: {
+      /** A pending MCP client sign-in, for the consent screen. */
+      request: (id: string) => get<OAuthRequest>(`/api/oauth/requests/${encodeURIComponent(id)}`),
+      /** Approve or deny it; the browser then goes to `redirectTo` (back to the client). */
+      decide: (id: string, decision: OAuthDecisionRequest) =>
+        post<{ redirectTo: string }>(`/api/oauth/requests/${encodeURIComponent(id)}`, decision),
     },
 
     settings: {
