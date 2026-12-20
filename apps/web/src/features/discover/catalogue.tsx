@@ -73,7 +73,13 @@ function SafeLink({
   );
 }
 
-const JOB_VERB = { download: "Fetching", verify: "Verifying", move: "Moving" } as const;
+const JOB_VERB = {
+  download: "Fetching",
+  verify: "Verifying",
+  move: "Moving",
+  pack: "Compacting",
+  unpack: "Unpacking",
+} as const;
 
 /**
  * Where a model stands in the safe. Renders nothing for models you don't have:
@@ -108,7 +114,9 @@ export function InSafe({ repoId, archive, job }: { repoId: string; archive?: Arc
         {paused ? (
           <span className="num text-[11px] text-muted-foreground">{job.percent}%</span>
         ) : job.type !== "download" ? (
-          <span className="text-[11.5px] text-muted-foreground">{job.type}</span>
+          <span className="text-[11.5px] text-muted-foreground">
+            {job.type === "pack" ? "compact" : job.type}
+          </span>
         ) : null}
       </div>
     );

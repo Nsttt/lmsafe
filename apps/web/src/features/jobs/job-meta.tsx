@@ -4,8 +4,10 @@ import {
   Download,
   FilePlus,
   type LucideIcon,
+  PackageOpen,
   RefreshCw,
   ShieldCheck,
+  Shrink,
   Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -14,6 +16,8 @@ import { cn } from "@/lib/utils.ts";
 export function jobKind(job: Pick<Job, "type" | "reason">): { label: string; icon: LucideIcon } {
   if (job.type === "move") return { label: "Move", icon: ArrowRightLeft };
   if (job.type === "verify") return { label: "Verify", icon: ShieldCheck };
+  if (job.type === "pack") return { label: "Compact", icon: Shrink };
+  if (job.type === "unpack") return { label: "Unpack", icon: PackageOpen };
   switch (job.reason) {
     case "update":
       return { label: "Update", icon: RefreshCw };

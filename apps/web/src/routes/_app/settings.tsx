@@ -506,6 +506,7 @@ function EngineCard({ settings }: { settings: Settings }) {
               {e.updateCheckHours > 0 ? `every ${e.updateCheckHours}h` : "disabled"}
             </span>
           </Stat>
+          <Stat label="Auto-compact">{e.autoCompact ? "after each download" : "off"}</Stat>
           <Stat label="Hub endpoint" className="col-span-2">
             <span className="num text-[13px]">{e.hfEndpoint}</span>
           </Stat>

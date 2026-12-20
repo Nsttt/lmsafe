@@ -118,9 +118,17 @@ function ArchiveDetail() {
             <Stat label="Hub head">
               <Sha sha={archive.remoteSha} className="text-[13px] text-foreground" />
             </Stat>
-            <Stat label="On disk">
+            <Stat label="Downloaded">
               <span className="num text-[13px]">
                 {formatBytes(archive.sizeBytes)} / {formatBytes(archive.totalBytes)}
+              </span>
+            </Stat>
+            <Stat label="On disk">
+              <span className="num text-[13px]">
+                {formatBytes(archive.diskBytes)}
+                {archive.nPacked > 0 && archive.sizeBytes > 0
+                  ? ` · ${Math.round(100 - (100 * archive.diskBytes) / archive.sizeBytes)}% saved`
+                  : ""}
               </span>
             </Stat>
             <Stat label="Files">

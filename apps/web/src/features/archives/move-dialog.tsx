@@ -29,7 +29,7 @@ export function MoveDialog({
   const [target, setTarget] = useState<string | undefined>(undefined);
   const others = stores.data?.filter((s) => s.id !== archive.storeId) ?? [];
   const store = others.find((s) => s.id === target);
-  const tooBig = store?.freeBytes != null && archive.sizeBytes > store.freeBytes;
+  const tooBig = store?.freeBytes != null && archive.diskBytes > store.freeBytes;
 
   const move = useAction(() => api.archives.move(archive.repoId, target ?? ""), {
     success: `Moving ${archive.repoId} to ${store?.name ?? "store"}`,
@@ -44,7 +44,7 @@ export function MoveDialog({
         <DialogHeader>
           <DialogTitle>Move to another store</DialogTitle>
           <DialogDescription>
-            {formatBytes(archive.sizeBytes)} currently in{" "}
+            {formatBytes(archive.diskBytes)} currently in{" "}
             <span className="font-medium text-foreground">{archive.storeName ?? "its store"}</span>.
             The copy is resumable and the source is removed once it completes.
           </DialogDescription>
