@@ -1,0 +1,72 @@
+---
+import { getCollection, render } from "astro:content";
+import type { InferGetStaticPropsType } from "astro";
+import Site from "../../layouts/Site.astro";
+import "../../styles/docs.css";
+
+export async function getStaticPaths() {
+  const docs = (await getCollection("docs")).sort((a, b) => a.data.order - b.data.order);
+  const links = docs.map(({ id, data }) => ({
+    ...data,
+    href: id === "install" ? "/docs/" : `/docs/${id}/`,
+  }));
+  return docs.map((entry, index) => ({
+    params: { slug: entry.id === "install" ? undefined : entry.id },
+    props: { entry, index, links },
+  }));
+}
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
+const { entry, index, links } = Astro.props;
+const { title, description } = entry.data;
+const sections = Object.groupBy(links, (link) => link.section);
+const { Content, headings } = await render(entry);
+const previous = links[index - 1];
+const next = links[index + 1];
+---
+<Site title={`${title} | LMSafe Docs`} description={description}>
+  <div class="wrap manual">
+    <nav class="chapters" aria-label="Documentation">
+      <details open>
+        <summary>Documentation</summary>
+        {Object.entries(sections).map(([section, pages]) => (
+          <section>
+            <h2>{section}</h2>
+            {pages?.map(({ href, title }) => (
+              <a href={href} aria-current={links[index].href === href ? 'page' : undefined}>{title}</a>
+            ))}
+          </section>
+        ))}
+      </details>
+    </nav>
+
+    <main id="main">
+      <article class="guide">
+        <h1>{title}</h1>
+        <p class="lede">{description}</p>
+        <Content />
+      </article>
+      <nav class="pager" aria-label="Adjacent pages">
+        {previous && <a rel="prev" href={previous.href}><span>Previous</span>{previous.title}</a>}
+        {next && <a rel="next" href={next.href}><span>Next</span>{next.title}</a>}
+      </nav>
+    </main>
+
+    <nav class="outline" aria-label="On this page">
+      <h2>On this page</h2>
+      {headings.filter(({ depth }) => depth === 2).map(({ slug, text }) => (
+        <a href={`#${slug}`}>{text}</a>
+      ))}
+    </nav>
+  </div>
+
+  <script>
+    const menu = document.querySelector<HTMLDetailsElement>('.chapters details');
+    const desktop = matchMedia('(min-width: 800px)');
+    function syncMenu() {
+      if (menu) menu.open = desktop.matches;
+    }
+    syncMenu();
+    desktop.addEventListener('change', syncMenu);
+  </script>
+</Site>

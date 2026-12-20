@@ -1,0 +1,6 @@
+.astro/
+.cloudflare/
+.wrangler/
+/public/og.png
+/src/assets/screens/jobs-queue.webp
+/src/assets/screens/phone-top.webp

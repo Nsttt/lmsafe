@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "turbo run dev --filter=@lmsafe/server --filter=@lmsafe/web",
+    "dev:site": "pnpm --filter @lmsafe/site dev",
     "dev:ext": "turbo run dev --filter=@lmsafe/extension",
     "build": "turbo run build",
     "start": "pnpm --filter @lmsafe/server start",

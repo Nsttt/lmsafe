@@ -77,6 +77,9 @@ files: point a fresh install at a store, press _Rescan_, and the catalog is rebu
 
 ## Run it
 
+The [LMSafe documentation](https://lmsafe.nstlopez.com/docs/) walks through installation,
+your first archive and adding a NAS share.
+
 ### Docker Compose (recommended)
 
 ```bash
@@ -287,6 +290,7 @@ managed in the web app only, so a connected app can't lock you out or let other 
 
 ```
 apps/
+  site/       Public website and docs                  (Astro, static HTML)
   server/     Fastify API, job engine, Hub client       (Node 26, TypeScript)
   web/        React SPA                                 (Vite 8, TanStack Router/Query, Tailwind 4)
 packages/
@@ -322,6 +326,9 @@ app takes a signed-in session and the CSRF header; redirect addresses must be re
 error.
 
 ## Development
+
+Run `pnpm dev:site` to work on the [public site](apps/site/README.md) independently.
+The regular `pnpm dev` command starts the server and web app.
 
 ```bash
 pnpm install
