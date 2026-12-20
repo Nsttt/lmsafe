@@ -151,6 +151,10 @@ export function createApiClient(options: ClientOptions = {}) {
         post<{ job: Job }>("/api/archives/repair", { repoId, paths }),
       move: (repoId: string, storeId: string) =>
         post<{ job: Job }>("/api/archives/move", { repoId, storeId }),
+      /** Compact the archive's large files (lossless). */
+      pack: (repoId: string) => post<{ job: Job }>("/api/archives/pack", { repoId }),
+      /** Restore packed files to plain files. */
+      unpack: (repoId: string) => post<{ job: Job }>("/api/archives/unpack", { repoId }),
       addFiles: (repoId: string, paths: string[]) =>
         post<{ job: Job }>("/api/archives/files", { repoId, paths }),
       removeFiles: (repoId: string, paths: string[]) =>

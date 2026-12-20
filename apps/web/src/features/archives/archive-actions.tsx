@@ -1,11 +1,13 @@
-import type { Archive } from "@lmsafe/shared";
+import { type Archive, formatBytes } from "@lmsafe/shared";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightLeft,
   Ellipsis,
   FolderOpen,
+  PackageOpen,
   RefreshCw,
   ShieldCheck,
+  Shrink,
   Trash,
   Wrench,
 } from "lucide-react";
@@ -25,7 +27,7 @@ import { qk } from "@/lib/queries.ts";
 import { MoveDialog } from "./move-dialog.tsx";
 import { UpdateDialog } from "./update-dialog.tsx";
 
-type Dialog = "update" | "move" | "delete" | null;
+type Dialog = "update" | "move" | "delete" | "pack" | "unpack" | null;
 
 /** Hooks for every per-archive operation, shared by the menu and the detail page. */
 export function useArchiveOps(archive: Archive) {
@@ -44,7 +46,17 @@ export function useArchiveOps(archive: Archive) {
     failure: "Couldn't start repair",
     invalidate: [qk.archives],
   });
-  return { check, verify, repair };
+  const pack = useAction(() => api.archives.pack(id), {
+    success: "Compacting queued",
+    failure: "Couldn't start compacting",
+    invalidate: [qk.archives],
+  });
+  const unpack = useAction(() => api.archives.unpack(id), {
+    success: "Unpacking queued",
+    failure: "Couldn't start unpacking",
+    invalidate: [qk.archives],
+  });
+  return { check, verify, repair, pack, unpack };
 }
 
 export function ArchiveMenu({
@@ -56,7 +68,7 @@ export function ArchiveMenu({
 }) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const navigate = useNavigate();
-  const { check, verify, repair } = useArchiveOps(archive);
+  const { check, verify, repair, pack, unpack } = useArchiveOps(archive);
   const remove = useAction(() => api.archives.remove(archive.repoId), {
     success: `Deleted ${archive.repoId}`,
     failure: "Couldn't delete",
@@ -104,6 +116,17 @@ export function ArchiveMenu({
             <ArrowRightLeft />
             Move to store…
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setDialog("pack")}>
+            <Shrink />
+            Compact…
+          </DropdownMenuItem>
+          {archive.nPacked > 0 ? (
+            <DropdownMenuItem onSelect={() => setDialog("unpack")}>
+              <PackageOpen />
+              Unpack…
+            </DropdownMenuItem>
+          ) : null}
           {showManage ? (
             <DropdownMenuItem asChild>
               <Link to="/archives/$" params={{ _splat: archive.repoId }}>
@@ -124,6 +147,24 @@ export function ArchiveMenu({
         <UpdateDialog repoId={archive.repoId} open onOpenChange={close} />
       ) : null}
       {dialog === "move" ? <MoveDialog archive={archive} open onOpenChange={close} /> : null}
+      <ConfirmDialog
+        open={dialog === "pack"}
+        onOpenChange={close}
+        title={`Compact ${archive.repoId}?`}
+        description="Large files are packed without losing a byte: weights are compressed, and tensors that several files share are stored once. Packed files stay in the archive and verify as before, but they are no longer plain files on disk until you unpack them."
+        confirmLabel="Compact"
+        loading={pack.isPending}
+        onConfirm={() => pack.mutate(undefined, { onSettled: () => setDialog(null) })}
+      />
+      <ConfirmDialog
+        open={dialog === "unpack"}
+        onOpenChange={close}
+        title={`Unpack ${archive.repoId}?`}
+        description={`Its ${archive.nPacked} packed file${archive.nPacked === 1 ? " is" : "s are"} restored to the original files, checked against their hashes. The archive grows from ${formatBytes(archive.diskBytes)} back to ${formatBytes(archive.sizeBytes)}.`}
+        confirmLabel="Unpack"
+        loading={unpack.isPending}
+        onConfirm={() => unpack.mutate(undefined, { onSettled: () => setDialog(null) })}
+      />
       <ConfirmDialog
         open={dialog === "delete"}
         onOpenChange={close}

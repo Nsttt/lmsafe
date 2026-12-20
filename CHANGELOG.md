@@ -14,6 +14,23 @@ Release Please collects notable changes from Conventional Commits. Versions foll
 - **Settings → MCP access** lists every connected app and token with who approved it and when it
   was last used, revokes them, and creates tokens (shown once) for scripts that can't sign in.
 
+### [Compacting archives](https://github.com/Nsttt/lmsafe#compacting-archives)
+
+- **Compact** an archive to save disk space without losing a byte. Large files are packed in
+  place: float weights are compressed by splitting them into byte planes (about 29% smaller
+  for BF16, 15% for FP16 and FP32), and tensors that several files share are stored once, which
+  is around half of a GGUF repo kept in several quantizations. **Unpack** restores the original
+  files. A file's original is only removed after its packed copy has been read back to the same
+  SHA-256, and verification, repair, updates and moves all work on packed archives.
+  `LMSAFE_AUTO_COMPACT=true` compacts each archive after it downloads. The format is documented
+  in `docs/packed-format.md`, with a standalone restore script.
+- The file picker groups a repo's weights by format (Safetensors, PyTorch, TensorFlow, Flax,
+  GGUF, ONNX, …) with one toggle each. When you choose what to download, it points out files
+  that look like the same weights in another framework's format (matched by name and size) so
+  they can be skipped.
+- Archives report what they take on disk as well as what they hold; stores and the summary
+  count the on-disk size.
+
 ## [0.2.0] - 2026-12-20
 
 ### Changed

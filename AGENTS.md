@@ -27,6 +27,12 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 - **Downloads:** never send the Hub token to non-Hub origins; never place partial data at a final
   path (stage in `.lmsafe/parts`, rename when complete). `.lmsafe.json` is the source of truth; the
   `archives` table is a cache rebuilt by store import.
+- **Packed files:** a compacted archive keeps large files under `.lmsafe/packed` and
+  `.lmsafe/objects` (`apps/server/src/pack/`, format in `docs/packed-format.md`). Anything that
+  asks whether a file is there or reads its bytes must go through `isFilePresent` /
+  `readPacked`, never `stat` the model path. Never remove an original before its packed copy
+  has decoded to the same sha256 and `.lmsafe.json` records it as packed. The format is
+  append-only: readers must keep reading every version ever written.
 - **Filesystems:** stores and the database may sit on NFS/SMB/FUSE. Renames into place follow an
   fsync (`atomicWrite`, `syncDir`); store probes go through `withTimeout` (a dead hard mount blocks
   forever); filesystem errors reach users via `describeError`. Never assume WAL: `db/index.ts` picks

@@ -1,6 +1,6 @@
 /**
  * Archive operations behind the API: archiving, file selection, updates,
- * verification/repair, moves, deletion and store import.
+ * verification/repair, packing, moves, deletion and store import.
  */
 import { rm } from "node:fs/promises";
 import type {
@@ -31,6 +31,7 @@ import {
   isFileDone,
   isFilePresent,
   modelDir,
+  packedPath,
   partPath,
   readMeta,
   totalSize,
@@ -40,6 +41,7 @@ import { pruneEmptyDirs, walkFiles } from "../fs/util.ts";
 import type { HubClient, RepoInfo } from "../hub/client.ts";
 import type { Job } from "../jobs/job.ts";
 import type { JobManager } from "../jobs/manager.ts";
+import { isUnpackable, packCandidates, sweepPacked } from "../pack/store.ts";
 import { allArchives, findArchive, syncArchiveRow, toApiArchive } from "./archive-rows.ts";
 import { AppError } from "./errors.ts";
 import type { StoreRecord, StoreService } from "./stores.ts";
@@ -51,6 +53,8 @@ export interface ArchiveServiceDeps {
   manager: () => JobManager;
   events: Events;
   log: Log;
+  /** Compact an archive once it has been downloaded and verified. */
+  autoCompact?: boolean;
 }
 
 const unique = (xs: Iterable<string>) => [...new Set(xs)];
@@ -58,6 +62,7 @@ const unique = (xs: Iterable<string>) => [...new Set(xs)];
 export class ArchiveService {
   readonly #d: ArchiveServiceDeps;
   #checkingAll = false;
+  readonly #queues = new Map<string, Promise<unknown>>();
 
   constructor(deps: ArchiveServiceDeps) {
     this.#d = deps;
@@ -99,6 +104,45 @@ export class ArchiveService {
 
   #activeDownload(repoId: string): Job | undefined {
     return this.#m.activeFor(repoId, "download")[0];
+  }
+
+  /**
+   * Run `fn` once every earlier operation on this archive has finished. Each
+   * operation checks which jobs are active, reads `.lmsafe.json`, changes it and
+   * maybe queues a job, with awaits in between: run two at once and the second
+   * acts on what the first is about to overwrite (a removal sweeping away the
+   * container a compaction has just written, say).
+   */
+  async #serial<T>(repoId: string, fn: () => Promise<T>): Promise<T> {
+    const before = this.#queues.get(repoId) ?? Promise.resolve();
+    const run = before.then(fn, fn);
+    const tail = run.catch(() => {});
+    this.#queues.set(repoId, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.#queues.get(repoId) === tail) this.#queues.delete(repoId);
+    }
+  }
+
+  /** Packing rewrites how files are stored, so nothing else may touch the archive meanwhile. */
+  #assertNotPacking(repoId: string): void {
+    const busy = this.#m.activeFor(repoId).find((j) => j.type === "pack" || j.type === "unpack");
+    if (busy) {
+      throw new AppError(
+        409,
+        `This archive is being ${busy.type === "pack" ? "compacted" : "unpacked"}; ` +
+          "wait for that to finish or cancel it first",
+      );
+    }
+  }
+
+  /** Remove a file's bytes from the archive, however it is stored. */
+  async #removeStored(dir: string, rel: string): Promise<void> {
+    const abs = filePath(dir, rel);
+    await rm(abs, { force: true });
+    await rm(packedPath(dir, rel), { force: true });
+    await pruneEmptyDirs(abs, dir);
   }
 
   // ------------------------------------------------------------------ reads
@@ -144,20 +188,23 @@ export class ArchiveService {
       rec = findArchive(this.#d.db, info.id);
       meta = rec ? await readMeta(rec.path) : null;
     }
-    const selected = new Set(meta?.files.map((f) => f.path) ?? []);
+    const held = new Map(meta?.files.map((f) => [f.path, f]));
     const dl = this.#activeDownload(info.id);
-    const downloading = dl && dl.status !== "paused" ? selected : new Set<string>();
+    const downloading = dl && dl.status !== "paused";
     const files = await Promise.all(
-      info.files.map(async (f) => ({
-        path: f.path,
-        size: f.size,
-        lfs: f.lfs,
-        downloaded: Boolean(
-          rec && meta && selected.has(f.path) && (await isFileDone(rec.path, meta, f)),
-        ),
-        downloading: downloading.has(f.path),
-        selected: selected.has(f.path),
-      })),
+      info.files.map(async (f) => {
+        const mine = held.get(f.path);
+        const downloaded = Boolean(rec && meta && mine && (await isFileDone(rec.path, meta, mine)));
+        return {
+          path: f.path,
+          size: f.size,
+          lfs: f.lfs,
+          downloaded,
+          downloading: Boolean(downloading && mine),
+          selected: Boolean(mine),
+          packed: downloaded && mine?.packed != null,
+        };
+      }),
     );
     for (const f of files) if (f.downloaded) f.downloading = false;
     return {
@@ -175,11 +222,17 @@ export class ArchiveService {
 
   async archive(req: ArchiveRequest): Promise<Job> {
     const revision = req.revision ?? "main";
-    let info = await this.#d.hub.repoInfo(req.repoId, revision);
+    const info = await this.#d.hub.repoInfo(req.repoId, revision);
+    return this.#serial(info.id, () => this.#archive(req, revision, info));
+  }
+
+  async #archive(req: ArchiveRequest, revision: string, latest: RepoInfo): Promise<Job> {
+    let info = latest;
     const repoId = info.id;
 
     const active = this.#activeDownload(repoId);
     if (active) return active;
+    this.#assertNotPacking(repoId);
 
     const existing = findArchive(this.#d.db, repoId);
     let store: StoreRecord;
@@ -247,20 +300,28 @@ export class ArchiveService {
     return this.archive({ repoId: rec.repoId, files: paths });
   }
 
-  async removeFiles(repoId: string, paths: string[]): Promise<Archive> {
+  removeFiles(repoId: string, paths: string[]): Promise<Archive> {
+    return this.#serial(repoId, () => this.#removeFiles(repoId, paths));
+  }
+
+  async #removeFiles(repoId: string, paths: string[]): Promise<Archive> {
     const rec = this.#require(repoId);
     const dl = this.#activeDownload(rec.repoId);
     if (dl && dl.status !== "paused") {
       throw new AppError(409, "Pause or cancel the running download before removing files");
     }
+    this.#assertNotPacking(rec.repoId);
     const meta = await this.#requireMeta(rec.path);
-    const drop = new Set(paths);
+    for (const rel of paths) filePath(rec.path, rel); // refuse unsafe paths before touching anything
+    // Only files the archive holds are touched. A path it does not hold may still
+    // name one it does on a case-insensitive store, and must not take that with it.
+    const selected = new Set(meta.files.map((f) => f.path));
+    const drop = new Set(paths.filter((p) => selected.has(p)));
+    const hadPacked = meta.files.some((f) => f.packed != null);
     for (const rel of drop) {
-      const abs = filePath(rec.path, rel);
-      await rm(abs, { force: true });
       await rm(partPath(rec.path, rel), { force: true });
       await rm(`${partPath(rec.path, rel)}.json`, { force: true });
-      await pruneEmptyDirs(abs, rec.path);
+      await this.#removeStored(rec.path, rel);
       deleteFileHash.runSync(this.#d.db, { repoId: rec.repoId, path: rel });
     }
     meta.files = meta.files.filter((f) => !drop.has(f.path));
@@ -268,6 +329,12 @@ export class ArchiveService {
     meta.fullSnapshot = false;
     meta.updatedAt = nowIso();
     await writeMeta(rec.path, meta);
+    if (hadPacked) {
+      // Shared objects that only the removed files used go with them: recorded
+      // first, swept second, so the sweep never runs ahead of `.lmsafe.json`.
+      meta.objectBytes = await sweepPacked(rec.path, meta);
+      await writeMeta(rec.path, meta);
+    }
     await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
     const bad = rec.badFiles.filter((p) => !drop.has(p));
     setVerification.runSync(this.#d.db, {
@@ -284,6 +351,8 @@ export class ArchiveService {
     return this.get(rec.repoId);
   }
 
+  // Not queued behind the archive's other operations: it waits for running jobs
+  // to stop, and a job that is finishing may itself be waiting in that queue.
   async remove(repoId: string): Promise<void> {
     const rec = this.#require(repoId);
     await this.#m.cancelAllFor(rec.repoId);
@@ -352,7 +421,7 @@ export class ArchiveService {
       let status: UpdateDiff["files"][number]["status"];
       if (!l) status = "new";
       else if (l.rhash !== r.rhash || l.size !== r.size) status = "changed";
-      else status = (await isFilePresent(dir, r.path, r.size)) ? "unchanged" : "missing";
+      else status = (await isFilePresent(dir, l)) ? "unchanged" : "missing";
       files.push({ path: r.path, size: r.size, status });
     }
     for (const l of meta.files) {
@@ -371,7 +440,11 @@ export class ArchiveService {
    * Move the archive to the latest revision. Changed files are refetched into
    * staging and swapped in atomically, so the old copy stays usable until then.
    */
-  async update(repoId: string, mode: "changed" | "all"): Promise<Job> {
+  update(repoId: string, mode: "changed" | "all"): Promise<Job> {
+    return this.#serial(repoId, () => this.#update(repoId, mode));
+  }
+
+  async #update(repoId: string, mode: "changed" | "all"): Promise<Job> {
     const rec = this.#require(repoId);
     if (this.#activeDownload(rec.repoId)) {
       throw new AppError(
@@ -379,6 +452,7 @@ export class ArchiveService {
         "A download for this model is already queued; finish or cancel it first",
       );
     }
+    this.#assertNotPacking(rec.repoId);
     const prev = await this.#requireMeta(rec.path);
     const info = await this.#d.hub.repoInfo(rec.repoId, rec.revision);
     const remotePaths = new Set(info.files.map((f) => f.path));
@@ -397,9 +471,7 @@ export class ArchiveService {
     // Files gone upstream are no longer part of the snapshot.
     for (const old of prev.files) {
       if (remotePaths.has(old.path)) continue;
-      const abs = filePath(rec.path, old.path);
-      await rm(abs, { force: true });
-      await pruneEmptyDirs(abs, rec.path);
+      await this.#removeStored(rec.path, old.path);
       deleteFileHash.runSync(this.#d.db, { repoId: rec.repoId, path: old.path });
     }
 
@@ -420,6 +492,7 @@ export class ArchiveService {
     const rec = this.#require(repoId);
     const existing = this.#m.activeFor(rec.repoId, "verify")[0];
     if (existing) return existing;
+    this.#assertNotPacking(rec.repoId);
     return this.#m.enqueue({
       type: "verify",
       repoId: rec.repoId,
@@ -432,8 +505,13 @@ export class ArchiveService {
   }
 
   /** Re-download `paths` (default: the files that failed verification). */
-  async repair(repoId: string, paths?: string[], opts: { auto: boolean } = { auto: false }) {
+  repair(repoId: string, paths?: string[], opts: { auto: boolean } = { auto: false }) {
+    return this.#serial(repoId, () => this.#repair(repoId, paths, opts));
+  }
+
+  async #repair(repoId: string, paths: string[] | undefined, opts: { auto: boolean }) {
     const rec = this.#require(repoId);
+    this.#assertNotPacking(rec.repoId);
     const meta = await this.#requireMeta(rec.path);
     const selected = new Set(meta.files.map((f) => f.path));
     const targets = (paths ?? rec.badFiles).filter((p) => selected.has(p));
@@ -458,9 +536,90 @@ export class ArchiveService {
     return this.#startDownload(this.#d.stores.require(rec.storeId), rec.path, meta, "repair");
   }
 
+  // ------------------------------------------------------------------- pack
+
+  /** Packing and unpacking need the archive to themselves. */
+  #assertIdle(repoId: string, verb: string): void {
+    const busy = this.#m.activeFor(repoId)[0];
+    if (!busy) return;
+    const what = busy.type === "pack" ? "compact" : busy.type;
+    throw new AppError(
+      409,
+      `Wait for the ${busy.status} ${what} job to finish, or cancel it, before ${verb} this archive`,
+    );
+  }
+
+  /**
+   * Compact the archive: pack every large file that isn't packed yet. Lossless;
+   * packed files are restored byte for byte by `unpack`.
+   */
+  pack(repoId: string): Promise<Job> {
+    return this.#serial(repoId, () => this.#pack(repoId));
+  }
+
+  async #pack(repoId: string): Promise<Job> {
+    const rec = this.#require(repoId);
+    const running = this.#m.activeFor(rec.repoId, "pack")[0];
+    if (running) return running;
+    this.#assertIdle(rec.repoId, "compacting");
+    const meta = await this.#requireMeta(rec.path);
+    const todo: ArchiveMeta["files"] = [];
+    for (const { file } of packCandidates(meta.files)) {
+      if (await isFileDone(rec.path, meta, file)) todo.push(file);
+    }
+    if (todo.length === 0) throw new AppError(400, "Nothing to compact in this archive");
+    const store = this.#d.stores.require(rec.storeId);
+    await this.#d.stores.assertWritable(store);
+    // The packed copy of a file is written before its original goes.
+    await this.#ensureSpace(store, Math.max(...todo.map((f) => f.size)));
+    return this.#m.enqueue({
+      type: "pack",
+      repoId: rec.repoId,
+      revision: rec.revision,
+      sha: rec.sha,
+      storeId: rec.storeId,
+      totalBytes: todo.reduce((n, f) => n + f.size, 0),
+    });
+  }
+
+  /** Restore the archive's packed files to plain files. */
+  unpack(repoId: string): Promise<Job> {
+    return this.#serial(repoId, () => this.#unpack(repoId));
+  }
+
+  async #unpack(repoId: string): Promise<Job> {
+    const rec = this.#require(repoId);
+    const running = this.#m.activeFor(rec.repoId, "unpack")[0];
+    if (running) return running;
+    this.#assertIdle(rec.repoId, "unpacking");
+    const meta = await this.#requireMeta(rec.path);
+    const packed = meta.files.filter((f) => isUnpackable(meta, f));
+    if (packed.length === 0) throw new AppError(400, "Nothing is packed in this archive");
+    const store = this.#d.stores.require(rec.storeId);
+    await this.#d.stores.assertWritable(store);
+    // Every file is restored beside its packed copy, and shared objects are only
+    // freed once all the files using them are back: allow for the growth plus one file.
+    const raw = packed.reduce((n, f) => n + f.size, 0);
+    const held = packed.reduce((n, f) => n + (f.packed ?? 0), 0) + meta.objectBytes;
+    const largest = Math.max(...packed.map((f) => f.size));
+    await this.#ensureSpace(store, Math.max(0, raw - held) + largest);
+    return this.#m.enqueue({
+      type: "unpack",
+      repoId: rec.repoId,
+      revision: rec.revision,
+      sha: rec.sha,
+      storeId: rec.storeId,
+      totalBytes: raw,
+    });
+  }
+
   // ------------------------------------------------------------------- move
 
-  async move(repoId: string, storeId: string): Promise<Job> {
+  move(repoId: string, storeId: string): Promise<Job> {
+    return this.#serial(repoId, () => this.#move(repoId, storeId));
+  }
+
+  async #move(repoId: string, storeId: string): Promise<Job> {
     const rec = this.#require(repoId);
     if (rec.storeId === storeId) throw new AppError(409, "The model is already in that store");
     for (const j of this.#m.activeFor(rec.repoId)) {
@@ -499,18 +658,25 @@ export class ArchiveService {
     let job: Job;
     if (old.type === "move") job = await this.move(old.repoId, old.storeId ?? "");
     else if (old.type === "verify") job = this.verify(old.repoId, false);
+    else if (old.type === "pack") job = await this.pack(old.repoId);
+    else if (old.type === "unpack") job = await this.unpack(old.repoId);
     else {
       const rec = findArchive(this.#d.db, old.repoId);
       const meta = rec ? await readMeta(rec.path) : null;
       if (rec && meta) {
-        job =
-          this.#activeDownload(rec.repoId) ??
-          (await this.#startDownload(
-            this.#d.stores.require(rec.storeId),
-            rec.path,
-            meta,
-            old.reason ?? "archive",
-          ));
+        job = await this.#serial(rec.repoId, async () => {
+          this.#assertNotPacking(rec.repoId);
+          const current = await this.#requireMeta(rec.path);
+          return (
+            this.#activeDownload(rec.repoId) ??
+            this.#startDownload(
+              this.#d.stores.require(rec.storeId),
+              rec.path,
+              current,
+              old.reason ?? "archive",
+            )
+          );
+        });
       } else {
         job = await this.archive({
           repoId: old.repoId,
@@ -525,6 +691,12 @@ export class ArchiveService {
 
   /** Change which files a paused download will fetch. */
   async setJobFiles(jobId: string, files: string[]): Promise<Job> {
+    const found = this.#m.get(jobId);
+    if (!found) throw new AppError(409, "Only a paused download's files can be edited");
+    return this.#serial(found.repoId, () => this.#setJobFiles(jobId, files));
+  }
+
+  async #setJobFiles(jobId: string, files: string[]): Promise<Job> {
     const job = this.#m.get(jobId);
     if (job?.type !== "download" || job.status !== "paused") {
       throw new AppError(409, "Only a paused download's files can be edited");
@@ -535,7 +707,12 @@ export class ArchiveService {
     const info = await this.#d.hub.repoInfo(job.repoId, prev?.sha ?? job.sha ?? job.revision);
     const known = new Set(info.files.map((f) => f.path));
     if (files.some((p) => !known.has(p))) throw new AppError(400, "Unknown file in selection");
-    const meta = buildMeta(info, prev?.revision ?? job.revision, files, prev);
+    // This only chooses what the download fetches. A file that is already packed
+    // stays on record whatever the selection says: dropping it would leave its
+    // only copy for the next sweep to reclaim.
+    const held = prev?.files.filter((f) => f.packed != null && known.has(f.path)) ?? [];
+    const selection = unique([...files, ...held.map((f) => f.path)]);
+    const meta = buildMeta(info, prev?.revision ?? job.revision, selection, prev);
     const state = await dirState(dir, meta);
     await this.#ensureSpace(store, Math.max(0, state.totalBytes - state.downloadedBytes), job.id);
     await writeMeta(dir, meta);
@@ -545,10 +722,21 @@ export class ArchiveService {
     return job;
   }
 
-  /** After a download completes, verify it (auto-repairing bad files once). */
+  /**
+   * After a download completes, verify it (auto-repairing bad files once); with
+   * auto-compact on, a download that verified clean is then compacted.
+   */
   async onJobDone(job: Job): Promise<void> {
-    if (job.type === "download" && findArchive(this.#d.db, job.repoId)) {
+    const rec = findArchive(this.#d.db, job.repoId);
+    if (!rec) return;
+    if (job.type === "download") {
       this.verify(job.repoId, true);
+    } else if (job.type === "verify" && job.autoRepair && this.#d.autoCompact && rec.complete) {
+      try {
+        await this.pack(job.repoId);
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err; // nothing to compact, or the archive is busy
+      }
     }
   }
 

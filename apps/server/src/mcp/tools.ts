@@ -519,6 +519,30 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
   );
 
   server.registerTool(
+    "compact_archive",
+    {
+      title: "Compact an archive",
+      description:
+        "Pack an archive's large files to save disk space, losslessly: weights are compressed and tensors shared between files are stored once. Packed files stay in the archive and verify as before, but are not plain files on disk until unpack_archive restores them, so do not compact an archive another tool reads in place. Returns the pack job; compare diskBytes with sizeBytes in list_archives afterwards.",
+      inputSchema: z.object({ repoId }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    run(async ({ repoId: id }: { repoId: string }) => job(await archives.pack(id))),
+  );
+
+  server.registerTool(
+    "unpack_archive",
+    {
+      title: "Unpack an archive",
+      description:
+        "Restore an archive's packed files to the original plain files, byte for byte (checked against their hashes). Needs free space for the difference between diskBytes and sizeBytes. Returns the unpack job.",
+      inputSchema: z.object({ repoId }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    run(async ({ repoId: id }: { repoId: string }) => job(await archives.unpack(id))),
+  );
+
+  server.registerTool(
     "add_files",
     {
       title: "Add files to an archive",

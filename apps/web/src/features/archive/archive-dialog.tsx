@@ -140,7 +140,7 @@ export function ArchiveDialog({
                 </p>
               ) : null}
             </div>
-            <FilePicker files={list} selected={selected} onChange={setSelected} />
+            <FilePicker files={list} selected={selected} onChange={setSelected} skipDuplicates />
           </div>
         )}
 

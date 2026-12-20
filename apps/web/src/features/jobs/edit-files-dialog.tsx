@@ -1,4 +1,4 @@
-import { formatBytes, type Job } from "@lmsafe/shared";
+import { type FileEntry, formatBytes, type Job } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ErrorState } from "@/components/page.tsx";
@@ -16,6 +16,8 @@ import { api, errorMessage } from "@/lib/api.ts";
 import { useAction } from "@/lib/mutations.ts";
 import { filesQuery, qk } from "@/lib/queries.ts";
 import { FilePicker, selectionBytes } from "../archive/file-picker.tsx";
+
+const lockDownloaded = (f: FileEntry) => (f.downloaded ? "downloaded" : null);
 
 /** Change which files a paused download will fetch when resumed. */
 export function EditFilesDialog({
@@ -67,7 +69,8 @@ export function EditFilesDialog({
             files={list}
             selected={selected}
             onChange={setSelected}
-            lockReason={(f) => (f.downloaded ? "downloaded" : null)}
+            lockReason={lockDownloaded}
+            skipDuplicates
           />
         )}
         <DialogFooter className="items-center sm:justify-between">

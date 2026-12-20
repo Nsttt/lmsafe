@@ -527,6 +527,12 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     const { repoId, storeId } = parse(MoveRequest, req.body);
     return jobResult(await archives.move(repoId, storeId));
   });
+  app.post("/api/archives/pack", async (req) =>
+    jobResult(await archives.pack(parse(RepoRequest, req.body).repoId)),
+  );
+  app.post("/api/archives/unpack", async (req) =>
+    jobResult(await archives.unpack(parse(RepoRequest, req.body).repoId)),
+  );
   app.post("/api/archives/files", async (req) => {
     const { repoId, paths } = parse(FilesChangeRequest, req.body);
     return jobResult(await archives.addFiles(repoId, paths));

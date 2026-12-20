@@ -1,6 +1,6 @@
 import { type Archive, type FileEntry, formatBytes } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Trash } from "lucide-react";
+import { Download, Package, Trash } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ErrorState } from "@/components/page.tsx";
 import { ConfirmDialog } from "@/components/ui/alert-dialog.tsx";
@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card.tsx";
-import { Skeleton } from "@/components/ui/misc.tsx";
+import { Skeleton, Tooltip } from "@/components/ui/misc.tsx";
 import { FilterChips } from "@/components/ui/tabs.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { useAction } from "@/lib/mutations.ts";
@@ -21,6 +21,8 @@ import { filesQuery, qk } from "@/lib/queries.ts";
 import { FilePicker } from "../archive/file-picker.tsx";
 
 type View = "all" | "disk" | "missing";
+
+const lockInFlight = (f: FileEntry) => (f.downloading ? "downloading" : null);
 
 /** Per-file view of an archive: fetch missing files or remove downloaded ones. */
 export function ManageFiles({ archive }: { archive: Archive }) {
@@ -78,7 +80,13 @@ export function ManageFiles({ archive }: { archive: Archive }) {
   const tag = (f: FileEntry) => (
     <>
       {bad.has(f.path) ? <Badge tone="danger">failed hash</Badge> : null}
-      {f.downloaded ? (
+      {f.packed ? (
+        <Tooltip content="Stored packed to save space. Unpack the archive to get the plain file back.">
+          <Badge tone="success">
+            <Package /> packed
+          </Badge>
+        </Tooltip>
+      ) : f.downloaded ? (
         <Badge tone="success">on disk</Badge>
       ) : f.selected ? (
         <Badge tone="warning">missing</Badge>
@@ -126,7 +134,7 @@ export function ManageFiles({ archive }: { archive: Archive }) {
             files={visible}
             selected={selected}
             onChange={setSelected}
-            lockReason={(f) => (f.downloading ? "downloading" : null)}
+            lockReason={lockInFlight}
             tag={tag}
           />
         )}

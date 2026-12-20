@@ -49,6 +49,23 @@ export async function syncDir(dir: string): Promise<void> {
   }
 }
 
+/**
+ * fsync `from` and every directory above it up to and including `root`. A
+ * directory made on the way to a new file is itself a new entry in its parent,
+ * and it has to survive a crash as surely as the file does.
+ */
+export async function syncUpTo(
+  from: string,
+  root: string,
+  done: Set<string> = new Set(),
+): Promise<void> {
+  for (let d = from; d.startsWith(root) && !done.has(d); d = dirname(d)) {
+    await syncDir(d);
+    done.add(d);
+    if (d === root) break;
+  }
+}
+
 /** Marker a `withTimeout` call resolves to when the operation didn't finish in time. */
 export const TIMED_OUT: unique symbol = Symbol("timed out");
 

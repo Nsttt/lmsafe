@@ -39,6 +39,14 @@ one GGUF quantization out of twenty). Archives live in _stores_, which are direc
 any disk you mount. A store shows its free space, and a download that wouldn't fit is refused
 up front, counting everything already queued for that store.
 
+**Smaller archives.** Two things shrink what you keep, and neither loses a byte. When a repo
+ships the same weights several times over (`model.safetensors` beside `pytorch_model.bin`,
+`tf_model.h5` and `flax_model.msgpack`), the file picker points out what looks like a copy and
+skips it in one click; that alone is often more than half the repo. And _Compact_ packs an archive's large
+files in place: float weights are compressed (about 29% smaller for BF16, 15% for FP16 and
+FP32), and tensors that several files share are stored once, which is most of a GGUF repo
+when you keep more than one quantization. See [Compacting archives](#compacting-archives).
+
 **A download engine that survives real life.** Files download over parallel HTTP range
 requests with byte-level resume. Pause, a restart of the server, a dropped connection or a
 stalled CDN all continue from the bytes already on disk. Partial files are staged under
@@ -51,10 +59,10 @@ once. Archives are checked for upstream changes every 12 hours (configurable). A
 a per-file diff (changed, new, removed, missing) and fetches only the changed files.
 The old copy stays usable until each replacement is complete.
 
-**Jobs you can steer.** Downloads, moves between stores and verifications run as jobs: pause,
-resume, cancel, retry, reprioritise ("run now" preempts the least advanced running job),
-or edit a paused download's file selection. Hashing runs in its own lane, so it never holds up
-the next download. Progress, speed and ETA update live in the browser.
+**Jobs you can steer.** Downloads, moves between stores, verifications and compacting run as
+jobs: pause, resume, cancel, retry, reprioritise ("run now" preempts the least advanced running
+job), or edit a paused download's file selection. Hashing and compacting run in their own lane,
+so they never hold up the next download. Progress, speed and ETA update live in the browser.
 
 ![The Jobs page: a 3.2 GB download at 78% with speed and ETA, above the history of finished downloads and verifications](assets/screenshots/jobs.png)
 
@@ -71,7 +79,8 @@ for updates and follow the jobs, with the same rules as the web app. See
 [Agents and scripts (MCP)](#agents-and-scripts-mcp).
 
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
-on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
+on the Hub plus a `.lmsafe.json` describing the archive (files you chose to compact are packed
+instead, in a [documented format](docs/packed-format.md) that a short script can restore). Models live at `<store>/<owner>/<name>/`
 and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
 files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt.
 
@@ -193,6 +202,7 @@ All configuration is environment variables. `.env.example` documents every one; 
 | `LMSAFE_MAX_ACTIVE` / `LMSAFE_MAX_VERIFY`                                  | `1` / `1`                       | Concurrent transfer and verify jobs.                                                                |
 | `LMSAFE_CONNECTIONS` / `LMSAFE_CHUNK_MB`                                   | `8` / `32`                      | Parallel connections per download, and range chunk size.                                            |
 | `LMSAFE_UPDATE_CHECK_HOURS`                                                | `12`                            | Automatic update checks (`0` disables).                                                             |
+| `LMSAFE_AUTO_COMPACT`                                                      | `false`                         | Compact each archive once downloaded. See [Compacting archives](#compacting-archives).              |
 
 ## Storage: local disks, NAS shares and FUSE
 
@@ -279,12 +289,51 @@ revoked there. Clients may insist on https for sign-in outside `localhost`, so s
 | Discover              | `search_models`, `search_datasets`, `list_facets`, `get_repo`, `list_files`                                           |
 | Archives              | `list_archives`, `get_archive_status`, `archive_repo`, `add_files`, `remove_files`, `move_archive`, `delete_archive`  |
 | Updates and integrity | `check_updates`, `get_update_diff`, `apply_update`, `verify_archive`, `repair_archive`                                |
+| Disk space            | `compact_archive`, `unpack_archive`                                                                                   |
 | Jobs                  | `list_jobs`, `get_job`, `control_job` (pause, resume, run now, cancel, retry), `set_job_files`, `clear_finished_jobs` |
 | Stores                | `list_stores`, `create_store`, `rescan_store`, `set_default_store`, `remove_store`                                    |
 | Settings              | `get_summary`, `get_settings`, `set_hf_token`                                                                         |
 
 Read-only access gets only the tools that look. The admin password and MCP access itself are
 managed in the web app only, so a connected app can't lock you out or let other apps in.
+
+## Compacting archives
+
+_Compact_ (in an archive's menu) packs the archive's large files to save disk space. It is
+lossless: _Unpack_ gives back the original files, byte for byte.
+
+What it saves depends on what the files are:
+
+| Files                                            | Typical saving                                       |
+| ------------------------------------------------ | ---------------------------------------------------- |
+| BF16 weights (most current LLMs as safetensors)  | about 29%                                            |
+| FP16 and FP32 weights                            | about 15%                                            |
+| Several GGUF quantizations of one model          | around half: the variants reuse each other's tensors |
+| A single GGUF quantization                       | 2–5%                                                 |
+| Text data (JSON Lines, CSV)                      | most of it                                           |
+| Already compressed data (Parquet, images, audio) | nothing, so these are left as they are               |
+
+What to know before you use it:
+
+- **A packed file is not a plain file any more.** It leaves the archive directory and lives
+  under `.lmsafe/` until you unpack it, so tools that read the directory directly (llama.cpp,
+  Ollama, `from_pretrained`) need the archive unpacked first. Files under 8 MiB are never
+  packed: configs, tokenizers and the README stay where they are.
+- **Nothing is removed until its packed copy is proven.** Each file is packed, read back, and
+  compared against its SHA-256; only then is the original deleted. A file that already fails its
+  hash is refused. Pausing, cancelling or losing power midway leaves every file either as it was
+  or packed.
+- **Everything else keeps working.** Verification decodes packed files and checks them against
+  the Hub's hashes, a damaged one is repaired by downloading it again, updates replace what
+  changed, and moves carry the packed data along.
+- **Compacting needs room for one file**: the largest file is written packed before its original
+  goes. Unpacking needs room for the difference, plus one file.
+- **It runs in the verify lane**, so it does not compete with downloads. Expect roughly
+  100–400 MB/s on a local disk; a NAS is usually the limit.
+
+Set `LMSAFE_AUTO_COMPACT=true` to compact every archive after it has downloaded and verified.
+The on-disk format is specified in [docs/packed-format.md](docs/packed-format.md), and
+[docs/unpack.py](docs/unpack.py) restores packed files without LMSafe.
 
 ## How it works
 
@@ -303,6 +352,13 @@ without a Xet client. Each file downloads into a preallocated `.part` with a sid
 byte ranges are on disk; a pool of connections pulls chunks across the job's files. Checkpoints fsync
 the data before recording it, signed CDN URLs are cached until they expire, a connection that goes
 quiet is retried with backoff, and the auth token is never sent to CDN redirect targets.
+
+**Compacting.** A packed file is a small container listing the file as segments. Large tensors
+(found by parsing the safetensors or GGUF header) become objects named by the SHA-256 of their
+bytes, so a tensor that several files of an archive share is stored once; everything else stays
+in the container. Data is cut into 4 MiB blocks, each split into byte planes by element width
+and compressed with zstd from `node:zlib`, which is what makes float weights compressible: the
+sign and exponent bytes repeat, the mantissa bytes do not.
 
 **Database.** SQLite through Node's built-in `node:sqlite` (no native modules). Queries are plain
 `.sql` files in `apps/server/src/db/queries/`, typed by [reylo](https://reylo.dev) from the live

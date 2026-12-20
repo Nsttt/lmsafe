@@ -10,6 +10,7 @@
       "!.impeccable",
       "!**/.impeccable",
       "!**/routeTree.gen.ts",
+      "!**/reylo/.cache",
       "!**/.wxt",
       "!**/.output"
     ]

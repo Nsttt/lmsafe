@@ -36,3 +36,4 @@ The [example environment file](https://github.com/Nsttt/lmsafe/blob/main/.env.ex
 - `LMSAFE_STALL_SECS` defaults to 60 seconds without data before a retry.
 - `LMSAFE_UPDATE_CHECK_HOURS` defaults to 12 hours. Set it to `0` to disable automatic checks.
 - `LMSAFE_JOB_HISTORY_DAYS` defaults to 30 days of finished jobs.
+- `LMSAFE_AUTO_COMPACT` is off by default. Set it to `true` to [compact](/docs/compacting/) each archive once its download has verified.
