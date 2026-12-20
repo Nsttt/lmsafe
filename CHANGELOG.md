@@ -3,6 +3,21 @@
 Release Please collects notable changes from Conventional Commits. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0](https://github.com/Nsttt/lmsafe/compare/v0.2.0...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* **server:** serve an MCP endpoint with OAuth sign-in and API tokens ([ae45212](https://github.com/Nsttt/lmsafe/commit/ae4521227bdef725010d8c1612d4782eb92392f4))
+* **web:** add MCP access to Settings and a consent screen for app sign-in ([1eb18e2](https://github.com/Nsttt/lmsafe/commit/1eb18e2e31b62591d29fe27321b3574ebea55138))
+
+
+### Bug Fixes
+
+* **server:** check the OAuth resource parameter in linear time ([92b2e8a](https://github.com/Nsttt/lmsafe/commit/92b2e8a91b15e76e63c68ae3587e490157c259d0))
+* **server:** revoke an OAuth grant when a spent refresh token is reused ([eb9149c](https://github.com/Nsttt/lmsafe/commit/eb9149cc2dc55efb89cd82e54622d077120de15a))
+* **site:** enable workers.dev URLs for branch previews ([4eec01f](https://github.com/Nsttt/lmsafe/commit/4eec01f8ed2a5535235773dace8c43b7073bd4c3))
+
 ### [MCP access](https://github.com/Nsttt/lmsafe#agents-and-scripts-mcp)
 
 - An MCP endpoint at `/mcp` (Streamable HTTP) so agents can do everything the web app does:
