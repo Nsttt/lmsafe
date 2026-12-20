@@ -16,7 +16,7 @@
 import { OAuthDecisionRequest } from "@lmsafe/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { type AuthorizeParams, OAuthError, SCOPES } from "../auth/oauth.ts";
+import { type AuthorizeParams, isOurResource, OAuthError, SCOPES } from "../auth/oauth.ts";
 import type { AppContext } from "../context.ts";
 import { MCP_PATH } from "../mcp/endpoint.ts";
 import { AppError } from "../services/errors.ts";
@@ -236,7 +236,7 @@ export function registerOAuthRoutes(app: FastifyInstance, ctx: AppContext) {
       if (grantType === "authorization_code") {
         const resource = str(body.resource);
         const expected = `${publicBase(ctx, req)}${MCP_PATH}`;
-        if (resource && resource.replace(/\/+$/, "") !== expected) {
+        if (resource && !isOurResource(resource, expected)) {
           throw new OAuthError("invalid_target", `The only resource here is ${expected}`);
         }
         const code = oauth.redeem({

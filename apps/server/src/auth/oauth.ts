@@ -134,6 +134,17 @@ function redirectTarget(uri: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
+/**
+ * Whether a client's `resource` (RFC 8707) names this MCP endpoint, ignoring
+ * trailing slashes. Bounded and linear: the value comes from public requests.
+ */
+export function isOurResource(given: string, expected: string): boolean {
+  if (given.length > expected.length + 16) return false;
+  let end = given.length;
+  while (end > 0 && given.charCodeAt(end - 1) === 47 /* "/" */) end--;
+  return given.slice(0, end) === expected;
+}
+
 const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 
 function pkceMatches(verifier: string, challenge: string): boolean {
@@ -282,7 +293,7 @@ export class OAuthServer {
     if (!/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge)) {
       throw new OAuthError("invalid_request", "Malformed code_challenge");
     }
-    if (params.resource && params.resource.replace(/\/+$/, "") !== resource) {
+    if (params.resource && !isOurResource(params.resource, resource)) {
       throw new OAuthError("invalid_target", `The only resource here is ${resource}`);
     }
     const scopes = params.scope?.split(" ").filter(Boolean) ?? [];

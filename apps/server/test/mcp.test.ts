@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { isOurResource } from "../src/auth/oauth.ts";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { createHarness, type Harness, settled } from "./harness.ts";
 
@@ -541,6 +542,25 @@ describe("MCP sign-in (OAuth)", () => {
     expect(new URL(denied.body.redirectTo).searchParams.get("error")).toBe("access_denied");
     // A request is answered once.
     expect((await h.api("POST", `/api/oauth/requests/${id}`, { approve: true })).status).toBe(404);
+  });
+
+  it("checks the resource parameter in linear time", async () => {
+    // Regression: an unanchored /\/+$/ on a long run of slashes took quadratic time
+    // on the public token endpoint, stalling the event loop for everyone.
+    const reg = await register();
+    const started = Date.now();
+    const res = await token({
+      grant_type: "authorization_code",
+      client_id: reg.body.client_id as string,
+      redirect_uri: REDIRECT,
+      code: "x",
+      code_verifier: pkce().verifier,
+      resource: `${"/".repeat(200_000)}x`,
+    });
+    expect(res.body.error).toBe("invalid_target");
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(isOurResource(`${base}/mcp///`, `${base}/mcp`)).toBe(true);
+    expect(isOurResource(`${base}/mcpx`, `${base}/mcp`)).toBe(false);
   });
 
   it("refuses unsafe registrations and never redirects to an unverified address", async () => {
