@@ -27,9 +27,9 @@ text in `src/layouts/Site.astro`.
 
 Cloudflare Workers Builds connects this repository to the `lmsafe-nstlopez` Worker.
 It watches `apps/site/`, `assets/screenshots/`, and the root package manifest, pnpm
-lockfile and workspace configuration. Push a site change to a branch and open the
-Cloudflare check on the pull request to find its preview. Further pushes to that
-branch update the same preview.
+lockfile and workspace configuration. Push a site change to a branch and look for
+Cloudflare's comment on the pull request. The branch URL updates with each site
+build. The deployment URL points to one specific build.
 
 Merging a site change into `main` publishes it to [lmsafe.nstlopez.com](https://lmsafe.nstlopez.com)
 independently of the LMSafe container release. Workers Builds installs and builds
