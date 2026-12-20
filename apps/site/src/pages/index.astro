@@ -1,212 +1,41 @@
 ---
 import { getImage, Image } from "astro:assets";
-import datasets from "../../../../assets/screenshots/datasets.png";
 import discover from "../../../../assets/screenshots/discover.png";
-import modelDark from "../../../../assets/screenshots/model-dark.png";
-import phone from "../../../../assets/screenshots/phone.png";
-import jobs from "../assets/screens/jobs-queue.webp";
 import phoneTop from "../assets/screens/phone-top.webp";
 import Site from "../layouts/Site.astro";
 
-const raw = "https://raw.githubusercontent.com/Nsttt/lmsafe/main";
-const install = [`curl -fsSLO ${raw}/compose.yaml`, "touch .env", "docker compose up -d"].join(
-  "\n",
-);
-const wide = [720, 1440, 2160, 2880];
-
-// On phones the lead plate is the app's own phone layout: a desktop capture at 358px is unreadable.
-const leadSmall = await getImage({
+const mobile = await getImage({
   src: phoneTop,
   widths: [390, 780, 1170],
   sizes: "calc(100vw - 32px)",
 });
-
-// The readout mirrors the app's IN SAFE vocabulary: a state only where one exists.
-type Readout =
-  | { state: "queued"; text: string }
-  | { state: "running"; text: string; progress: number }
-  | { state: "safe"; text: string; figure: string }
-  | { state: "update"; text: string; flag: string };
-
-const steps: { title: string; body: string; readout?: Readout }[] = [
-  {
-    title: "Find it",
-    body: "Sort the Hub by trending, downloads or likes. Filter models by task and library, and datasets by modality, row count, format and task. Paste a huggingface.co link to open that repo directly.",
-  },
-  {
-    title: "Pick what to keep",
-    body: "Archive a whole repo, or only the files you need, like one GGUF quantization out of twenty. If a download won't fit in its store, counting everything already queued there, LMSafe refuses it before it starts.",
-    readout: { state: "queued", text: "Queued" },
-  },
-  {
-    title: "Download it",
-    body: "Files arrive over parallel range requests. After a pause, a server restart or a dropped connection, the download picks up from the bytes already on disk. Partial files wait in a staging folder, so an archive never holds a truncated file.",
-    readout: { state: "running", text: "38% · 6.1 MB/s", progress: 0.38 },
-  },
-  {
-    title: "Verify it",
-    body: "LMSafe hashes every finished file and compares it with the Hub. LFS files get SHA‑256, the rest get the git blob hash. If a file doesn't match, LMSafe downloads it again.",
-    readout: { state: "safe", text: "In safe", figure: "692 MB" },
-  },
-  {
-    title: "Keep it current",
-    body: "Every 12 hours LMSafe asks the Hub whether your archives changed. An update lists the changed, new and removed files and downloads only the files you need. The old copy stays usable until each replacement is complete.",
-    readout: { state: "update", text: "In safe", flag: "update" },
-  },
-  {
-    title: "Read it without LMSafe",
-    body: "Files keep the Hub's own layout, next to a small .lmsafe.json. Point a fresh install at the same folder, rescan, and the catalogue is back.",
-  },
-];
-
-const mounts = [
-  { where: "Local disk or Docker volume", journal: "WAL journal" },
-  { where: "NFS or SMB share", journal: "Rollback journal, held under an exclusive lock" },
-  {
-    where: "FUSE mount, such as sshfs or rclone",
-    journal: "Same as a share, plus a warning in Settings",
-  },
-];
 ---
 <Site
   title="LMSafe | Self-hosted archives for Hugging Face models and datasets"
   description="Keep Hugging Face models and datasets on your own disks. LMSafe verifies every file, resumes interrupted downloads and checks for upstream changes."
 >
-  <main id="main">
-    <section class="wrap hero" aria-labelledby="hero-title">
-      <div class="hero__head">
-        <h1 id="hero-title">Keep your own copy of Hugging Face models and datasets.</h1>
+  <main id="main" class="wrap">
+    <div class="hero">
+      <h1>Keep your own copy of Hugging Face models and datasets.</h1>
+      <div>
         <p class="lede">
-          LMSafe runs on your own server. Browse the Hub much as you would on huggingface.co,
-          pick a repo or a few of its files, and LMSafe downloads them to your disks. It checks
-          every file against the Hub's hashes, and later fetches only what changed upstream.
+          Save a whole repository or just the files you need. LMSafe runs on your server,
+          verifies each download and checks for updates.
         </p>
+        <a class="docs-link" href="/docs/">
+          Read the docs
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M2 10h15m-6-6 6 6-6 6" />
+          </svg>
+        </a>
       </div>
+    </div>
 
-      <div class="slip" id="install">
-        <div class="slip__head">
-          <h2 class="slip__title">Run it with Docker</h2>
-        </div>
-        <pre class="slip__code"><code class="language-sh">{install}</code></pre>
-        <div class="slip__foot">
-          <p>Then open <span class="fig">127.0.0.1:7860</span> on that machine, create the admin password and connect a Hugging Face token.</p>
-          <a href="/docs/">Installation guide</a>
-        </div>
-      </div>
-    </section>
-
-    <figure class="wrap plate plate--lead">
-      <div class="plate__frame">
-        <picture>
-          <source media="(max-width: 639px)" srcset={leadSmall.srcSet.attribute} sizes="calc(100vw - 32px)"
-            width={phoneTop.width} height={phoneTop.height} />
-          <Image src={discover} widths={wide} sizes="(min-width: 1304px) 1240px, calc(100vw - 32px)" priority
-            alt="LMSafe's Discover page searched for SmolLM2: models already in the safe carry a green In safe mark, and one is transferring with its progress and speed" />
-        </picture>
-      </div>
-      <figcaption>Discover, searching for SmolLM2. Models already in the safe are marked, and the one downloading shows its progress and speed.</figcaption>
-    </figure>
-
-    <section id="how" class="wrap how" aria-labelledby="how-title">
-      <div class="how__head">
-        <h2 id="how-title" class="h2">From the Hub to your disks</h2>
-        <p class="intro">
-          Every repo you track carries a state, shown beside its name wherever you browse.
-          Repos you don't track show nothing, so the ones you own stand out.
-        </p>
-      </div>
-      <ol class="sheet steps">
-          {steps.map((s) => (
-            <li class:list={['entry', s.readout?.state === 'running' && 'entry--running']}>
-              <div class="entry__line">
-                <h3>{s.title}</h3>
-                {s.readout && (
-                  <span class:list={['readout', `readout--${s.readout.state}`]}>
-                    <i aria-hidden="true"></i>
-                    {s.readout.state === 'running' ? (
-                      <span class="fig">{s.readout.text}</span>
-                    ) : s.readout.state === 'safe' ? (
-                      <><span class="readout__word">{s.readout.text}</span><span class="sep" aria-hidden="true">·</span><span class="fig">{s.readout.figure}</span></>
-                    ) : s.readout.state === 'update' ? (
-                      <><span>{s.readout.text}</span><span class="sep" aria-hidden="true">·</span><span class="readout__word">{s.readout.flag}</span></>
-                    ) : (
-                      <span class="readout__word">{s.readout.text}</span>
-                    )}
-                  </span>
-                )}
-              </div>
-              <p>{s.body}</p>
-              {s.readout?.state === 'running' && (
-                <span class="entry__rule" style={`--p: ${s.readout.progress}`} aria-hidden="true"></span>
-              )}
-            </li>
-          ))}
-      </ol>
-      <figure class="plate how__plate">
-        <div class="plate__frame">
-          <Image src={jobs} widths={[720, 1440, 2240]} sizes="(min-width: 1304px) 1240px, calc(100vw - 32px)"
-            alt="The Jobs page: a 3.2 GB download of SmolLM2-1.7B-Instruct at 78%, at 6.2 MB/s with its time remaining, above a finished verification and download" />
-        </div>
-        <figcaption>Jobs, where downloads, moves and checks queue up. Hashing runs in its own lane, so a verification never holds up the next download.</figcaption>
-      </figure>
-    </section>
-
-    <section class="wrap nas" aria-labelledby="nas-title">
-      <div class="nas__text">
-        <h2 id="nas-title" class="h2">At home on a NAS</h2>
-        <p>
-          Stores are folders on any disk you mount, NFS and SMB shares included, and the database
-          can sit on a share too. LMSafe reads the mount table at startup and picks the database
-          journal to match. When a share stops answering, you get an error instead of a page
-          that hangs.
-        </p>
-      </div>
-      <table class="sheet mounts">
-        <caption class="visually-hidden">How LMSafe stores its database on each kind of disk</caption>
-        <thead>
-          <tr><th scope="col">Where the database lives</th><th scope="col">What LMSafe uses</th></tr>
-        </thead>
-        <tbody>
-          {mounts.map((m) => (
-            <tr><th scope="row">{m.where}</th><td>{m.journal}</td></tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-
-    <section class="wrap screens" aria-labelledby="screens-title">
-      <h2 id="screens-title" class="h2">What it looks like</h2>
-      <div class="screens__grid">
-        <figure class="plate">
-          <div class="plate__frame">
-            <Image src={datasets} widths={wide} sizes="(min-width: 1304px) 760px, (min-width: 1024px) 60vw, calc(100vw - 32px)"
-              alt="The Datasets catalogue filtered to Question Answering, with SQuAD marked In safe" />
-          </div>
-          <figcaption>Datasets, filtered to Question Answering. SQuAD is in the safe.</figcaption>
-        </figure>
-        <figure class="plate">
-          <div class="plate__frame">
-            <Image src={modelDark} widths={wide} sizes="(min-width: 1304px) 760px, (min-width: 1024px) 60vw, calc(100vw - 32px)"
-              alt="A model page in the dark theme: the rendered model card beside the archive panel showing it archived" />
-          </div>
-          <figcaption>A model page in the dark theme, which follows your system setting.</figcaption>
-        </figure>
-        <figure class="plate screens__phone">
-          <div class="plate__frame">
-            <Image src={phone} widths={[390, 780, 1170]} sizes="(min-width: 1304px) 450px, (min-width: 1024px) 35vw, 300px"
-              alt="Discover on a phone, with In safe readouts and a transfer in progress" />
-          </div>
-          <figcaption>Discover on a phone, for queueing a model away from your desk.</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section class="wrap more" aria-labelledby="more-title">
-      <h2 class="h2" id="more-title">Documentation</h2>
-      <p>Start with the <a href="/docs/">installation guide</a>, then
-        <a href="/docs/first-archive/">archive your first model</a>,
-        <a href="/docs/stores/">add a NAS share</a> or
-        <a href="/docs/sign-in/">set up single sign-on</a>.</p>
-    </section>
+    <picture class="discover">
+      <source media="(max-width: 639px)" srcset={mobile.srcSet.attribute} sizes="calc(100vw - 32px)"
+        width={phoneTop.width} height={phoneTop.height} />
+      <Image src={discover} widths={[720, 1440, 2160, 2880]} sizes="(min-width: 1304px) 1240px, calc(100vw - 32px)" priority
+        alt="LMSafe’s Discover page showing archived SmolLM2 models and a download in progress" />
+    </picture>
   </main>
 </Site>
