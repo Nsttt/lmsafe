@@ -196,7 +196,14 @@ describe("MCP tools", () => {
     const tools = (await client.listTools()).tools;
     const names = tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["search_models", "list_archives", "get_job"]));
-    for (const name of ["archive_repo", "delete_archive", "control_job", "remove_files"]) {
+    for (const name of [
+      "archive_repo",
+      "delete_archive",
+      "control_job",
+      "remove_files",
+      "compact_archive",
+      "unpack_archive",
+    ]) {
       expect(names).not.toContain(name);
     }
     expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
@@ -219,6 +226,22 @@ describe("MCP tools", () => {
       arguments: { repoId: REPO },
     });
     expect(notArchived.isError).toBe(true);
+  });
+
+  it("compacts and unpacks through the same service as the web app", async () => {
+    const client = await connect((await createToken("agent")).secret);
+    await call(client, "archive_repo", { repoId: REPO });
+    await h.waitFor(settled(REPO, "download"));
+    await h.waitFor(settled(REPO, "verify"));
+    // This repo has no file large enough to pack: the service's own answers come back.
+    const compact = await client.callTool({ name: "compact_archive", arguments: { repoId: REPO } });
+    expect(compact.isError).toBe(true);
+    expect(JSON.stringify(compact.content)).toContain("Nothing to compact");
+    const unpack = await client.callTool({ name: "unpack_archive", arguments: { repoId: REPO } });
+    expect(unpack.isError).toBe(true);
+    expect(JSON.stringify(unpack.content)).toContain("Nothing is packed");
+    const { archives } = await call<{ archives: Archive[] }>(client, "list_archives");
+    expect(archives[0]).toMatchObject({ nPacked: 0, diskBytes: archives[0]?.sizeBytes });
   });
 
   it("asks for a Hugging Face token before using the Hub", async () => {

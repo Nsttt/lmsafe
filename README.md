@@ -289,6 +289,7 @@ revoked there. Clients may insist on https for sign-in outside `localhost`, so s
 | Discover              | `search_models`, `search_datasets`, `list_facets`, `get_repo`, `list_files`                                           |
 | Archives              | `list_archives`, `get_archive_status`, `archive_repo`, `add_files`, `remove_files`, `move_archive`, `delete_archive`  |
 | Updates and integrity | `check_updates`, `get_update_diff`, `apply_update`, `verify_archive`, `repair_archive`                                |
+| Disk space            | `compact_archive`, `unpack_archive`                                                                                   |
 | Jobs                  | `list_jobs`, `get_job`, `control_job` (pause, resume, run now, cancel, retry), `set_job_files`, `clear_finished_jobs` |
 | Stores                | `list_stores`, `create_store`, `rescan_store`, `set_default_store`, `remove_store`                                    |
 | Settings              | `get_summary`, `get_settings`, `set_hf_token`                                                                         |
