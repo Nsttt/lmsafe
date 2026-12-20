@@ -10,3 +10,4 @@
 !.env.example
 coverage
 assets/screenshots
+apps/site

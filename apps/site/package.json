@@ -1,0 +1,24 @@
+{
+  "name": "@lmsafe/site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "dev": "pnpm assets && astro dev",
+    "build": "pnpm assets && astro build",
+    "typecheck": "pnpm assets && astro sync && tsc --noEmit --runExternalCode",
+    "preview": "astro preview",
+    "deploy": "pnpm build && cf deploy dist"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource-variable/azeret-mono": "5.3.1",
+    "astro": "7.4.14"
+  },
+  "devDependencies": {
+    "@astrojs/ts-content-mapper": "0.2.1",
+    "cf": "1.0.0-rc.2",
+    "fontkit": "3.1.1",
+    "sharp": "0.35.6"
+  }
+}

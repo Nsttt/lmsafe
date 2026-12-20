@@ -6,6 +6,10 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".output/**"]
     },
+    "@lmsafe/site#build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/assets/screenshots/**"],
+      "outputs": ["dist/**"]
+    },
     "typecheck": {
       "dependsOn": ["^typecheck"]
     },

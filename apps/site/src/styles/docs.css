@@ -1,0 +1,176 @@
+.manual {
+  display: grid;
+  gap: 30px;
+  padding-top: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.manual main {
+  width: 100%;
+  max-width: 70ch;
+  margin-inline: auto;
+}
+.manual nav {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.manual :where(nav) h2,
+.pager span {
+  display: block;
+  margin: 0 0 7px;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  font-weight: 650;
+  font-stretch: 78%;
+  color: var(--pencil);
+  text-transform: uppercase;
+}
+.manual :where(nav) a {
+  display: block;
+  padding-block: 7px;
+  text-decoration: none;
+}
+.manual :where(nav) a:where(:hover) {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+.chapters summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding-block: 8px;
+}
+.chapters {
+  border-bottom: 1px solid var(--field);
+  padding-bottom: 8px;
+}
+.chapters section {
+  margin-block: 18px;
+}
+.chapters a {
+  padding-inline: 10px;
+}
+.chapters [aria-current] {
+  background: var(--stock);
+  font-weight: 650;
+  border-radius: 4px;
+}
+.outline {
+  display: none;
+}
+.guide {
+  overflow-wrap: anywhere;
+}
+.guide h1 {
+  font-size: clamp(36px, 4vw, 52px);
+  max-width: none;
+  line-height: 1.06;
+}
+.guide .lede {
+  max-width: none;
+  margin-block: 16px 32px;
+  font-size: 19px;
+}
+.guide h2 {
+  margin: 40px 0 12px;
+  font-size: 26px;
+  font-stretch: 94%;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+.guide :is(p, ol, ul, pre, blockquote) {
+  margin: 0 0 16px;
+}
+.guide :is(ol, ul) {
+  padding-left: 1.3em;
+}
+.guide li {
+  margin-block: 8px;
+  padding-left: 4px;
+}
+.guide strong {
+  font-weight: 650;
+}
+.guide a {
+  font-weight: 550;
+  text-decoration-color: currentColor;
+}
+.guide a:hover {
+  text-decoration-thickness: 2px;
+}
+.guide :not(pre) > code {
+  background: var(--stock);
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+.guide pre {
+  padding: 16px;
+  background: var(--sheet);
+  border-top: 2px solid var(--ink);
+  border-radius: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.guide blockquote {
+  padding: 14px 18px;
+  background: color-mix(in srgb, var(--band) 12%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--band) 38%, var(--rule));
+  font-size: 16px;
+}
+.guide blockquote p:last-child {
+  margin-bottom: 0;
+}
+.guide img {
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+}
+.pager {
+  display: flex;
+  gap: 18px;
+  border-top: 1px solid var(--ink);
+  padding-top: 12px;
+  margin-top: 48px;
+  font-weight: 600;
+}
+.pager [rel="next"] {
+  margin-left: auto;
+  text-align: right;
+}
+
+@media (min-width: 800px) {
+  .manual {
+    padding-top: 52px;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: clamp(32px, 4vw, 68px);
+    align-items: start;
+  }
+  .chapters,
+  .outline {
+    position: sticky;
+    top: 96px;
+    max-height: calc(100dvh - 120px);
+    overflow: auto;
+    padding: 4px;
+  }
+  .chapters {
+    border: none;
+  }
+  .chapters summary {
+    display: none;
+  }
+  .chapters section {
+    margin: 0 0 26px;
+  }
+  .chapters h2 {
+    padding-left: 10px;
+  }
+}
+@media (min-width: 1120px) {
+  .manual {
+    grid-template-columns: 210px minmax(0, 1fr) 190px;
+  }
+  .manual .outline {
+    display: block;
+    font-size: 14px;
+    color: var(--pencil);
+  }
+}
