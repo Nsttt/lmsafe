@@ -13,6 +13,7 @@ export const qk = {
   jobs: ["jobs"] as const,
   stores: ["stores"] as const,
   settings: ["settings"] as const,
+  tokens: ["tokens"] as const,
   hubModels: (query: HubModelsQuery) => ["hub", "models", query] as const,
   hubModel: (repoId: string) => ["hub", "model", repoId] as const,
   hubDatasets: (query: HubDatasetsQuery) => ["hub", "datasets", query] as const,
@@ -48,6 +49,11 @@ export const storesQuery = queryOptions({
   queryKey: qk.stores,
   queryFn: async () => (await api.stores.list()).stores,
   staleTime: 15_000,
+});
+
+export const tokensQuery = queryOptions({
+  queryKey: qk.tokens,
+  queryFn: () => api.tokens.list(),
 });
 
 export const settingsQuery = queryOptions({
