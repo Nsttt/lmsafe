@@ -395,6 +395,50 @@ export const Settings = z.object({
 });
 export type Settings = z.infer<typeof Settings>;
 
+/**
+ * Access to the MCP endpoint at `/mcp`. Either a token created in Settings (for
+ * scripts; the secret is shown once) or the grant an MCP client received by
+ * signing in through OAuth and being approved by a signed-in user.
+ */
+export const ApiToken = z.object({
+  id: z.string(),
+  /** The name given in Settings, or the client's own name for OAuth grants. */
+  name: z.string(),
+  kind: z.enum(["token", "oauth"]),
+  /** Settings tokens: the first characters of the secret, e.g. "lmsafe_3fK9". */
+  prefix: z.string().nullable(),
+  /** Read-only access can browse and inspect but never start, change or delete anything. */
+  readOnly: z.boolean(),
+  /** The signed-in user who created the token or approved the client. */
+  createdBy: z.string(),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  /** OAuth grants end when the client stops refreshing them by this time. */
+  expiresAt: z.string().nullable(),
+});
+export type ApiToken = z.infer<typeof ApiToken>;
+
+export const ApiTokenCreated = z.object({
+  token: ApiToken,
+  /** The full secret. Never stored and never shown again. */
+  secret: z.string(),
+});
+export type ApiTokenCreated = z.infer<typeof ApiTokenCreated>;
+
+/** A pending MCP sign-in, as the consent screen shows it. */
+export const OAuthRequest = z.object({
+  id: z.string(),
+  /** The name the client registered with (self-declared: not verified). */
+  clientName: z.string(),
+  clientUri: z.string().nullable(),
+  /** Where the approval is sent, e.g. "localhost:33418" or "claude.ai". */
+  redirectTarget: z.string(),
+  /** The client asked for read-only access, so full access can't be granted. */
+  readOnlyRequested: z.boolean(),
+  expiresAt: z.string(),
+});
+export type OAuthRequest = z.infer<typeof OAuthRequest>;
+
 export const Summary = z.object({
   archives: z.number(),
   completeArchives: z.number(),
@@ -470,6 +514,18 @@ export const PasswordChangeRequest = z.object({
   password: newPassword,
 });
 export type PasswordChangeRequest = z.infer<typeof PasswordChangeRequest>;
+
+export const OAuthDecisionRequest = z.object({
+  approve: z.boolean(),
+  readOnly: z.boolean().default(false),
+});
+export type OAuthDecisionRequest = z.input<typeof OAuthDecisionRequest>;
+
+export const ApiTokenCreateRequest = z.object({
+  name: z.string().trim().min(1).max(60),
+  readOnly: z.boolean().default(false),
+});
+export type ApiTokenCreateRequest = z.input<typeof ApiTokenCreateRequest>;
 
 export const HfTokenRequest = z.object({ token: z.string().trim().max(512).nullable() });
 export type HfTokenRequest = z.infer<typeof HfTokenRequest>;
