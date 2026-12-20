@@ -9,5 +9,6 @@ export default defineConfig({
     compatibilityDate: "2026-11-20",
     domains: ["lmsafe.nstlopez.com"],
     workersDev: false,
+    previewUrls: true,
   },
 });
