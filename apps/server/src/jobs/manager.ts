@@ -1,9 +1,9 @@
 /**
- * Job scheduling: downloads, moves and integrity verifications.
+ * Job scheduling: downloads, moves, integrity verifications and packing.
  *
  * - Two lanes run independently: transfers (download + move, `maxActive`
- *   at once) and verifies (`maxVerify`), so hashing a finished model never
- *   blocks the next download.
+ *   at once) and upkeep (verify, pack and unpack, `maxVerify`), so hashing or
+ *   compacting a finished model never blocks the next download.
  * - The queue is ordered by `position`. "Run now" moves a job to the front
  *   and, if its lane is full, preempts the running job that has made the
  *   least progress (it goes back to queued and resumes later).
@@ -34,6 +34,8 @@ export interface Runners {
   download: Runner;
   move: Runner;
   verify: Runner;
+  pack: Runner;
+  unpack: Runner;
 }
 
 export interface ManagerOptions {
@@ -48,7 +50,8 @@ export interface ManagerOptions {
 }
 
 type Lane = "transfer" | "verify";
-const laneOf = (type: JobType): Lane => (type === "verify" ? "verify" : "transfer");
+const isTransfer = (type: JobType) => type === "download" || type === "move";
+const laneOf = (type: JobType): Lane => (isTransfer(type) ? "transfer" : "verify");
 
 export class JobConflictError extends Error {
   constructor(message: string) {
@@ -130,7 +133,9 @@ export class JobManager {
     let total = 0;
     for (const j of this.#jobs.values()) {
       if (j.id === excludeJobId || j.storeId !== storeId) continue;
-      if (j.type === "verify" || !(j.status === "queued" || j.status === "running")) continue;
+      // Verifying writes nothing and packing frees space; unpacking does fill the store.
+      if (j.type === "verify" || j.type === "pack") continue;
+      if (!(j.status === "queued" || j.status === "running")) continue;
       total += Math.max(0, j.totalBytes - j.doneBytes);
     }
     return total;
@@ -145,7 +150,7 @@ export class JobManager {
       active++;
       if (j.status === "running") {
         running++;
-        if (j.type !== "verify") rate += j.rate;
+        if (isTransfer(j.type)) rate += j.rate;
       }
     }
     return { active, running, rate: Math.round(rate) };

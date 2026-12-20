@@ -78,6 +78,8 @@ const Env = z.object({
   LMSAFE_STALL_SECS: int(60, 5),
   LMSAFE_UPDATE_CHECK_HOURS: int(12, 0),
   LMSAFE_JOB_HISTORY_DAYS: int(30, 1),
+  /** Compact each archive (lossless) once its download has verified clean. */
+  LMSAFE_AUTO_COMPACT: bool,
 
   HF_TOKEN: z.string().optional(),
   HUGGING_FACE_HUB_TOKEN: z.string().optional(),
@@ -174,6 +176,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       stallMs: e.LMSAFE_STALL_SECS * 1000,
       updateCheckHours: e.LMSAFE_UPDATE_CHECK_HOURS,
       jobHistoryDays: e.LMSAFE_JOB_HISTORY_DAYS,
+      autoCompact: e.LMSAFE_AUTO_COMPACT ?? false,
     },
     hf: {
       endpoint: e.HF_ENDPOINT.replace(/\/+$/, ""),

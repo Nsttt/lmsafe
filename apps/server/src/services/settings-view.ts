@@ -25,6 +25,7 @@ export async function settingsView(ctx: AppContext): Promise<Settings> {
       connections: ctx.config.engine.connections,
       updateCheckHours: ctx.config.engine.updateCheckHours,
       hfEndpoint: ctx.config.hf.endpoint,
+      autoCompact: ctx.config.engine.autoCompact,
     },
     database: {
       path: ctx.dbStorage.path,

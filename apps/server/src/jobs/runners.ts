@@ -10,6 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
+import deleteFileHash from "../db/queries/delete_file_hash.sql";
 import getFileHash from "../db/queries/get_file_hash.sql";
 import setFileHash from "../db/queries/set_file_hash.sql";
 import setVerification from "../db/queries/set_verification.sql";
@@ -19,17 +20,40 @@ import {
   type ArchiveMeta,
   buildMeta,
   filePath,
+  internalDir,
   isFileDone,
   isFilePresent,
+  type MetaFile,
   modelDir,
+  packedDir,
+  packedPath,
   partPath,
+  preferPlainFiles,
   readMeta,
   totalSize,
   verifyStatePath,
   writeMeta,
 } from "../fs/archive-dir.ts";
-import { atomicWrite, exists, hashFile, pruneEmptyDirs, syncDir, walkFiles } from "../fs/util.ts";
+import {
+  atomicWrite,
+  exists,
+  hashFile,
+  pruneEmptyDirs,
+  syncDir,
+  syncUpTo,
+  walkFiles,
+} from "../fs/util.ts";
 import type { HubClient } from "../hub/client.ts";
+import { PackCorruptError } from "../pack/codec.ts";
+import {
+  hashPacked,
+  isUnpackable,
+  type PackCandidate,
+  packCandidates,
+  packFile,
+  sweepPacked,
+  unpackTo,
+} from "../pack/store.ts";
 import { findArchive, syncArchiveRow } from "../services/archive-rows.ts";
 import type { StoreService } from "../services/stores.ts";
 import type { Job } from "./job.ts";
@@ -53,6 +77,9 @@ const VerifyState = z.object({
   bad: z.array(z.string()),
 });
 
+/** While unpacking, reclaim shared objects after about this many restored bytes. */
+const UNPACK_SWEEP_BYTES = 8 * 1024 ** 3;
+
 /** Drop `.lmsafe/parts` (and `.lmsafe`) once nothing is staged there. */
 async function removeEmptyStaging(dir: string): Promise<void> {
   for (const d of [join(dir, ".lmsafe", "parts"), join(dir, ".lmsafe")]) {
@@ -75,6 +102,28 @@ export function createRunners(deps: RunnerDeps): Runners {
     chunkBytes: deps.engine.chunkBytes,
     stallMs: deps.engine.stallMs,
   });
+
+  /**
+   * Drop packed data nothing needs any more and bring the archive's cached row
+   * up to date. Runs at the end of every job that can change what is packed.
+   */
+  async function settle(storeId: string, dir: string, meta: ArchiveMeta): Promise<void> {
+    // Record first, sweep second. The sweep reclaims whatever `meta` no longer
+    // lists as packed, so `.lmsafe.json` has to say the same on disk before it
+    // runs: a failed write here throws and nothing is swept.
+    if (meta.objectBytes > 0 || meta.files.some((f) => f.packed != null)) {
+      await preferPlainFiles(dir, meta);
+      await writeMeta(dir, meta);
+      meta.objectBytes = await sweepPacked(dir, meta);
+      await writeMeta(dir, meta);
+    } else if (await exists(packedDir(dir))) {
+      await writeMeta(dir, meta);
+      await sweepPacked(dir, meta); // containers left by files that are no longer packed
+    }
+    await removeEmptyStaging(dir);
+    await syncArchiveRow(db, storeId, dir, meta);
+    events.invalidate("archives", "stores");
+  }
 
   // ----------------------------------------------------------------- download
   async function download(job: Job, signal: AbortSignal): Promise<void> {
@@ -123,6 +172,7 @@ export function createRunners(deps: RunnerDeps): Runners {
       metaWrites = metaWrites.then(() => writeMeta(dir, m)).catch(() => {});
     };
 
+    let finished = false;
     try {
       await transferFiles(transfers, engineOptions(), signal, {
         onResume: touch,
@@ -132,18 +182,40 @@ export function createRunners(deps: RunnerDeps): Runners {
         },
         onFileDone: (rel) => {
           job.activeFiles.delete(rel);
-          if (m.refetch.includes(rel)) {
+          const file = m.files.find((f) => f.path === rel);
+          if (file?.packed != null) {
+            // A freshly downloaded file replaces its packed copy (a repair, or an
+            // update). The packed copy is given up once that is on record, so in
+            // this order and for this file alone: the replacement's folders reach
+            // the disk, then the record changes, then it is written.
+            const folder = dirname(filePath(dir, rel));
+            metaWrites = metaWrites
+              .then(async () => {
+                await syncUpTo(folder, resolve(dir));
+                delete file.packed;
+                m.refetch = m.refetch.filter((p) => p !== rel);
+                await writeMeta(dir, m);
+              })
+              .catch(() => {});
+          } else if (m.refetch.includes(rel)) {
             m.refetch = m.refetch.filter((p) => p !== rel);
             persistMeta();
           }
           events.jobsChanged();
         },
       });
+      finished = true;
     } finally {
       await metaWrites;
-      await removeEmptyStaging(dir);
-      await syncArchiveRow(db, store.id, dir, m).catch(() => {});
-      events.invalidate("archives", "stores");
+      if (finished) {
+        await settle(store.id, dir, m).catch(() => {});
+      } else {
+        // Paused or failed: the packed copies of files still waiting to be
+        // replaced stay until their replacements are in.
+        await removeEmptyStaging(dir);
+        await syncArchiveRow(db, store.id, dir, m).catch(() => {});
+        events.invalidate("archives", "stores");
+      }
     }
   }
 
@@ -249,7 +321,7 @@ export function createRunners(deps: RunnerDeps): Runners {
       });
 
     const present: ArchiveMeta["files"] = [];
-    for (const f of meta.files) if (await isFilePresent(dir, f.path, f.size)) present.push(f);
+    for (const f of meta.files) if (await isFilePresent(dir, f)) present.push(f);
     job.totalBytes = present.reduce((n, f) => n + f.size, 0);
     job.doneBytes = present
       .filter((f) => ok.has(f.path) || bad.has(f.path))
@@ -259,9 +331,30 @@ export function createRunners(deps: RunnerDeps): Runners {
       for (const f of present) {
         if (ok.has(f.path) || bad.has(f.path)) continue;
         signal.throwIfAborted();
+        const algo = f.lfs ? "sha256" : "gitblob";
+        const onBytes = (n: number) => {
+          job.doneBytes += n;
+          const a = job.activeFiles.get(f.path);
+          if (a) a.done += n;
+        };
+        if (f.packed != null) {
+          // A packed file is decoded and hashed every time: the container's mtime
+          // says nothing about the shared objects it is made of.
+          job.activeFiles.set(f.path, { done: 0, total: f.size });
+          let digest: string | null = null;
+          try {
+            digest = await hashPacked(dir, f.path, algo, { signal, onBytes });
+          } catch (err) {
+            if (!(err instanceof PackCorruptError)) throw err;
+          }
+          job.activeFiles.delete(f.path);
+          if (digest !== null && (f.rhash == null || digest === f.rhash)) ok.add(f.path);
+          else bad.add(f.path);
+          await save();
+          continue;
+        }
         const abs = filePath(dir, f.path);
         const st = await stat(abs);
-        const algo = f.lfs ? "sha256" : "gitblob";
         const cached = getFileHash.runSync(db, { repoId: job.repoId, path: f.path });
         let digest: string;
         if (
@@ -274,14 +367,7 @@ export function createRunners(deps: RunnerDeps): Runners {
           job.doneBytes += f.size;
         } else {
           job.activeFiles.set(f.path, { done: 0, total: f.size });
-          digest = await hashFile(abs, algo, {
-            signal,
-            onBytes: (n) => {
-              job.doneBytes += n;
-              const a = job.activeFiles.get(f.path);
-              if (a) a.done += n;
-            },
-          });
+          digest = await hashFile(abs, algo, { signal, onBytes });
           job.activeFiles.delete(f.path);
           setFileHash.runSync(db, {
             repoId: job.repoId,
@@ -326,5 +412,142 @@ export function createRunners(deps: RunnerDeps): Runners {
     throw new Error(`${badList.length} file(s) failed verification: ${summary}`);
   }
 
-  return { download, move, verify };
+  // --------------------------------------------------------------------- pack
+
+  /** The archive a pack or unpack job works on. */
+  async function packTarget(job: Job) {
+    const rec = findArchive(db, job.repoId);
+    if (!rec) throw new Error("archive no longer exists");
+    const meta = await readMeta(rec.path);
+    if (!meta) throw new Error("missing .lmsafe.json metadata; re-import the store");
+    // Settle what an interrupted run left half done before planning this one.
+    if (await preferPlainFiles(rec.path, meta)) await writeMeta(rec.path, meta);
+    return { rec, dir: rec.path, meta };
+  }
+
+  /** Put a file's record back to `before` after a metadata write that did not happen. */
+  const restore = (f: MetaFile, before: MetaFile) => {
+    delete f.packed;
+    delete f.incompressible;
+    Object.assign(f, before);
+  };
+
+  const progressFor = (job: Job, f: MetaFile) => {
+    job.activeFiles.set(f.path, { done: 0, total: f.size });
+    return (n: number) => {
+      job.doneBytes += n;
+      const a = job.activeFiles.get(f.path);
+      if (a) a.done += n;
+    };
+  };
+
+  /**
+   * Pack every large file that isn't packed yet. A file's original is removed
+   * only after its packed copy has been read back to the same sha256 and
+   * `.lmsafe.json` records it as packed, so stopping at any point loses nothing.
+   */
+  async function pack(job: Job, signal: AbortSignal): Promise<void> {
+    const { rec, dir, meta } = await packTarget(job);
+    const todo: PackCandidate[] = [];
+    for (const c of packCandidates(meta.files)) {
+      if (await isFileDone(dir, meta, c.file)) todo.push(c);
+    }
+    job.totalBytes = todo.reduce((n, c) => n + c.file.size, 0);
+    job.doneBytes = 0;
+    let done = 0;
+    try {
+      for (const { file: f, mayShare } of todo) {
+        signal.throwIfAborted();
+        const result = await packFile(dir, f.path, {
+          signal,
+          mayShare,
+          expectSha256: f.lfs ? f.rhash : null,
+          onBytes: progressFor(job, f),
+        });
+        const before = { ...f };
+        if (result.kept) {
+          f.packed = result.containerBytes;
+          delete f.incompressible;
+        } else {
+          f.incompressible = true;
+        }
+        try {
+          await writeMeta(dir, meta);
+        } catch (err) {
+          // What is in memory decides what the cleanup below removes: it must never
+          // say "packed" for a file whose record on disk still says it is not.
+          restore(f, before);
+          throw err;
+        }
+        if (result.kept) {
+          await rm(filePath(dir, f.path), { force: true });
+          await syncDir(dirname(filePath(dir, f.path)));
+          deleteFileHash.runSync(db, { repoId: job.repoId, path: f.path });
+        }
+        job.activeFiles.delete(f.path);
+        done += f.size;
+        job.doneBytes = done;
+        events.jobsChanged();
+      }
+    } finally {
+      await settle(rec.storeId, dir, meta).catch(() => {});
+    }
+  }
+
+  // ------------------------------------------------------------------- unpack
+
+  /** Restore every packed file to the plain file it was, checked against its sha256. */
+  async function unpack(job: Job, signal: AbortSignal): Promise<void> {
+    const { rec, dir, meta } = await packTarget(job);
+    const todo = meta.files.filter((f) => isUnpackable(meta, f));
+    job.totalBytes = todo.reduce((n, f) => n + f.size, 0);
+    job.doneBytes = 0;
+    let done = 0;
+    let sinceSweep = 0;
+    try {
+      for (const f of todo) {
+        signal.throwIfAborted();
+        const staged = `${partPath(dir, f.path)}.unpack`;
+        const digest = await unpackTo(dir, f.path, staged, {
+          signal,
+          onBytes: progressFor(job, f),
+        });
+        if (f.lfs && f.rhash && digest !== f.rhash) {
+          await rm(staged, { force: true });
+          throw new Error(`${f.path} unpacks to a file that fails its hash; repair it instead`);
+        }
+        const dest = filePath(dir, f.path);
+        await mkdir(dirname(dest), { recursive: true });
+        await rename(staged, dest);
+        // Its folders may be new as well (pruned when the file was packed): all of
+        // them have to be on disk before the packed copy is given up.
+        await syncUpTo(dirname(dest), resolve(dir));
+        await pruneEmptyDirs(staged, internalDir(dir));
+        const container = packedPath(dir, f.path);
+        const before = { ...f };
+        delete f.packed;
+        try {
+          await writeMeta(dir, meta);
+        } catch (err) {
+          restore(f, before); // still packed on record: keep the container
+          throw err;
+        }
+        await rm(container, { force: true });
+        job.activeFiles.delete(f.path);
+        done += f.size;
+        job.doneBytes = done;
+        events.jobsChanged();
+        // Shared objects are only free once every file using them is restored.
+        sinceSweep += f.size;
+        if (sinceSweep >= UNPACK_SWEEP_BYTES) {
+          sinceSweep = 0;
+          meta.objectBytes = await sweepPacked(dir, meta);
+        }
+      }
+    } finally {
+      await settle(rec.storeId, dir, meta).catch(() => {});
+    }
+  }
+
+  return { download, move, verify, pack, unpack };
 }

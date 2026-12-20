@@ -105,7 +105,15 @@ export async function createContext(
     if (!manager) throw new Error("job manager not ready");
     return manager;
   };
-  const archives = new ArchiveService({ db, hub, stores, manager: getManager, events, log });
+  const archives = new ArchiveService({
+    db,
+    hub,
+    stores,
+    manager: getManager,
+    events,
+    log,
+    autoCompact: config.engine.autoCompact,
+  });
   const runners = createRunners({
     db,
     hub,

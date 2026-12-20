@@ -6,7 +6,14 @@
 import { z } from "zod";
 import { MIN_PASSWORD_LENGTH } from "./limits.ts";
 
-export const JOB_TYPES = ["download", "move", "verify"] as const;
+/**
+ * download  fetch files from the Hub
+ * move      relocate an archive to another store
+ * verify    hash the files against the Hub's hashes
+ * pack      compact an archive's large files (lossless; see "Compacting" in the README)
+ * unpack    restore packed files to their original form
+ */
+export const JOB_TYPES = ["download", "move", "verify", "pack", "unpack"] as const;
 export const JobType = z.enum(JOB_TYPES);
 export type JobType = z.infer<typeof JobType>;
 
@@ -70,7 +77,7 @@ export const Job = z.object({
   error: z.string().nullable(),
   /** Number of automatic transient-error retries in the current run. */
   retries: z.number(),
-  /** Files currently transferring (download) or hashing (verify). */
+  /** Files currently transferring (download), hashing (verify) or being packed/unpacked. */
   activeFiles: z.array(ActiveFile),
   retriedBy: z.string().nullable(),
   createdAt: z.string(),
@@ -121,10 +128,14 @@ export const Archive = z.object({
   path: z.string(),
   /** Sum of the selected files' sizes. */
   totalBytes: z.number(),
-  /** Bytes of the selected files that are fully on disk. */
+  /** Bytes of the selected files that are fully on disk, as the Hub counts them. */
   sizeBytes: z.number(),
+  /** Bytes those files take on disk: less than `sizeBytes` once files are packed. */
+  diskBytes: z.number(),
   nFiles: z.number(),
   nDownloaded: z.number(),
+  /** Files stored packed. They are restored byte for byte by unpacking. */
+  nPacked: z.number(),
   complete: z.boolean(),
   /** True when every file in the repo is selected (a full snapshot). */
   fullSnapshot: z.boolean(),
@@ -272,6 +283,8 @@ export const FileEntry = z.object({
   downloading: z.boolean(),
   /** Part of the archive's selection. */
   selected: z.boolean(),
+  /** Stored packed in the archive (present, but not as a plain file). */
+  packed: z.boolean(),
 });
 export type FileEntry = z.infer<typeof FileEntry>;
 
@@ -383,6 +396,8 @@ export const Settings = z.object({
     connections: z.number(),
     updateCheckHours: z.number(),
     hfEndpoint: z.string(),
+    /** Archives are compacted automatically once downloaded and verified. */
+    autoCompact: z.boolean(),
   }),
   database: z.object({
     path: z.string(),

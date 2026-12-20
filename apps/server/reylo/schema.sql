@@ -30,10 +30,14 @@ create table archives (
   path text not null,
   -- sum of the selected files' sizes
   total_bytes integer not null default 0,
-  -- bytes of selected files fully on disk
+  -- bytes of selected files fully on disk, as the Hub counts them
   size_bytes integer not null default 0,
+  -- bytes those files take on disk (smaller than size_bytes once files are packed)
+  disk_bytes integer not null default 0,
   n_files integer not null default 0,
   n_downloaded integer not null default 0,
+  -- files stored packed
+  n_packed integer not null default 0,
   complete integer not null default 0 check (complete in (0, 1)),
   full_snapshot integer not null default 1 check (full_snapshot in (0, 1)),
   archived_at text not null,
@@ -54,7 +58,7 @@ create index archives_store on archives (store_id);
 
 create table jobs (
   id text primary key,
-  type text not null check (type in ('download', 'move', 'verify')),
+  type text not null check (type in ('download', 'move', 'verify', 'pack', 'unpack')),
   reason text check (reason in ('archive', 'update', 'repair', 'add-files')),
   status text not null check (
     status in ('queued', 'running', 'paused', 'done', 'error', 'retried', 'cancelled')
