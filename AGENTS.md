@@ -34,3 +34,8 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 - **Security:** mutating requests need `X-LMSafe-Request: 1`; keep new routes behind the auth hook
   unless deliberately listed in `PUBLIC_ROUTES`. A new route that calls the Hub belongs in
   `HUB_ROUTES` (428 `hf_token_required` until a token is configured).
+- **MCP:** `/mcp` (`apps/server/src/mcp/`) takes OAuth access tokens or Settings tokens
+  (`Authorization: Bearer`), never the cookie, and they never open `/api`. Sign-in is LMSafe's own
+  OAuth server (`auth/oauth.ts`, `http/oauth-routes.ts`); approving needs a session. Tools call the
+  same services as the routes; mutating tools go below the read-only cutoff in `tools.ts`, Hub ones
+  pass `{ hub: true }`. Never add tools that manage sign-in or MCP access.

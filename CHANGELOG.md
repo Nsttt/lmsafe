@@ -6,6 +6,17 @@ All notable changes to LMSafe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An MCP endpoint at `/mcp` (Streamable HTTP) so agents can do everything the web app does:
+  search the Hub, archive, update, verify, repair, move and delete archives, steer jobs, and
+  manage stores and the Hugging Face token.
+- MCP clients sign in with your LMSafe account: LMSafe is their OAuth 2.1 authorization server
+  (discovery, dynamic client registration, PKCE, rotating refresh tokens), and a signed-in user
+  approves each app with full or read-only access on a consent screen.
+- **Settings → MCP access** lists every connected app and token with who approved it and when it
+  was last used, revokes them, and creates tokens (shown once) for scripts that can't sign in.
+
 ## [0.2.0] - 2026-12-20
 
 ### Changed
