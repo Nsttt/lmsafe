@@ -146,3 +146,13 @@ create table api_tokens (
 ) strict;
 
 create index api_tokens_client on api_tokens (client_id);
+
+-- Refresh tokens already traded in. Presenting one again means it leaked: the
+-- grant it belonged to is revoked (refresh token reuse detection, RFC 9700).
+create table spent_refresh_tokens (
+  refresh_hash text primary key,
+  grant_id text not null references api_tokens (id) on delete cascade,
+  spent_at text not null
+) strict;
+
+create index spent_refresh_tokens_grant on spent_refresh_tokens (grant_id);

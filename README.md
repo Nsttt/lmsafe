@@ -260,7 +260,8 @@ choose **full** or **read-only** access for that app on a consent screen; only s
 sign in to LMSafe can let an app in. Under the hood LMSafe is the app's OAuth 2.1 authorization
 server, as the MCP spec describes: clients find it through the endpoint's `401` (RFC 9728),
 register themselves (RFC 7591), and use PKCE. Access tokens last an hour and refresh tokens
-rotate on every use; an app that stays away for 30 days has to sign in again. Every connected app
+rotate on every use (a refresh token that comes back after it was used revokes the whole
+connection, since it must have leaked); an app that stays away for 30 days has to sign in again. Every connected app
 is listed in **Settings → MCP access**, with who approved it and when it was last used, and can be
 revoked there. Clients may insist on https for sign-in outside `localhost`, so set
 `LMSAFE_PUBLIC_URL` when LMSafe sits behind a reverse proxy.

@@ -441,26 +441,46 @@ describe("MCP sign-in (OAuth)", () => {
     expect((await rawMcp({ authorization: `Bearer ${refreshed.body.access_token}` })).status).toBe(
       200,
     );
-    // The old refresh token is spent, and another client can't use the new one.
-    const reuse = await token({
-      grant_type: "refresh_token",
-      client_id: third.clientId,
-      refresh_token: ok.body.refresh_token ?? "",
-    });
-    expect(reuse.body.error).toBe("invalid_grant");
+    // Another client can't use the new refresh token...
     const stolen = await token({
       grant_type: "refresh_token",
       client_id: again.clientId,
       refresh_token: refreshed.body.refresh_token ?? "",
     });
     expect(stolen.body.error).toBe("invalid_grant");
-
-    // Revoking in Settings ends the grant; RFC 7009 revocation works too.
+    // ...and revoking in Settings ends the grant.
     const [grant] = (await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens;
     expect((await h.api("DELETE", `/api/tokens/${grant?.id}`)).status).toBe(200);
     expect((await rawMcp({ authorization: `Bearer ${refreshed.body.access_token}` })).status).toBe(
       401,
     );
+  });
+
+  it("revokes the whole grant when a spent refresh token comes back", async () => {
+    // Regression: rotation forgot spent tokens, so after a thief refreshed first the
+    // replay was just refused and the thief's pair stayed valid (RFC 9700 §4.14.2).
+    const { clientId, verifier, code } = await signIn();
+    const first = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      code,
+      code_verifier: verifier,
+    });
+    const refresh = (refresh_token: string) =>
+      token({ grant_type: "refresh_token", client_id: clientId, refresh_token });
+    // The thief trades the stolen token in, twice over...
+    const thief1 = await refresh(first.body.refresh_token ?? "");
+    const thief2 = await refresh(thief1.body.refresh_token ?? "");
+    expect(thief2.status).toBe(200);
+    // ...then the real client shows up with the token it still holds.
+    const replay = await refresh(first.body.refresh_token ?? "");
+    expect(replay.body.error).toBe("invalid_grant");
+    expect((await rawMcp({ authorization: `Bearer ${thief2.body.access_token}` })).status).toBe(
+      401,
+    );
+    expect((await refresh(thief2.body.refresh_token ?? "")).body.error).toBe("invalid_grant");
+    expect((await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens).toEqual([]);
   });
 
   it("expires access tokens and honours RFC 7009 revocation", async () => {

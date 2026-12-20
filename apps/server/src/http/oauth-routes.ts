@@ -255,7 +255,13 @@ export function registerOAuthRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       if (grantType === "refresh_token") {
         const issued = tokens.refresh(str(body.refresh_token), client.id);
-        if (!issued) {
+        if (issued === "reused") {
+          req.log.warn(
+            { client: client.id, name: client.name },
+            "spent refresh token presented again; the grant was revoked",
+          );
+        }
+        if (!issued || issued === "reused") {
           throw new OAuthError("invalid_grant", "The refresh token is invalid, used or expired");
         }
         return tokenResponse(issued);
