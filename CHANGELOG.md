@@ -1,12 +1,9 @@
 # Changelog
 
-All notable changes to LMSafe are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+Release Please collects notable changes from Conventional Commits. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Added
+### [MCP access](https://github.com/Nsttt/lmsafe#agents-and-scripts-mcp)
 
 - An MCP endpoint at `/mcp` (Streamable HTTP) so agents can do everything the web app does:
   search the Hub, archive, update, verify, repair, move and delete archives, steer jobs, and
@@ -73,6 +70,5 @@ The first release.
 - Multi-arch container image (`linux/amd64`, `linux/arm64`) at `ghcr.io/nsttt/lmsafe`,
   running as a non-root user with a healthcheck and graceful shutdown.
 
-[Unreleased]: https://github.com/Nsttt/lmsafe/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/Nsttt/lmsafe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Nsttt/lmsafe/releases/tag/v0.1.0

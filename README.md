@@ -343,14 +343,20 @@ real RS256 ID tokens.
 
 ### Releasing
 
-1. Set the new version in every `package.json` (the root, `apps/server`, `apps/web`,
-   `packages/shared`).
-2. Move the `[Unreleased]` notes in `CHANGELOG.md` under a `## [x.y.z] - date` heading.
-3. Commit, then tag and push: `git tag vx.y.z && git push origin main vx.y.z`.
+Use Conventional Commits on `main`. Release Please opens or updates one release PR for
+LMSafe, including the changelog and all four package versions. A `fix:` bumps the patch
+version and a `feat:` bumps the minor version. Before 1.0, breaking changes bump the minor
+version too. Every push to `main` still publishes `edge`.
 
-The Release workflow checks that the tag matches the version and has a changelog section,
-runs the full gate, publishes the image to `ghcr.io/nsttt/lmsafe` with SBOM and provenance,
-and creates the GitHub Release from the changelog. Every push to `main` also publishes `edge`.
+Review and merge the release PR when you're ready to ship. Release Please tags the merge
+commit as `vX.Y.Z`, drafts a GitHub Release and starts the Release workflow on that tag.
+It checks the versions and changelog, runs the full gate, publishes the multi-arch image
+to `ghcr.io/nsttt/lmsafe` with SBOM and provenance, then publishes the release with the
+changelog notes and image digest. If publishing fails, rerun **Release** on the same tag.
+
+The workflow uses the built-in `GITHUB_TOKEN`. Under **Settings → Actions → General**,
+enable **Allow GitHub Actions to create and approve pull requests**. Release Please
+only opens and updates PRs. A maintainer decides when to merge.
 
 ## License
 
