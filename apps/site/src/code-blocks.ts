@@ -25,13 +25,10 @@ for (const code of document.querySelectorAll<HTMLElement>("pre > code")) {
   }
 
   if (!navigator.clipboard) continue;
-  let header = pre.closest(".slip")?.querySelector(".slip__head");
-  if (!header) {
-    header = document.createElement("div");
-    header.className = "code-head";
-    header.textContent = label;
-    pre.before(header);
-  }
+  const header = document.createElement("div");
+  header.className = "code-head";
+  header.textContent = label;
+  pre.before(header);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "copy";
