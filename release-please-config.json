@@ -10,7 +10,8 @@
       "extra-files": [
         { "type": "json", "path": "apps/server/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "apps/web/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "packages/shared/package.json", "jsonpath": "$.version" }
+        { "type": "json", "path": "packages/shared/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "apps/site/package.json", "jsonpath": "$.version" }
       ]
     }
   }
