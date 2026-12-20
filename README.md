@@ -65,6 +65,11 @@ queue a model from the couch.
   <img src="assets/screenshots/phone.png" width="320" alt="Discover on a phone: the same catalogue in a single column, with In safe and transfer progress">
 </p>
 
+**Agents can drive it too.** LMSafe serves a [Model Context Protocol](https://modelcontextprotocol.io)
+endpoint, so Claude Code or any other MCP client can search the Hub, archive a model, check
+for updates and follow the jobs, with the same rules as the web app. See
+[Agents and scripts (MCP)](#agents-and-scripts-mcp).
+
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
 on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
 and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
@@ -238,6 +243,45 @@ in `compose.yaml`, or map users on the NAS (`all_squash` with an `anonuid`). Whe
 refused, the error names the uid and gid LMSafe ran as. FAT32 can't hold files over 4 GB, and
 SMB and exFAT reject some characters in file names; LMSafe reports both plainly.
 
+## Agents and scripts (MCP)
+
+LMSafe serves the [Model Context Protocol](https://modelcontextprotocol.io) over Streamable HTTP
+at `/mcp`, on the same port as the web app, so an agent can do anything the web app does.
+
+**Sign-in.** MCP clients sign in with your LMSafe account. Add the endpoint to a client; for
+Claude Code:
+
+```bash
+claude mcp add --transport http lmsafe https://models.example.com/mcp
+```
+
+The client opens LMSafe in your browser. You sign in as usual (password or single sign-on) and
+choose **full** or **read-only** access for that app on a consent screen; only someone who can
+sign in to LMSafe can let an app in. Under the hood LMSafe is the app's OAuth 2.1 authorization
+server, as the MCP spec describes: clients find it through the endpoint's `401` (RFC 9728),
+register themselves (RFC 7591), and use PKCE. Access tokens last an hour and refresh tokens
+rotate on every use; an app that stays away for 30 days has to sign in again. Every connected app
+is listed in **Settings → MCP access**, with who approved it and when it was last used, and can be
+revoked there. Clients may insist on https for sign-in outside `localhost`, so set
+`LMSAFE_PUBLIC_URL` when LMSafe sits behind a reverse proxy.
+
+**Scripts** that can't open a browser use a token instead: create one in **Settings → MCP access**
+(it is shown once) and send it as `Authorization: Bearer lmsafe_...`.
+
+**Tools.** Everything the web app does, except managing sign-in itself:
+
+| Area                  | Tools                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Discover              | `search_models`, `search_datasets`, `list_facets`, `get_repo`, `list_files`                                           |
+| Archives              | `list_archives`, `get_archive_status`, `archive_repo`, `add_files`, `remove_files`, `move_archive`, `delete_archive`  |
+| Updates and integrity | `check_updates`, `get_update_diff`, `apply_update`, `verify_archive`, `repair_archive`                                |
+| Jobs                  | `list_jobs`, `get_job`, `control_job` (pause, resume, run now, cancel, retry), `set_job_files`, `clear_finished_jobs` |
+| Stores                | `list_stores`, `create_store`, `rescan_store`, `set_default_store`, `remove_store`                                    |
+| Settings              | `get_summary`, `get_settings`, `set_hf_token`                                                                         |
+
+Read-only access gets only the tools that look. The admin password and MCP access itself are
+managed in the web app only, so a connected app can't lock you out or let other apps in.
+
 ## How it works
 
 ```
@@ -269,7 +313,12 @@ Only a SHA-256 of the session id is stored. Every mutating request needs an `X-L
 which cross-site pages cannot send without a CORS preflight the server never grants. Cross-site
 fetches are refused via `Sec-Fetch-Site`. Responses carry a strict CSP, `X-Frame-Options: DENY`
 and HSTS over https. Repo ids and file paths from the Hub are validated before they touch the
-filesystem.
+filesystem. MCP access tokens (from OAuth sign-in or Settings) are stored as SHA-256 hashes too,
+are accepted only in the `Authorization` header (never as a cookie, so there is nothing for a
+cross-site page to ride on) and open the MCP endpoint only, never the cookie API. Approving an
+app takes a signed-in session and the CSRF header; redirect addresses must be registered exactly
+(https, loopback http, or an app's own scheme), and an unverified one never receives a code or an
+error.
 
 ## Development
 
