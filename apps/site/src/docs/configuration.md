@@ -25,7 +25,7 @@ The [example environment file](https://github.com/Nsttt/lmsafe/blob/main/.env.ex
 
 ## Hugging Face
 
-- `HF_TOKEN` supplies the token at startup. A token saved in **Settings** takes precedence.
+- `HF_TOKEN` supplies the required Hugging Face token at startup. A token saved in **Settings** takes precedence. LMSafe requires a token even for public repos to stay within Hugging Face's authenticated rate limits and avoid anonymous IP throttling or temporary bans during browsing and multi-connection downloads.
 - `HF_ENDPOINT` defaults to `https://huggingface.co`. Only use a mirror you trust with your token.
 
 ## Downloads and maintenance

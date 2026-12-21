@@ -124,13 +124,16 @@ else, because until then whoever opens the page first can claim it. To decide th
 front instead, set `LMSAFE_PASSWORD` (at least 12 characters) in `.env`; that also skips the
 screen, and it replaces a first-run password if you ever forget yours.
 
-LMSafe browses and downloads through a Hugging Face access token, and it requires one. After
-signing in, a second setup screen asks for a token (a **Read** token from
-[huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) is enough). LMSafe checks
-it with the Hub before saving, then stores it on the server, so it is asked for once and never
-again. You can replace or remove it later in Settings. To skip the screen entirely, set
-`HF_TOKEN` in `.env` instead. Until a token is configured, every Hub-facing API endpoint answers
-`428` with the code `hf_token_required`.
+LMSafe browses and downloads through a Hugging Face access token, and it requires one even for
+public repositories. Hugging Face enforces much stricter anonymous rate limits and can throttle or
+temporarily block unauthenticated IPs during catalog browsing, update checks, and multi-connection
+downloads. A free **Read** token from
+[huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) raises those limits,
+reduces the risk of IP bans, and also unlocks gated and private repos. After signing in, a second
+setup screen asks for a token. LMSafe checks it with the Hub before saving, then stores it on the
+server, so it is asked for once and never again. You can replace or remove it later in Settings. To
+skip the screen entirely, set `HF_TOKEN` in `.env` instead. Until a token is configured, every
+Hub-facing API endpoint answers `428` with the code `hf_token_required`.
 
 ### Sign-in
 
