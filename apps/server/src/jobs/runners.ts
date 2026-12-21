@@ -48,7 +48,7 @@ import {
   syncArchiveRow,
 } from "../services/archive-rows.ts";
 import type { StoreService } from "../services/stores.ts";
-import type { Job } from "./job.ts";
+import { type Job, VerificationFailedError } from "./job.ts";
 import type { JobManager, Runners } from "./manager.ts";
 
 export interface RunnerDeps {
@@ -456,12 +456,18 @@ export function createRunners(deps: RunnerDeps): Runners {
       const fresh = badList.filter((p) => !attempted.includes(p));
       if (fresh.length > 0) {
         await deps.repair(job.repoId, fresh, { auto: true });
-        throw new Error(
+        throw new VerificationFailedError(
           `${badList.length} file(s) failed verification (${summary}); re-downloading ${fresh.length}`,
+          badList,
+          fresh.length,
         );
       }
     }
-    throw new Error(`${badList.length} file(s) failed verification: ${summary}`);
+    throw new VerificationFailedError(
+      `${badList.length} file(s) failed verification: ${summary}`,
+      badList,
+      0,
+    );
   }
 
   return { download, move, verify };
