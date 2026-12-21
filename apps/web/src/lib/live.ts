@@ -28,6 +28,7 @@ const KEY_MAP: Record<(typeof INVALIDATE_KEYS)[number], readonly (readonly strin
   archives: [qk.archives, qk.summary, ["files"]],
   stores: [qk.stores, qk.summary],
   settings: [qk.settings],
+  bandwidth: [qk.bandwidth],
 };
 
 function parse<T>(data: string): T | null {
@@ -63,6 +64,7 @@ export function useLiveEvents(): void {
         // Catch up on anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: qk.archives });
         void queryClient.invalidateQueries({ queryKey: qk.summary });
+        void queryClient.invalidateQueries({ queryKey: qk.bandwidth });
       };
 
       source.addEventListener("jobs", (e) => {

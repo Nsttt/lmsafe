@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import { FilterChips } from "@/components/ui/tabs.tsx";
+import { BandwidthNotice } from "@/features/bandwidth/bandwidth-notice.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { useAction } from "@/lib/mutations.ts";
@@ -63,6 +64,8 @@ function JobsPage() {
           </Button>
         }
       />
+
+      <BandwidthNotice />
 
       {jobs.isPending ? (
         <div className="grid gap-3">

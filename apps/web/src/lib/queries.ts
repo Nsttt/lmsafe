@@ -14,6 +14,7 @@ export const qk = {
   stores: ["stores"] as const,
   settings: ["settings"] as const,
   notifications: ["settings", "notifications"] as const,
+  bandwidth: ["bandwidth"] as const,
   tokens: ["tokens"] as const,
   hubModels: (query: HubModelsQuery) => ["hub", "models", query] as const,
   hubModel: (repoId: string) => ["hub", "model", repoId] as const,
@@ -67,6 +68,13 @@ export const notificationsQuery = queryOptions({
   queryKey: qk.notifications,
   queryFn: () => api.settings.notifications.get(),
   staleTime: 30_000,
+});
+
+export const bandwidthQuery = queryOptions({
+  queryKey: qk.bandwidth,
+  queryFn: () => api.bandwidth.get(),
+  // The server announces every change (saves and window boundaries) over SSE.
+  staleTime: 60_000,
 });
 
 export const filesQuery = (repoId: string) =>
