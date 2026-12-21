@@ -16,6 +16,8 @@ import type { AddressInfo } from "node:net";
 export interface FakeRepo {
   sha: string;
   files: Record<string, Buffer>;
+  /** Override the canonical repo id returned by the Hub (simulates renames or casing changes). */
+  canonicalId?: string;
   gated?: boolean;
   pipelineTag?: string;
   /** Hub tags, e.g. "task_categories:question-answering" on datasets. */
@@ -151,7 +153,7 @@ export class FakeHub {
           : { rfilename, size: data.length, blobId: gitBlob(data) },
       );
       return json(res, 200, {
-        id: info[2],
+        id: repo.canonicalId ? bare(repo.canonicalId) : info[2],
         sha: repo.sha,
         pipeline_tag: repo.pipelineTag,
         gated: repo.gated ? "manual" : false,

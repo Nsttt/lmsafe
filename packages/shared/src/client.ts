@@ -8,6 +8,8 @@
  * grants), so the server uses it as the CSRF guard for cookie-authenticated calls.
  */
 import type {
+  AdoptRequest,
+  AdoptResult,
   ApiToken,
   ApiTokenCreated,
   ApiTokenCreateRequest,
@@ -32,6 +34,7 @@ import type {
   OAuthRequest,
   Settings,
   Store,
+  StoreImportResult,
   Summary,
   UpdateCheck,
   UpdateDiff,
@@ -186,7 +189,9 @@ export function createApiClient(options: ClientOptions = {}) {
       list: () => get<{ stores: Store[] }>("/api/stores"),
       create: (name: string, path: string) => post<{ store: Store }>("/api/stores", { name, path }),
       importScan: (id: string) =>
-        post<{ imported: number }>(`/api/stores/${encodeURIComponent(id)}/import`),
+        post<StoreImportResult>(`/api/stores/${encodeURIComponent(id)}/import`),
+      adopt: (id: string, req: AdoptRequest) =>
+        post<AdoptResult>(`/api/stores/${encodeURIComponent(id)}/adopt`, req),
       makeDefault: (id: string) =>
         post<{ ok: true }>(`/api/stores/${encodeURIComponent(id)}/default`),
       remove: (id: string) =>

@@ -9,6 +9,7 @@ import fastifyCookie from "@fastify/cookie";
 import fastifyHelmet from "@fastify/helmet";
 import fastifyStatic from "@fastify/static";
 import {
+  AdoptRequest,
   ApiTokenCreateRequest,
   ArchiveRequest,
   BandwidthRequest,
@@ -94,6 +95,7 @@ const HUB_ROUTES = new Set([
   "POST /api/archives/files",
   "POST /api/jobs/:id/retry",
   "PUT /api/jobs/:id/files",
+  "POST /api/stores/:id/adopt",
 ]);
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
@@ -589,6 +591,14 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/api/stores/:id/import", async (req) =>
     archives.importStore(parse(IdParams, req.params).id),
   );
+  app.post("/api/stores/:id/adopt", async (req) => {
+    const { id } = parse(IdParams, req.params);
+    const body = parse(AdoptRequest, req.body);
+    for (const repoId of body.repoIds) {
+      if (!isValidRepoId(repoId)) throw new AppError(400, `Not a valid repo id: ${repoId}`);
+    }
+    return archives.adoptUntracked(id, body.repoIds, body.revision);
+  });
   app.post("/api/stores/:id/default", async (req) => {
     stores.makeDefault(parse(IdParams, req.params).id);
     ctx.events.invalidate("stores");

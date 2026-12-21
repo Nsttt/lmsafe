@@ -14,7 +14,7 @@ import {
   openDatabase,
   storageWarnings,
 } from "../src/db/index.ts";
-import { findArchiveDirs } from "../src/fs/archive-dir.ts";
+import { findArchiveDirs, findUntrackedDirs } from "../src/fs/archive-dir.ts";
 import { describeError } from "../src/fs/errors.ts";
 import {
   classify,
@@ -217,6 +217,53 @@ describe("store filesystems", () => {
 
     const files = (await walkFiles(join(dir, "Qwen", "Qwen3-8B"))).map((f) => f.rel).sort();
     expect(files).toEqual([".lmsafe.json", "sub/nested/.lmsafe.json"]); // .nfs silly-rename skipped
+  });
+
+  it("discovers untracked model and dataset folders while skipping archives, noise and empty dirs", async () => {
+    const put = async (rel: string, data: string | Buffer = "x") => {
+      await mkdir(join(dir, rel, ".."), { recursive: true });
+      await writeFile(join(dir, rel), data);
+    };
+
+    // Valid untracked model (nested files + ignored hidden/noise entries inside it)
+    await put("org/model-a/config.json", "1234");
+    await put("org/model-a/sub/weights.bin", "123456");
+    await put("org/model-a/.git/config", "ignored-git");
+    await put("org/model-a/.cache/blob", "ignored-cache");
+    await put("org/model-a/.DS_Store", "ignored-ds");
+    await put("org/model-a/@eaDir/thumb.jpg", "ignored-noise");
+
+    // Valid untracked dataset
+    await put("datasets/acme/corpus/data/train.parquet", "0123456789");
+
+    // Existing archives (must not appear, nor their nested folders)
+    await put("Qwen/Qwen3-8B/.lmsafe.json", "{}");
+    await put("Qwen/Qwen3-8B/sub/file.bin", "archived");
+    await put("datasets/acme/archived/.lmsafe.json", "{}");
+    await put("datasets/acme/archived/data.parquet", "archived");
+    await put("gpt2/.lmsafe.json", "{}"); // legacy single-segment archive
+    await put("gpt2/onnx/model.onnx", "inside-legacy-archive");
+
+    // Empty dirs and dirs with only hidden/noise files
+    await mkdir(join(dir, "org/empty-model"), { recursive: true });
+    await put("org/only-hidden/.git/HEAD", "ref");
+    await put("org/only-hidden/.DS_Store", "ds");
+    await put("org/only-noise/@eaDir/meta", "noise");
+    await mkdir(join(dir, "datasets/acme/empty-ds"), { recursive: true });
+
+    // Hidden / NAS noise trees and invalid folder names
+    await put(".cache/org/cached/file.bin", "x");
+    await put(".snapshot/daily/org/snap/file.bin", "x");
+    await put("@eaDir/org/ea/file.bin", "x");
+    await put("#recycle/org/deleted/file.bin", "x");
+    await put("bad owner/name/file.bin", "x");
+    await put("stray-root-file.txt", "x");
+
+    const untracked = await findUntrackedDirs(dir);
+    expect(untracked).toEqual([
+      { repoId: "datasets/acme/corpus", fileCount: 1, sizeBytes: 10 },
+      { repoId: "org/model-a", fileCount: 2, sizeBytes: 10 },
+    ]);
   });
 
   it("reports where the database and each store live", async () => {

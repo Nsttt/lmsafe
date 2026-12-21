@@ -13,10 +13,10 @@
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { isSafeRepoPath, isValidRepoId } from "@lmsafe/shared";
+import { DATASET_PREFIX, isSafeRepoPath, isValidRepoId, type UntrackedRepo } from "@lmsafe/shared";
 import { z } from "zod";
 import type { RepoFile, RepoInfo } from "../hub/client.ts";
-import { atomicWrite, exists, isFilesystemNoise } from "./util.ts";
+import { atomicWrite, exists, isFilesystemNoise, walkFiles } from "./util.ts";
 
 export const META_NAME = ".lmsafe.json";
 export const INTERNAL_DIR = ".lmsafe";
@@ -80,6 +80,10 @@ export const verifyStatePath = (dir: string) => join(dir, INTERNAL_DIR, "verify.
 /** True for names that belong to LMSafe, not the repo. */
 export const isInternalName = (name: string, rel: string) =>
   rel === META_NAME || rel === INTERNAL_DIR || name.startsWith(".lmsafe-");
+
+/** True for entries ignored when scanning or adopting untracked repo folders. */
+export const isIgnoredUntrackedEntry = (name: string, rel: string) =>
+  name.startsWith(".") || isInternalName(name, rel);
 
 export function buildMeta(
   info: RepoInfo,
@@ -190,5 +194,67 @@ export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<
     }
   }
   await visit(storePath, 0);
+  return found;
+}
+
+async function listChildDirs(dir: string): Promise<string[]> {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !isFilesystemNoise(e.name))
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Candidate Hugging Face repo folders inside a store that have no `.lmsafe.json`
+ * yet: `<owner>/<name>` for models and `datasets/<owner>/<name>` for datasets.
+ * Never recurses into existing archives, hidden folders or NAS noise, and skips
+ * empty directories.
+ */
+export async function findUntrackedDirs(storePath: string): Promise<UntrackedRepo[]> {
+  const candidates: { repoId: string; dir: string }[] = [];
+
+  for (const first of await listChildDirs(storePath)) {
+    const firstDir = join(storePath, first);
+    if (await exists(join(firstDir, META_NAME))) continue;
+
+    if (first === "datasets") {
+      for (const owner of await listChildDirs(firstDir)) {
+        const ownerDir = join(firstDir, owner);
+        if (await exists(join(ownerDir, META_NAME))) continue;
+        for (const name of await listChildDirs(ownerDir)) {
+          const repoId = `${DATASET_PREFIX}${owner}/${name}`;
+          if (!isValidRepoId(repoId)) continue;
+          const dir = join(ownerDir, name);
+          if (await exists(join(dir, META_NAME))) continue;
+          candidates.push({ repoId, dir });
+        }
+      }
+      continue;
+    }
+
+    for (const name of await listChildDirs(firstDir)) {
+      const repoId = `${first}/${name}`;
+      if (!isValidRepoId(repoId)) continue;
+      const dir = join(firstDir, name);
+      if (await exists(join(dir, META_NAME))) continue;
+      candidates.push({ repoId, dir });
+    }
+  }
+
+  const found: UntrackedRepo[] = [];
+  for (const { repoId, dir } of candidates) {
+    const files = await walkFiles(dir, isIgnoredUntrackedEntry);
+    if (files.length === 0) continue;
+    found.push({
+      repoId,
+      fileCount: files.length,
+      sizeBytes: files.reduce((n, f) => n + f.size, 0),
+    });
+  }
+  found.sort((a, b) => (a.repoId < b.repoId ? -1 : a.repoId > b.repoId ? 1 : 0));
   return found;
 }

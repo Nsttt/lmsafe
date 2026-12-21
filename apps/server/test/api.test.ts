@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type AdoptResult,
   type Archive,
   type ArchiveStatus,
   type Bandwidth,
@@ -17,6 +18,7 @@ import {
   type Me,
   type Settings,
   type Store,
+  type StoreImportResult,
   type UpdateCheck,
   type UpdateDiff,
 } from "@lmsafe/shared";
@@ -1433,6 +1435,387 @@ describe("persistence", () => {
     await h.close();
     await rm(home, { recursive: true, force: true });
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl });
+  });
+});
+
+describe("discover and adopt untracked folders", () => {
+  async function defaultStore(): Promise<Store> {
+    return (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores[0]!;
+  }
+
+  async function seedFiles(baseDir: string, files: Record<string, Buffer | string>) {
+    for (const [rel, data] of Object.entries(files)) {
+      const full = join(baseDir, ...rel.split("/"));
+      await mkdir(join(full, ".."), { recursive: true });
+      await writeFile(full, data);
+    }
+  }
+
+  it("discovers untracked models and datasets on rescan and filters out noise and tracked repos", async () => {
+    await h.login();
+    const store = await defaultStore();
+
+    // Archive REPO in the default store so it is tracked
+    await archiveAndWait({ repoId: REPO });
+
+    // Create a second store with an untracked copy of REPO (already tracked in store 1),
+    // plus a genuinely untracked model and dataset, noise, and empty directories.
+    const secondPath = join(h.home, "second-store");
+    const second = (
+      await h.api<{ store: Store }>("POST", "/api/stores", { name: "second", path: secondPath })
+    ).body.store;
+
+    await seedFiles(join(secondPath, "org", "model"), { "config.json": config });
+    await seedFiles(join(secondPath, "acme", "untracked-model"), {
+      "config.json": config,
+      "sub/extra.bin": extra,
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".cache/tmp": "ignored",
+      "@eaDir/thumb": "ignored",
+    });
+    await seedFiles(join(secondPath, "datasets", "acme", "corpus"), {
+      "data/train-00000-of-00001.parquet": shard,
+      "README.md": "---\npretty_name: Test Corpus\n---\n# Corpus\n",
+    });
+    await mkdir(join(secondPath, "acme", "empty-dir"), { recursive: true });
+    await seedFiles(join(secondPath, ".git", "acme", "hidden"), { "a.bin": "x" });
+    await seedFiles(join(secondPath, "@eaDir", "acme", "noise"), { "a.bin": "x" });
+    await seedFiles(join(secondPath, "#recycle", "acme", "trash"), { "a.bin": "x" });
+    await seedFiles(join(secondPath, ".snapshot", "daily", "acme", "snap"), { "a.bin": "x" });
+
+    const res = await h.api<StoreImportResult>("POST", `/api/stores/${second.id}/import`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      imported: 0,
+      skipped: 0,
+      untracked: [
+        {
+          repoId: "acme/untracked-model",
+          fileCount: 2,
+          sizeBytes: config.length + extra.length,
+        },
+        {
+          repoId: DATASET,
+          fileCount: 2,
+          sizeBytes:
+            shard.length + Buffer.byteLength("---\npretty_name: Test Corpus\n---\n# Corpus\n"),
+        },
+      ],
+    });
+
+    // Store 1 rescan finds no untracked folders (REPO is already archived there).
+    const res1 = await h.api<StoreImportResult>("POST", `/api/stores/${store.id}/import`);
+    expect(res1.status).toBe(200);
+    expect(res1.body.untracked).toEqual([]);
+  });
+
+  it("allows rescan without an HF token while requiring auth, CSRF and an HF token for adopt", async () => {
+    const noToken = await createHarness({ HF_ENDPOINT: hub.hubUrl });
+    try {
+      await noToken.login();
+      const store = (await noToken.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores[0]!;
+      await seedFiles(join(store.path, "org", "model"), { "config.json": config });
+
+      // Rescan stays local: 200 even with no HF token configured.
+      const scan = await noToken.api<StoreImportResult>("POST", `/api/stores/${store.id}/import`);
+      expect(scan.status).toBe(200);
+      expect(scan.body.untracked).toEqual([
+        { repoId: REPO, fileCount: 1, sizeBytes: config.length },
+      ]);
+
+      // Adopt requires CSRF (403), session auth (401), and HF token (428).
+      expect(
+        (
+          await noToken.api(
+            "POST",
+            `/api/stores/${store.id}/adopt`,
+            { repoIds: [REPO] },
+            { csrf: false },
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await noToken.api(
+            "POST",
+            `/api/stores/${store.id}/adopt`,
+            { repoIds: [REPO] },
+            { cookie: null },
+          )
+        ).status,
+      ).toBe(401);
+      const blocked = await noToken.api<{ code: string }>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [REPO],
+      });
+      expect(blocked.status).toBe(428);
+      expect(blocked.body.code).toBe(HF_TOKEN_REQUIRED);
+    } finally {
+      await noToken.close();
+    }
+  });
+
+  it("adopts a full model and a dataset without downloading any bytes from the CDN", async () => {
+    await h.login();
+    const store = await defaultStore();
+    await seedFiles(join(store.path, "org", "model"), {
+      "model.safetensors": weights,
+      "config.json": config,
+      "sub/extra.bin": extra,
+      "README.md": card,
+    });
+    await seedFiles(join(store.path, "datasets", "acme", "corpus"), {
+      "data/train-00000-of-00001.parquet": shard,
+      "README.md": "---\npretty_name: Test Corpus\n---\n# Corpus\n",
+    });
+
+    const sentBefore = hub.cdnBytesSent;
+    const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+      repoIds: [REPO, DATASET, REPO], // duplicate is deduplicated
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.failed).toEqual([]);
+    expect(res.body.adopted).toHaveLength(2);
+    expect(res.body.adopted[0]).toMatchObject({
+      repoId: REPO,
+      matchedFiles: 4,
+      totalRepoFiles: 4,
+    });
+    expect(res.body.adopted[1]).toMatchObject({
+      repoId: DATASET,
+      matchedFiles: 2,
+      totalRepoFiles: 2,
+    });
+
+    await h.waitFor(settled(REPO, "verify"));
+    await h.waitFor(settled(DATASET, "verify"));
+
+    // Zero bytes transferred from CDN; zero download jobs created.
+    expect(hub.cdnBytesSent - sentBefore).toBe(0);
+    expect(h.ctx.manager.list("all").filter((j) => j.type === "download")).toEqual([]);
+
+    const verifyJobs = h.ctx.manager.list("all").filter((j) => j.type === "verify");
+    expect(verifyJobs.find((j) => j.id === res.body.adopted[0]!.verifyJobId)?.status).toBe("done");
+    expect(verifyJobs.find((j) => j.id === res.body.adopted[1]!.verifyJobId)?.status).toBe("done");
+
+    const modelMeta = JSON.parse(await readFile(join(modelDir(), ".lmsafe.json"), "utf8"));
+    expect(modelMeta).toMatchObject({ repoId: REPO, sha: SHA1, fullSnapshot: true });
+
+    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    expect(archives.find((a) => a.repoId === REPO)).toMatchObject({
+      complete: true,
+      fullSnapshot: true,
+      nFiles: 4,
+      nDownloaded: 4,
+      badFiles: [],
+    });
+    expect(archives.find((a) => a.repoId === REPO)?.verifiedAt).not.toBeNull();
+    expect(archives.find((a) => a.repoId === DATASET)).toMatchObject({
+      complete: true,
+      fullSnapshot: true,
+      nFiles: 2,
+      nDownloaded: 2,
+      badFiles: [],
+    });
+
+    // Subsequent rescan no longer lists adopted folders as untracked.
+    const rescan = await h.api<StoreImportResult>("POST", `/api/stores/${store.id}/import`);
+    expect(rescan.body.untracked).toEqual([]);
+  });
+
+  it("matches Hub-tracked dotfiles such as .gitattributes when adopting a full snapshot", async () => {
+    await h.login();
+    const store = await defaultStore();
+    const dotRepo = "acme/with-gitattributes";
+    const gitattributes = Buffer.from("*.safetensors filter=lfs diff=lfs merge=lfs -text\n");
+    hub.setRepo(dotRepo, {
+      sha: SHA1,
+      files: {
+        ".gitattributes": gitattributes,
+        "config.json": config,
+      },
+    });
+    try {
+      await seedFiles(join(store.path, "acme", "with-gitattributes"), {
+        ".gitattributes": gitattributes,
+        "config.json": config,
+        ".git/HEAD": "ref: refs/heads/main\n",
+      });
+
+      const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [dotRepo],
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.failed).toEqual([]);
+      expect(res.body.adopted).toEqual([
+        expect.objectContaining({ repoId: dotRepo, matchedFiles: 2, totalRepoFiles: 2 }),
+      ]);
+
+      await h.waitFor(settled(dotRepo, "verify"));
+      const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+      expect(archives.find((a) => a.repoId === dotRepo)).toMatchObject({
+        complete: true,
+        fullSnapshot: true,
+        nFiles: 2,
+        nDownloaded: 2,
+        badFiles: [],
+      });
+    } finally {
+      hub.repos.delete(dotRepo);
+    }
+  });
+
+  it("adopts a partial folder without deleting extra local files or downloading missing ones", async () => {
+    await h.login();
+    const store = await defaultStore();
+    await seedFiles(join(store.path, "org", "model"), {
+      "config.json": config,
+      "local-notes.txt": "keep me untouched",
+    });
+
+    const sentBefore = hub.cdnBytesSent;
+    const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+      repoIds: [REPO],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.failed).toEqual([]);
+    expect(res.body.adopted).toEqual([
+      expect.objectContaining({ repoId: REPO, matchedFiles: 1, totalRepoFiles: 4 }),
+    ]);
+
+    await h.waitFor(settled(REPO, "verify"));
+    expect(hub.cdnBytesSent - sentBefore).toBe(0);
+    expect(h.ctx.manager.list("all").filter((j) => j.type === "download")).toEqual([]);
+
+    const meta = JSON.parse(await readFile(join(modelDir(), ".lmsafe.json"), "utf8"));
+    expect(meta.fullSnapshot).toBe(false);
+    expect(meta.files.map((f: { path: string }) => f.path)).toEqual(["config.json"]);
+    expect(await readFile(join(modelDir(), "local-notes.txt"), "utf8")).toBe("keep me untouched");
+
+    const archive = await archiveRecord();
+    expect(archive).toMatchObject({
+      complete: true,
+      fullSnapshot: false,
+      nFiles: 1,
+      nDownloaded: 1,
+      badFiles: [],
+    });
+  });
+
+  it("surfaces corrupted files without auto-downloading or overwriting on adopt", async () => {
+    await h.login();
+    const store = await defaultStore();
+    const corrupted = Buffer.from(weights);
+    corrupted[0] = (corrupted[0]! + 1) & 0xff;
+    await seedFiles(join(store.path, "org", "model"), {
+      "model.safetensors": corrupted,
+      "config.json": config,
+    });
+
+    const sentBefore = hub.cdnBytesSent;
+    const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+      repoIds: [REPO],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.adopted).toHaveLength(1);
+
+    await h.waitFor(settled(REPO, "verify"));
+
+    // Verify ran with auto = false: zero CDN bytes, no download job, file untouched on disk.
+    expect(hub.cdnBytesSent - sentBefore).toBe(0);
+    expect(h.ctx.manager.list("all").filter((j) => j.type === "download")).toEqual([]);
+    expect((await readFile(join(modelDir(), "model.safetensors"))).equals(corrupted)).toBe(true);
+
+    const verifyJob = h.ctx.manager.find(res.body.adopted[0]!.verifyJobId);
+    expect(verifyJob?.status).toBe("error");
+    expect((await archiveRecord()).badFiles).toEqual(["model.safetensors"]);
+  });
+
+  it("handles mixed batches with partial success and clear per-folder errors", async () => {
+    await h.login();
+    const store = await defaultStore();
+
+    // Already archived dataset
+    await archiveAndWait({ repoId: DATASET });
+
+    // Valid untracked model
+    await seedFiles(join(store.path, "org", "model"), { "config.json": config });
+
+    // Folder whose repo does not exist on the Hub (404)
+    await seedFiles(join(store.path, "ghost", "missing"), { "weights.bin": "nope" });
+
+    // Folder matching a real Hub repo, but none of its files exist in that repo
+    hub.setRepo("acme/no-match", {
+      sha: SHA1,
+      files: { "real.safetensors": extra },
+    });
+    await seedFiles(join(store.path, "acme", "no-match"), { "unrelated.txt": "hello" });
+
+    // Folder whose Hub repo was renamed (canonical id mismatch)
+    hub.setRepo("old-org/renamed", {
+      sha: SHA1,
+      canonicalId: "new-org/renamed",
+      files: { "config.json": config },
+    });
+    await seedFiles(join(store.path, "old-org", "renamed"), { "config.json": config });
+
+    try {
+      const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [REPO, "ghost/missing", "acme/no-match", DATASET, "old-org/renamed"],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.adopted).toEqual([
+        expect.objectContaining({ repoId: REPO, matchedFiles: 1, totalRepoFiles: 4 }),
+      ]);
+      expect(res.body.failed).toEqual([
+        { repoId: "ghost/missing", error: expect.stringMatching(/not found/i) },
+        {
+          repoId: "acme/no-match",
+          error: "No files in acme/no-match match acme/no-match on the Hub",
+        },
+        { repoId: DATASET, error: expect.stringMatching(/already archived/i) },
+        { repoId: "old-org/renamed", error: expect.stringContaining("new-org/renamed") },
+      ]);
+
+      // Failed folders must never get a .lmsafe.json written to disk.
+      expect(await exists(join(store.path, "ghost", "missing", ".lmsafe.json"))).toBe(false);
+      expect(await exists(join(store.path, "acme", "no-match", ".lmsafe.json"))).toBe(false);
+      expect(await exists(join(store.path, "old-org", "renamed", ".lmsafe.json"))).toBe(false);
+
+      await h.waitFor(settled(REPO, "verify"));
+    } finally {
+      hub.repos.delete("acme/no-match");
+      hub.repos.delete("old-org/renamed");
+    }
+  });
+
+  it("rejects path traversal, unsafe repo ids and symlinks escaping the store", async () => {
+    await h.login();
+    const store = await defaultStore();
+
+    for (const badId of ["../../etc", "datasets/../etc", ".hidden/model", "a/b/c"]) {
+      const res = await h.api("POST", `/api/stores/${store.id}/adopt`, { repoIds: [badId] });
+      expect(res.status).toBe(400);
+    }
+
+    // Symlink inside the store pointing outside the store is rejected cleanly.
+    const outside = await mkdtemp(join(tmpdir(), "lmsafe-outside-"));
+    try {
+      await writeFile(join(outside, "config.json"), config);
+      await mkdir(join(store.path, "org"), { recursive: true });
+      await symlink(outside, join(store.path, "org", "model"));
+
+      const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [REPO],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.adopted).toEqual([]);
+      expect(res.body.failed).toEqual([
+        { repoId: REPO, error: expect.stringMatching(/escapes store/i) },
+      ]);
+      expect(await exists(join(outside, ".lmsafe.json"))).toBe(false);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
 
