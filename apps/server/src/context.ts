@@ -15,6 +15,7 @@ import { SessionStore } from "./auth/sessions.ts";
 import { ApiTokenService } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
 import { type Db, type DbStorage, openDatabase } from "./db/index.ts";
+import { RateLimiter } from "./download/rate-limiter.ts";
 import { Events, type Log } from "./events.ts";
 import { fsLabel } from "./fs/mounts.ts";
 import { withTimeout } from "./fs/util.ts";
@@ -24,6 +25,7 @@ import { JobManager } from "./jobs/manager.ts";
 import { createRunners } from "./jobs/runners.ts";
 import { ArchiveService } from "./services/archives.ts";
 import { NotificationService } from "./services/notifications.ts";
+import { BandwidthService } from "./services/bandwidth.ts";
 import { SettingsService } from "./services/settings.ts";
 import { StoreService } from "./services/stores.ts";
 import { VERSION } from "./version.ts";
@@ -36,6 +38,8 @@ export interface AppContext {
   log: Log;
   events: Events;
   settings: SettingsService;
+  /** The download bandwidth schedule, applied to the limiter every transfer shares. */
+  bandwidth: BandwidthService;
   hub: HubClient;
   stores: StoreService;
   archives: ArchiveService;
@@ -110,6 +114,17 @@ export async function createContext(
     storeName: (id) => stores.get(id)?.name ?? null,
   });
 
+  // One limiter for every connection of every download job: the cap is global.
+  const limiter = new RateLimiter();
+  const bandwidth = new BandwidthService({
+    settings,
+    limiter,
+    events,
+    log,
+    envLimit: config.engine.bandwidthLimit,
+  });
+  bandwidth.apply();
+
   // The manager, runners and archive service reference each other; resolve lazily.
   let manager: JobManager | null = null;
   const getManager = () => {
@@ -124,6 +139,7 @@ export async function createContext(
     events,
     log,
     engine: config.engine,
+    limiter,
     manager: getManager,
     repair: (repoId, paths, opts) => archives.repair(repoId, paths, opts),
   });
@@ -155,6 +171,7 @@ export async function createContext(
     log,
     events,
     settings,
+    bandwidth,
     hub,
     stores,
     archives,
@@ -175,6 +192,7 @@ export async function createContext(
       avatars: new TtlCache(24 * 3_600_000, 5000),
     },
     async close() {
+      bandwidth.stop();
       await withTimeout(recovering, 10_000);
       await jobManager.shutdown();
       await notifier.close();

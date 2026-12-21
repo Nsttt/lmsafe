@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type EngineOptions, type TransferFile, transferFiles } from "../src/download/engine.ts";
 import { RangeSet } from "../src/download/range-set.ts";
+import { RateLimiter } from "../src/download/rate-limiter.ts";
 import { partPath } from "../src/fs/archive-dir.ts";
 import { HubClient } from "../src/hub/client.ts";
 import { bytes, FakeHub } from "./fake-hub.ts";
@@ -188,5 +189,144 @@ describe("transferFiles", () => {
     );
     await expectContents([["w.bin", medium]]);
     expect(hub.authLeakedToCdn).toBe(false);
+  });
+});
+
+describe("transferFiles with a bandwidth limit", () => {
+  const KB = 1024;
+  const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("caps the combined rate of all connections without tripping the stall timer", async () => {
+    const { opts, files } = setup();
+    const limiter = new RateLimiter(400 * KB);
+    // 4 connections share 400 KB/s: each waits longer than stallMs (500 ms) between buffers.
+    const capped = { ...opts, chunkBytes: 128 * KB, limiter };
+    let retries = 0;
+    const start = performance.now();
+    await transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      capped,
+      new AbortController().signal,
+      { onRetry: () => retries++ },
+    );
+    const secs = (performance.now() - start) / 1000;
+    await expectContents([["sub/weights.bin", medium]]);
+    expect(retries).toBe(0);
+    // 700 KB at 400 KB/s, less the 200 KB burst and one buffer of overdraft: >= ~1.1 s.
+    expect(secs).toBeGreaterThan(1.0);
+    expect(secs).toBeLessThan(4);
+  });
+
+  it("applies a new limit to a transfer already running", async () => {
+    const { opts, files } = setup();
+    const limiter = new RateLimiter(64 * KB); // ~11 s for this file at this rate
+    let seen = 0;
+    const start = performance.now();
+    const run = transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      { ...opts, chunkBytes: 128 * KB, limiter },
+      new AbortController().signal,
+      {
+        onBytes: (_r, n) => {
+          seen += n;
+        },
+      },
+    );
+    await sleepMs(600);
+    // 32 KB burst + ~38 KB of rate + at most one buffer per connection in overdraft.
+    expect(seen).toBeLessThan(400 * KB);
+    expect(seen).toBeLessThan(medium.length);
+    limiter.setRate("unlimited");
+    await run;
+    expect((performance.now() - start) / 1000).toBeLessThan(3);
+    await expectContents([["sub/weights.bin", medium]]);
+  });
+
+  it("holds connections while paused, then resumes without spending retries", async () => {
+    const { opts, files } = setup();
+    const limiter = new RateLimiter(128 * KB);
+    let seen = 0;
+    let retries = 0;
+    const run = transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      { ...opts, chunkBytes: 128 * KB, limiter },
+      new AbortController().signal,
+      {
+        onBytes: (_r, n) => {
+          seen += n;
+        },
+        onRetry: () => retries++,
+      },
+    );
+    await sleepMs(300);
+    limiter.setRate("paused");
+    await sleepMs(50);
+    const atPause = seen;
+    const requests = hub.cdnRequests;
+    await sleepMs(1200); // well past stallMs
+    expect(seen).toBe(atPause);
+    expect(hub.cdnRequests).toBe(requests); // no reconnect attempts while paused
+    expect(seen).toBeLessThan(medium.length);
+    limiter.setRate("unlimited");
+    await run;
+    expect(retries).toBe(0);
+    await expectContents([["sub/weights.bin", medium]]);
+  });
+
+  it("holds a connection that ignored Range through a pause instead of re-reading it", async () => {
+    hub.faults = { ignoreRange: true };
+    const { opts, files } = setup();
+    const limiter = new RateLimiter(128 * KB);
+    let retries = 0;
+    let seen = 0;
+    const run = transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      { ...opts, connections: 1, chunkBytes: medium.length, limiter },
+      new AbortController().signal,
+      {
+        onBytes: (_r, n) => {
+          seen += n;
+        },
+        onRetry: () => retries++,
+      },
+    );
+    await sleepMs(300);
+    limiter.setRate("paused");
+    await sleepMs(800); // past stallMs
+    expect(seen).toBeGreaterThan(0);
+    expect(seen).toBeLessThan(medium.length);
+    limiter.setRate("unlimited");
+    await run;
+    expect(retries).toBe(0);
+    expect(hub.cdnRequests).toBe(1); // one response, read to the end
+    expect(hub.cdnBytesSent).toBe(medium.length);
+    await expectContents([["sub/weights.bin", medium]]);
+  });
+
+  it("aborts at once while waiting on the limiter", async () => {
+    const { opts, files } = setup();
+    const ctrl = new AbortController();
+    const limiter = new RateLimiter(8 * KB);
+    const run = transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      { ...opts, limiter },
+      ctrl.signal,
+    );
+    await sleepMs(300);
+    const t = performance.now();
+    ctrl.abort(new DOMException("paused", "AbortError"));
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    expect(performance.now() - t).toBeLessThan(200);
+
+    const paused = new RateLimiter("paused");
+    const ctrl2 = new AbortController();
+    const held = transferFiles(
+      files("org/model", [["sub/weights.bin", medium]]),
+      { ...opts, limiter: paused },
+      ctrl2.signal,
+    );
+    await sleepMs(100);
+    ctrl2.abort(new DOMException("cancelled", "AbortError"));
+    await expect(held).rejects.toMatchObject({ name: "AbortError" });
   });
 });

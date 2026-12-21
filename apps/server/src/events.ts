@@ -5,7 +5,7 @@
 import { EventEmitter } from "node:events";
 import type { FastifyBaseLogger } from "fastify";
 
-export type InvalidateKey = "archives" | "stores" | "settings";
+export type InvalidateKey = "archives" | "stores" | "settings" | "bandwidth";
 export type Log = Pick<FastifyBaseLogger, "info" | "warn" | "error" | "debug">;
 
 const JOBS_THROTTLE_MS = 250;

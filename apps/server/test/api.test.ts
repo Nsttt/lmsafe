@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type Archive,
   type ArchiveStatus,
+  type Bandwidth,
   type FilesResponse,
   HF_TOKEN_REQUIRED,
   type HubDatasetDetail,
@@ -752,6 +753,114 @@ describe("archiving", () => {
     expect(r.status).toBe(507);
     expect(r.body.code).toBe("insufficient_space");
     expect(orig).toBeDefined();
+  });
+});
+
+describe("bandwidth", () => {
+  beforeEach(() => h.login());
+  const KB = 1024;
+
+  it("defaults to unlimited, validates schedules and reports the window in force", async () => {
+    const initial = await h.api<Bandwidth>("GET", "/api/bandwidth");
+    expect(initial.status).toBe(200);
+    expect(initial.body).toMatchObject({
+      source: "none",
+      schedule: { defaultLimit: "unlimited", windows: [] },
+      effective: { limit: "unlimited", window: null, until: null },
+    });
+    expect(initial.body.timeZone).toBeTruthy();
+
+    const bad = [
+      { defaultLimit: 100, windows: [] }, // below 1 KB/s
+      { defaultLimit: "fast", windows: [] },
+      {
+        defaultLimit: "unlimited",
+        windows: [{ days: [1], start: "9:00", end: "17:00", limit: "paused" }],
+      },
+      {
+        defaultLimit: "unlimited",
+        windows: [{ days: [1, 1], start: "09:00", end: "17:00", limit: "paused" }],
+      },
+      {
+        defaultLimit: "unlimited",
+        windows: [{ days: [7], start: "09:00", end: "17:00", limit: "paused" }],
+      },
+    ];
+    for (const schedule of bad) {
+      const r = await h.api("PUT", "/api/bandwidth", { schedule });
+      expect(r.status, JSON.stringify(schedule)).toBe(400);
+    }
+    expect((await h.api("PUT", "/api/bandwidth", { schedule: null }, { csrf: false })).status).toBe(
+      403,
+    );
+
+    // Every day, all day: the window always applies, so the limit never changes.
+    const allWeek = { days: [0, 1, 2, 3, 4, 5, 6], start: "00:00", end: "00:00", limit: "paused" };
+    const set = await h.api<Bandwidth>("PUT", "/api/bandwidth", {
+      schedule: { defaultLimit: 5 * 1024 * KB, windows: [allWeek] },
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body).toMatchObject({
+      source: "ui",
+      effective: { limit: "paused", window: 0, until: null },
+    });
+    expect(h.ctx.bandwidth.state().source).toBe("ui");
+
+    const cleared = await h.api<Bandwidth>("PUT", "/api/bandwidth", { schedule: null });
+    expect(cleared.body).toMatchObject({ source: "none", effective: { limit: "unlimited" } });
+  });
+
+  it("takes its default from LMSAFE_BANDWIDTH_LIMIT until a schedule is saved", async () => {
+    await h.close();
+    h = await createHarness({
+      HF_ENDPOINT: hub.hubUrl,
+      HF_TOKEN: hub.token,
+      LMSAFE_BANDWIDTH_LIMIT: "2MB",
+    });
+    await h.login();
+    const r = await h.api<Bandwidth>("GET", "/api/bandwidth");
+    expect(r.body).toMatchObject({
+      source: "env",
+      schedule: { defaultLimit: 2 * 1024 * KB, windows: [] },
+      effective: { limit: 2 * 1024 * KB },
+    });
+    expect(() =>
+      loadConfig({ LMSAFE_PASSWORD: LOCAL_PASSWORD, LMSAFE_BANDWIDTH_LIMIT: "fast" }),
+    ).toThrow(/LMSAFE_BANDWIDTH_LIMIT/);
+  });
+
+  it("caps a running download and lifts the cap without restarting it", async () => {
+    const set = await h.api<Bandwidth>("PUT", "/api/bandwidth", {
+      schedule: { defaultLimit: 256 * KB, windows: [] },
+    });
+    expect(set.status).toBe(200);
+    const { body } = await h.api<{ job: Job }>("POST", "/api/archives", { repoId: REPO });
+    const jobId = body.job.id;
+    await h.waitFor((jobs) => (jobs.find((j) => j.id === jobId)?.doneBytes ?? 0) > 0, 5000);
+    const t0 = performance.now();
+    const b0 = h.ctx.manager.find(jobId)!.doneBytes;
+    await new Promise((r) => setTimeout(r, 1500));
+    const job = h.ctx.manager.find(jobId)!;
+    const rate = (job.doneBytes - b0) / ((performance.now() - t0) / 1000);
+    expect(job.status).toBe("running");
+    // 256 KB/s, plus burst and per-connection overdraft (4 connections × 64 KB buffers).
+    expect(rate).toBeLessThan(256 * KB * 1.8);
+    expect(job.doneBytes).toBeLessThan(weights.length / 2);
+
+    const sentBefore = hub.cdnBytesSent;
+    const lifted = await h.api<Bandwidth>("PUT", "/api/bandwidth", {
+      schedule: { defaultLimit: "unlimited", windows: [] },
+    });
+    expect(lifted.body.effective.limit).toBe("unlimited");
+    const start = performance.now();
+    await h.waitFor((jobs) => jobs.find((j) => j.id === jobId)?.status === "done", 10_000);
+    expect(performance.now() - start).toBeLessThan(5000);
+    const done = h.ctx.manager.find(jobId)!;
+    expect(done.retries).toBe(0); // same job, same connections: nothing restarted
+    // Only what was still missing was fetched after the change.
+    expect(hub.cdnBytesSent - sentBefore).toBeLessThan(weights.length + extra.length);
+    await h.waitFor(settled(REPO, "verify"));
+    expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights)).toBe(true);
   });
 });
 

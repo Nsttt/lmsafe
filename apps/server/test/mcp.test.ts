@@ -196,7 +196,14 @@ describe("MCP tools", () => {
     const tools = (await client.listTools()).tools;
     const names = tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["search_models", "list_archives", "get_job"]));
-    for (const name of ["archive_repo", "delete_archive", "control_job", "remove_files"]) {
+    expect(names).toContain("get_bandwidth");
+    for (const name of [
+      "archive_repo",
+      "delete_archive",
+      "control_job",
+      "remove_files",
+      "set_bandwidth",
+    ]) {
       expect(names).not.toContain(name);
     }
     expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
@@ -730,5 +737,28 @@ describe("MCP tools for the rest of the app", () => {
       imported: 0,
     });
     expect(await call(client, "clear_finished_jobs")).toMatchObject({ removed: 0 });
+  });
+
+  it("reads and sets the bandwidth schedule", async () => {
+    const client = await connect((await createToken("agent")).secret);
+    expect(await call(client, "get_bandwidth")).toMatchObject({
+      source: "none",
+      effective: { limit: "unlimited" },
+    });
+    const night = { days: [5], start: "22:00", end: "06:00", limit: "unlimited" };
+    const set = await call<{ source: string; schedule: { windows: unknown[] } }>(
+      client,
+      "set_bandwidth",
+      { schedule: { defaultLimit: 4 * 1024 * 1024, windows: [night] } },
+    );
+    expect(set).toMatchObject({ source: "ui", schedule: { windows: [night] } });
+    expect(h.ctx.bandwidth.schedule().schedule.defaultLimit).toBe(4 * 1024 * 1024);
+    const bad = await client.callTool({
+      name: "set_bandwidth",
+      arguments: { schedule: { defaultLimit: "slow", windows: [] } },
+    });
+    expect(bad.isError).toBe(true);
+    await call(client, "set_bandwidth", { schedule: null });
+    expect(h.ctx.bandwidth.state().source).toBe("none");
   });
 });

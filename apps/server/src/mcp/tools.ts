@@ -6,6 +6,7 @@
  * A read-only token only gets the tools that look; the rest are not even listed.
  */
 import {
+  BandwidthSchedule,
   DATASET_FORMATS,
   DATASET_MODALITIES,
   DATASET_SIZES,
@@ -393,6 +394,17 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     run(() => settingsView(ctx)),
   );
 
+  server.registerTool(
+    "get_bandwidth",
+    {
+      title: "Download bandwidth",
+      description:
+        'The download speed schedule and the limit in force now (bytes/s, "unlimited" or "paused"), shared by all running downloads. Windows are weekly, in the server\'s time zone (timeZone); effective.until is when the limit next changes.',
+      annotations: READ,
+    },
+    run(() => ctx.bandwidth.state()),
+  );
+
   if (principal.readOnly) return server;
 
   // ---------------------------------------------------------------- changes
@@ -696,6 +708,30 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       stores.remove(storeId);
       ctx.events.invalidate("stores");
       return { ok: true };
+    }),
+  );
+
+  server.registerTool(
+    "set_bandwidth",
+    {
+      title: "Set the download bandwidth schedule",
+      description:
+        'Replace the download speed schedule; running downloads pick it up at once. defaultLimit applies outside every window. A limit is bytes per second (at least 1024), "unlimited", or "paused" (downloads wait until it lifts). Windows: days 0 = Sunday … 6 = Saturday, start/end "HH:MM" in the server\'s time zone; an end at or before the start runs past midnight; overlapping windows take the most restrictive limit. Pass schedule null to drop the saved schedule (back to LMSAFE_BANDWIDTH_LIMIT, or unlimited). Read get_bandwidth first and change only what the user asked for.',
+      inputSchema: z.object({ schedule: BandwidthSchedule.nullable() }),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    run(({ schedule }: { schedule: BandwidthSchedule | null }) => {
+      const state = ctx.bandwidth.set(schedule);
+      ctx.log.info(
+        { token: principal.name, cleared: schedule === null },
+        "bandwidth schedule changed over MCP",
+      );
+      return state;
     }),
   );
 

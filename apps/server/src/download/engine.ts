@@ -14,6 +14,10 @@
  *   per file and dropped when they expire.
  * - Complete files are fsynced and renamed into place atomically.
  * - Abort (pause) flushes the sidecars, so the next run fetches only the gaps.
+ * - An optional shared `RateLimiter` caps the bytes read across every connection
+ *   of every job. Time spent waiting on it never counts as a stall; while it is
+ *   paused, connections are released and wait to reopen without spending retries
+ *   (except a response that ignored Range, which is held so its prefix isn't re-read).
  */
 
 import type { FileHandle } from "node:fs/promises";
@@ -23,6 +27,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { atomicWrite, syncDir } from "../fs/util.ts";
 import { chunk, type Range, RangeSet } from "./range-set.ts";
+import type { RateLimiter } from "./rate-limiter.ts";
 
 export interface TransferFile {
   /** Repo-relative path (used for progress reporting). */
@@ -47,6 +52,8 @@ export interface EngineOptions {
   chunkBytes: number;
   stallMs: number;
   maxRetries?: number;
+  /** Bandwidth cap shared with every other transfer; omitted = unthrottled. */
+  limiter?: RateLimiter;
 }
 
 export interface TransferCallbacks {
@@ -207,6 +214,7 @@ export async function transferFiles(
   const states: FileState[] = [];
   const queue: WorkItem[] = [];
   const maxRetries = opts.maxRetries ?? 8;
+  const limiter = opts.limiter;
 
   const finish = async (state: FileState) => {
     const h = await state.open();
@@ -254,6 +262,8 @@ export async function transferFiles(
     let attempt = 0;
     for (;;) {
       combined.throwIfAborted();
+      // Bandwidth paused by the schedule: hold here (no connection, no retries spent).
+      if (limiter?.paused) await limiter.whenOpen(combined);
       const gaps = state.ranges.missing(item.range[0], item.range[1]);
       if (gaps.length === 0) return;
       const [start, end] = [gaps[0]![0], gaps[gaps.length - 1]![1]];
@@ -356,19 +366,19 @@ export async function transferFiles(
 
       const handle = await state.open();
       let pos = start;
-      for await (const value of res.body as unknown as AsyncIterable<Uint8Array>) {
-        resetTimer();
+      /** Write what arrived; true once the range is complete. */
+      const consume = async (value: Uint8Array): Promise<boolean> => {
         let buf = value;
         if (skip > 0) {
           if (buf.length <= skip) {
             skip -= buf.length;
-            continue;
+            return false;
           }
           buf = buf.subarray(skip);
           skip = 0;
         }
         const take = Math.min(buf.length, end - pos);
-        if (take <= 0) break;
+        if (take <= 0) return true;
         let written = 0;
         while (written < take) {
           const { bytesWritten } = await handle.write(buf, written, take - written, pos + written);
@@ -378,8 +388,33 @@ export async function transferFiles(
         pos += take;
         cb.onBytes?.(state.file.rel, take);
         await state.flush();
-        if (pos >= end) break;
+        return pos >= end;
+      };
+      // A server that ignored Range sends from byte 0, so reconnecting would re-read the prefix.
+      const resumable = res.status === 206;
+      let released = false;
+      for await (const value of res.body as unknown as AsyncIterable<Uint8Array>) {
+        resetTimer();
+        let granted = true;
+        if (limiter && !limiter.unlimited) {
+          // Waiting for bandwidth is not a stall: stop the clock until the bytes are granted.
+          clearTimeout(timer);
+          granted = await limiter.take(value.length, requestSignal);
+          // Without Range, hold the connection through a pause instead of losing its progress.
+          while (!granted && !resumable) {
+            await limiter.whenOpen(requestSignal);
+            granted = await limiter.take(value.length, requestSignal);
+          }
+          resetTimer();
+        }
+        // Bytes already received are kept even when the limiter just paused.
+        if (await consume(value)) break;
+        if (!granted) {
+          released = true;
+          break; // leaving the loop cancels the body and frees the connection
+        }
       }
+      if (released) return; // runItem waits for the limiter to reopen, then resumes the gap
       if (pos < end) {
         if (stalled) throw new TransferError("connection stalled");
         throw new TransferError("connection closed early");

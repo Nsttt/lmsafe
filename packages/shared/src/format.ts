@@ -53,3 +53,10 @@ export function formatRelative(iso: string | null | undefined, now = Date.now())
   if (abs < 31_536_000) return rtf.format(Math.round(diff / 2_592_000), "month");
   return rtf.format(Math.round(diff / 31_536_000), "year");
 }
+
+/** A bandwidth cap for display: "Unlimited", "Paused" or "12 MB/s". */
+export function formatLimit(limit: number | "unlimited" | "paused"): string {
+  if (limit === "unlimited") return "Unlimited";
+  if (limit === "paused") return "Paused";
+  return `${formatBytes(limit)}/s`;
+}

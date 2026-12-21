@@ -4,7 +4,7 @@
  */
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { MIN_PASSWORD_LENGTH } from "@lmsafe/shared";
+import { MAX_BANDWIDTH_LIMIT, MIN_BANDWIDTH_LIMIT, MIN_PASSWORD_LENGTH } from "@lmsafe/shared";
 import { z } from "zod";
 
 const bool = z
@@ -31,6 +31,38 @@ const int = (def: number, min = 0) =>
     .min(min)
     .optional()
     .transform((v) => v ?? def);
+
+const UNITS: Record<string, number> = { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+
+/**
+ * A download speed such as "20MB" (per second, binary units like the rest of
+ * the UI: 1 MB = 1024 KB), "500K" or "1.5 MB/s". "0" or "unlimited" lifts the cap.
+ */
+export function parseBandwidth(value: string): number | "unlimited" | null {
+  const v = value.trim().toLowerCase();
+  if (v === "unlimited" || v === "0") return "unlimited";
+  // No "ps" suffix: "20Mbps" usually means megabits, and reading it as bytes would be 8x off.
+  const m = /^(\d+(?:\.\d+)?)\s*([kmg]?)i?b?(?:\/s)?$/.exec(v);
+  if (!m) return null;
+  const bytes = Math.round(Number(m[1]) * UNITS[m[2]!]!);
+  return bytes >= MIN_BANDWIDTH_LIMIT && bytes <= MAX_BANDWIDTH_LIMIT ? bytes : null;
+}
+
+const bandwidth = z
+  .string()
+  .optional()
+  .transform((v, c) => {
+    if (v == null) return null;
+    const parsed = parseBandwidth(v);
+    if (parsed === null) {
+      c.addIssue({
+        code: "custom",
+        message: 'expected a speed such as "20MB" or "500K" (at least 1K), or "unlimited"',
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
 
 const Env = z.object({
   LMSAFE_HOST: z.string().default("127.0.0.1"),
@@ -76,6 +108,8 @@ const Env = z.object({
   LMSAFE_CONNECTIONS: int(8, 1),
   LMSAFE_CHUNK_MB: int(32, 1),
   LMSAFE_STALL_SECS: int(60, 5),
+  /** Default download speed cap shared by all jobs, until a schedule is saved in Settings. */
+  LMSAFE_BANDWIDTH_LIMIT: bandwidth,
   LMSAFE_UPDATE_CHECK_HOURS: int(12, 0),
   LMSAFE_JOB_HISTORY_DAYS: int(30, 1),
 
@@ -172,6 +206,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       connections: e.LMSAFE_CONNECTIONS,
       chunkBytes: e.LMSAFE_CHUNK_MB * 1024 * 1024,
       stallMs: e.LMSAFE_STALL_SECS * 1000,
+      /** Bytes per second or "unlimited"; null when unset. */
+      bandwidthLimit: e.LMSAFE_BANDWIDTH_LIMIT,
       updateCheckHours: e.LMSAFE_UPDATE_CHECK_HOURS,
       jobHistoryDays: e.LMSAFE_JOB_HISTORY_DAYS,
     },
