@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "assets": "node scripts/assets.mjs",
-    "dev": "pnpm assets && astro dev",
     "build": "pnpm assets && astro build",
-    "typecheck": "pnpm assets && astro sync && tsc --noEmit --runExternalCode",
+    "deploy": "pnpm build && cf deploy dist",
+    "dev": "pnpm assets && astro dev",
     "preview": "astro preview",
-    "deploy": "pnpm build && cf deploy dist"
+    "typecheck": "pnpm assets && astro sync && tsrs --noEmit --runExternalCode"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "5.3.1",

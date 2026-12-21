@@ -5,8 +5,11 @@ Self-hosted Hugging Face model archiver. pnpm monorepo: `apps/server` (Fastify, 
 
 ## Gate
 
-`pnpm check` (biome + typecheck + tests) must pass; `pnpm build` must succeed. Bugs get a regression
+`pnpm check` (oxlint + oxfmt + typecheck + tests) must pass; `pnpm build` must succeed. Bugs get a regression
 test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover most flows).
+Lint is oxlint with `@nkzw/oxlint-config` (type-aware through tsrs), format is oxfmt; typecheck is
+`tsrs`. Call oxlint through `pnpm lint`/`pnpm format`: they set `TSRS_LINT_RUN_EXTERNAL_CODE=1` so
+reylo's SQL types load. Fix findings rather than disabling rules.
 
 ## Rules
 
@@ -22,7 +25,7 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
   then `db:dev`. Never edit an applied migration. CI and Docker use `db:prepare` (`reylo migrate deploy`;
   reylo refuses `migrate dev` when `CI` is set).
 - **SQL lives in `.sql` files** under `apps/server/src/db/queries/`, typed by reylo
-  (`tsc --runExternalCode`). Alias columns to camelCase; select flags as `x = 1 as "x"` to get booleans.
+  (`tsrs --runExternalCode`). Alias columns to camelCase; select flags as `x = 1 as "x"` to get booleans.
 - **Server runs TS from source in dev** (Node type stripping: erasable syntax only, `.ts` import
   extensions) and **as a Rolldown bundle in production** (`dist/main.js`): reylo must stay bundled
   there or its embedded migrations are lost.
