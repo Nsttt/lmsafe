@@ -1,6 +1,6 @@
 import { formatBytes, type HubModelDetail } from "@lmsafe/shared";
 import { Download, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Checkbox } from "@/components/ui/misc.tsx";
@@ -10,9 +10,12 @@ import { cn } from "@/lib/utils.ts";
 export function ModelFiles({
   detail,
   onArchive,
+  tag,
 }: {
   detail: Pick<HubModelDetail, "files" | "totalBytes">;
   onArchive: (paths?: string[]) => void;
+  /** Extra tags after the path, e.g. a GGUF quant label. */
+  tag?: (path: string) => ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -78,6 +81,7 @@ export function ModelFiles({
               <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={f.path}>
                 {f.path}
               </span>
+              {tag?.(f.path)}
               {f.lfs ? (
                 <span className="rounded-sm border border-border px-1 text-[10px] font-semibold tracking-wide text-muted-foreground">
                   LFS

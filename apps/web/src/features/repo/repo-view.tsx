@@ -42,6 +42,7 @@ export function RepoView<D extends RepoDetail>({
   detail,
   badges,
   side,
+  fileTag,
 }: {
   /** Our repo id: "owner/name" or "datasets/owner/name". */
   repoId: string;
@@ -50,6 +51,8 @@ export function RepoView<D extends RepoDetail>({
   badges: (d: D) => ReactNode;
   /** Panels under the archive panel. */
   side: (d: D) => ReactNode;
+  /** Extra tag on a file row in the Files tab (GGUF quant and memory estimate). */
+  fileTag?: (path: string) => ReactNode;
 }) {
   const archives = useQuery(archivesQuery);
   const jobs = useQuery(jobsQuery);
@@ -158,7 +161,11 @@ export function RepoView<D extends RepoDetail>({
             )}
           </TabsContent>
           <TabsContent value="files">
-            <ModelFiles detail={d} onArchive={(paths) => setArchiveFiles(paths ?? "all")} />
+            <ModelFiles
+              detail={d}
+              tag={fileTag}
+              onArchive={(paths) => setArchiveFiles(paths ?? "all")}
+            />
           </TabsContent>
         </Tabs>
 
@@ -217,18 +224,24 @@ function RepoBreadcrumb({ repoId }: { repoId: string }) {
 export function SideSection({
   title,
   icon,
+  action,
   children,
 }: {
   title: string;
   icon?: ReactNode;
+  /** A small control at the end of the heading row. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="grid gap-2 rounded-lg border border-border bg-surface p-4 shadow-soft">
-      <h2 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {icon}
-        {title}
-      </h2>
+      <div className="flex items-center gap-1.5">
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          {icon}
+          {title}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
   );
