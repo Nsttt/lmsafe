@@ -58,6 +58,12 @@ the next download. Progress, speed and ETA update live in the browser.
 
 ![The Jobs page: a 3.2 GB download at 78% with speed and ETA, above the history of finished downloads and verifications](assets/screenshots/jobs.png)
 
+**Notifications.** LMSafe can tell you when an update check finds new revisions, a download
+finishes, a job fails or verification still fails after the automatic re-download. It sends
+them to a JSON webhook, an ntfy topic or an Apprise API server, which reaches Telegram,
+Discord, Matrix, email and more. Set it up in **Settings → Notifications**. The
+[notifications docs](apps/site/src/docs/notifications.md) describe the webhook payload.
+
 **Works on a phone.** The whole app adapts to small screens, so you can check on a download or
 queue a model from the couch.
 
@@ -285,6 +291,8 @@ revoked there. Clients may insist on https for sign-in outside `localhost`, so s
 
 Read-only access gets only the tools that look. The admin password and MCP access itself are
 managed in the web app only, so a connected app can't lock you out or let other apps in.
+Notification settings are web-only too: they decide where the server sends outgoing requests,
+so a connected app can't redirect them.
 
 ## How it works
 
