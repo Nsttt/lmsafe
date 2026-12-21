@@ -41,7 +41,7 @@ function toWebRequest(req: FastifyRequest, signal: AbortSignal): Request {
 }
 
 export function registerMcp(app: FastifyInstance, ctx: AppContext) {
-  app.decorateRequest("apiToken", null);
+  if (!app.hasRequestDecorator("apiToken")) app.decorateRequest("apiToken", null);
 
   const handler = createMcpHandler(
     ({ authInfo }) => {
