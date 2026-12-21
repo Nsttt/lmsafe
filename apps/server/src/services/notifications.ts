@@ -419,9 +419,15 @@ export class NotificationService {
     } catch {
       // the body is only a hint
     }
+    // The reason phrase and body come from the receiver, which may echo what it was sent.
+    const reason = res.statusText ? ` ${res.statusText}` : "";
     throw new DeliveryError(
-      `the destination answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}` +
-        (detail ? ` (${scrub(this.#redact(detail), cfg)})` : ""),
+      scrub(
+        this.#redact(
+          `the destination answered ${res.status}${reason}${detail ? ` (${detail})` : ""}`,
+        ),
+        cfg,
+      ),
       res.status >= 500 || res.status === 429,
     );
   }
@@ -450,7 +456,10 @@ export class NotificationService {
     return this.#redactDeep(payload) as NotificationPayload;
   }
 
-  /** Whether `value` carries a credential: as written, percent-decoded or inside Basic auth. */
+  /**
+   * Whether `value` carries a credential: as written, percent-decoded, or wrapped in base64
+   * (Basic auth, or a query value such as ntfy's `?auth=`, which holds a base64 header).
+   */
   #hasCredential(value: string): boolean {
     // Escapes decode as bytes with invalid UTF-8 replaced, like a receiver's query parser:
     // malformed bytes never hide the valid ones around them.
@@ -459,10 +468,18 @@ export class NotificationService {
       .replace(/(%[0-9a-fA-F]{2})+/g, (run) =>
         Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"),
       );
-    // Basic credentials are only base64: a token used as the password is still that token.
-    const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]+)\s*$/i.exec(value)?.[1];
-    const unwrapped = basic ? Buffer.from(basic, "base64").toString("utf8") : "";
-    return [value, decoded, unwrapped].some((v) => this.#redact(v) !== v);
+    const candidates = [value, decoded];
+    try {
+      for (const v of new URL(value).searchParams.values()) candidates.push(v, unbase64(v));
+    } catch {
+      // not a URL
+    }
+    // Base64 is no disguise: a token used as a Basic password is still that token.
+    for (const c of [...candidates]) {
+      const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]+)\s*$/i.exec(c)?.[1];
+      if (basic) candidates.push(unbase64(basic));
+    }
+    return candidates.some((v) => this.#redact(v) !== v);
   }
 
   #redactDeep(value: unknown): unknown {
@@ -501,6 +518,10 @@ export class NotificationService {
     this.#closing.abort();
     await this.idle();
   }
+}
+
+function unbase64(v: string): string {
+  return /^[A-Za-z0-9+/=_-]{8,}$/.test(v) ? Buffer.from(v, "base64").toString("utf8") : "";
 }
 
 /** The URL as fetch will send it; unparsable input is left for validation to reject. */
