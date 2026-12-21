@@ -165,11 +165,13 @@ function StoreCard({ store }: { store: Store }) {
                   <Star /> default
                 </Badge>
               ) : null}
-              {importScan.isPending ? (
-                <Badge tone="outline">
-                  <LoaderCircle className="animate-spin" aria-hidden /> scanning
-                </Badge>
-              ) : null}
+              <span role="status" aria-live="polite" className="contents">
+                {importScan.isPending ? (
+                  <Badge tone="outline">
+                    <LoaderCircle className="animate-spin" aria-hidden /> scanning
+                  </Badge>
+                ) : null}
+              </span>
               {!store.reachable ? (
                 <Badge tone="danger">
                   <TriangleExclamationPoint /> not responding

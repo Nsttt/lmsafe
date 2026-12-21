@@ -2,6 +2,7 @@
  * Archive operations behind the API: archiving, file selection, updates,
  * verification/repair, moves, deletion and store import.
  */
+import type { Dirent, Stats } from "node:fs";
 import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import {
@@ -106,17 +107,15 @@ const ADOPT_OP_TIMEOUT_MS = 10_000;
 export interface ImportHooks {
   scanUntracked: typeof findUntrackedDirs | null;
   untrackedTimeoutMs: number | null;
-  scanAdopt: typeof scanAdoptDir | null;
   adoptOpTimeoutMs: number | null;
-  adoptReaddir: ((dir: string) => Promise<Array<import("node:fs").Dirent>>) | null;
-  adoptLstat: typeof lstat | null;
+  adoptReaddir: ((dir: string) => Promise<Array<Dirent>>) | null;
+  adoptLstat: ((path: string) => Promise<Stats>) | null;
 }
 
 /** Test seams for store rescan and adoption scan timing. */
 export const importHooks: ImportHooks = {
   scanUntracked: null,
   untrackedTimeoutMs: null,
-  scanAdopt: null,
   adoptOpTimeoutMs: null,
   adoptReaddir: null,
   adoptLstat: null,
@@ -1043,11 +1042,22 @@ export class ArchiveService {
     const adopted: Array<AdoptedRepo> = [];
     const failed: Array<AdoptFailure> = [];
 
-    for (const repoId of unique(repoIds)) {
+    const uniqueIds = unique(repoIds);
+    for (let i = 0; i < uniqueIds.length; i++) {
+      const repoId = uniqueIds[i]!;
       try {
         adopted.push(await this.#adoptOne(store, realStore, repoId, revision));
       } catch (error) {
-        failed.push({ repoId, error: adoptErrorMessage(error) });
+        const message = adoptErrorMessage(error);
+        failed.push({ repoId, error: message });
+        // Once the store stalls/becomes unreachable, fail remaining entries immediately
+        // instead of blocking another probe timeout per repo.
+        if (error instanceof AppError && error.code === "store_unreachable") {
+          for (let j = i + 1; j < uniqueIds.length; j++) {
+            failed.push({ repoId: uniqueIds[j]!, error: message });
+          }
+          break;
+        }
       }
     }
 
@@ -1105,19 +1115,25 @@ export class ArchiveService {
     let dirStat: Awaited<ReturnType<typeof lstat>> | null = null;
     for (const seg of repoId.split("/")) {
       segPath = join(segPath, seg);
-      const segStat = await withTimeout(
-        lstat(segPath).catch(() => null),
-        STORE_PROBE_MS,
-      );
+      let segStat: Awaited<ReturnType<typeof lstat>> | typeof TIMED_OUT;
+      try {
+        segStat = await withTimeout(lstat(segPath), STORE_PROBE_MS);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") {
+          throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+        }
+        if (code === "ENOTDIR") {
+          throw new AppError(400, `${repoId} is not a directory`);
+        }
+        throw error;
+      }
       if (segStat === TIMED_OUT) {
         throw new AppError(
           503,
           `Store "${store.name}" is not responding (${store.path})`,
           "store_unreachable",
         );
-      }
-      if (!segStat) {
-        throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
       }
       if (segStat.isSymbolicLink()) {
         const resolved = await withTimeout(
@@ -1131,7 +1147,7 @@ export class ArchiveService {
             "store_unreachable",
           );
         }
-        if (resolved && !resolved.startsWith(storePrefix)) {
+        if (resolved && resolved !== realStore && !resolved.startsWith(storePrefix)) {
           throw new UnsafePathError(`folder escapes store: ${repoId}`);
         }
         throw new AppError(
@@ -1144,7 +1160,15 @@ export class ArchiveService {
     if (!dirStat?.isDirectory()) {
       throw new AppError(400, `${repoId} is not a directory`);
     }
-    const realDir = await withTimeout(realpath(dir), STORE_PROBE_MS);
+    let realDir: string | typeof TIMED_OUT;
+    try {
+      realDir = await withTimeout(realpath(dir), STORE_PROBE_MS);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+      }
+      throw error;
+    }
     if (realDir === TIMED_OUT) {
       throw new AppError(
         503,
@@ -1172,14 +1196,9 @@ export class ArchiveService {
       throw new AppError(409, `${info.id} is already archived`);
     }
 
-    const scanFn = importHooks.scanAdopt ?? scanAdoptDir;
     let local: Awaited<ReturnType<typeof scanAdoptDir>>;
     try {
-      local = await scanFn(dir, {
-        opTimeoutMs: importHooks.adoptOpTimeoutMs ?? ADOPT_OP_TIMEOUT_MS,
-        readdir: importHooks.adoptReaddir ?? undefined,
-        lstat: importHooks.adoptLstat ?? undefined,
-      });
+      local = await scanAdoptDir(dir);
     } catch (error) {
       if (error instanceof AdoptScanStalledError) {
         throw new AppError(
@@ -1263,35 +1282,28 @@ export class ArchiveService {
 
 class AdoptScanStalledError extends Error {}
 
-interface ScanAdoptOptions {
-  opTimeoutMs?: number;
-  readdir?: (dir: string) => Promise<Array<import("node:fs").Dirent>>;
-  lstat?: typeof lstat;
-}
-
 /**
  * Walk a candidate folder once for adoption. Keeps real regular files (including
  * Hub-tracked dotfiles such as `.gitattributes`), skips hidden directories (`.git`,
  * `.cache`), LMSafe internals, and NAS noise, and records any symlinks without
  * following them so symlinked files or directories are refused cleanly.
  * Bounds each individual `readdir` and `lstat` so dead mounts fail fast without
- * capping large healthy folders on slow shares.
+ * capping large healthy folders on slow shares; non-ENOENT I/O errors propagate
+ * so adoption never writes incomplete metadata on a failing store.
  */
-async function scanAdoptDir(
-  dir: string,
-  opts: ScanAdoptOptions = {},
-): Promise<{
+async function scanAdoptDir(dir: string): Promise<{
   files: Map<string, number>;
   symlinks: Set<string>;
 }> {
-  const opTimeoutMs = opts.opTimeoutMs ?? ADOPT_OP_TIMEOUT_MS;
-  const readDir = opts.readdir ?? ((abs: string) => readdir(abs, { withFileTypes: true }));
-  const statEntry = opts.lstat ?? lstat;
+  const opTimeoutMs = importHooks.adoptOpTimeoutMs ?? ADOPT_OP_TIMEOUT_MS;
+  const readDir =
+    importHooks.adoptReaddir ?? ((abs: string) => readdir(abs, { withFileTypes: true }));
+  const statEntry = importHooks.adoptLstat ?? lstat;
   const files = new Map<string, number>();
   const symlinks = new Set<string>();
 
   async function visit(abs: string, rel: string): Promise<void> {
-    let entries: Array<import("node:fs").Dirent>;
+    let entries: Array<Dirent>;
     try {
       const result = await withTimeout(readDir(abs), opTimeoutMs);
       if (result === TIMED_OUT) {
@@ -1299,10 +1311,10 @@ async function scanAdoptDir(
       }
       entries = result;
     } catch (error) {
-      if (error instanceof AdoptScanStalledError) {
-        throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return;
       }
-      return;
+      throw error;
     }
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
@@ -1331,10 +1343,10 @@ async function scanAdoptDir(
             files.set(childRel, st.size);
           }
         } catch (error) {
-          if (error instanceof AdoptScanStalledError) {
-            throw error;
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            continue;
           }
-          // vanished mid-walk
+          throw error;
         }
       }
     }
