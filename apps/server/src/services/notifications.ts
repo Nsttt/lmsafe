@@ -452,14 +452,13 @@ export class NotificationService {
 
   /** Whether `value` carries a credential: as written, percent-decoded or inside Basic auth. */
   #hasCredential(value: string): boolean {
-    // Each run of escapes is decoded on its own, so one malformed escape can't hide the rest.
-    const decoded = value.replace(/\+/g, " ").replace(/(%[0-9a-fA-F]{2})+/g, (run) => {
-      try {
-        return decodeURIComponent(run);
-      } catch {
-        return run;
-      }
-    });
+    // Escapes decode as bytes with invalid UTF-8 replaced, like a receiver's query parser:
+    // malformed bytes never hide the valid ones around them.
+    const decoded = value
+      .replace(/\+/g, " ")
+      .replace(/(%[0-9a-fA-F]{2})+/g, (run) =>
+        Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"),
+      );
     // Basic credentials are only base64: a token used as the password is still that token.
     const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]+)\s*$/i.exec(value)?.[1];
     const unwrapped = basic ? Buffer.from(basic, "base64").toString("utf8") : "";
