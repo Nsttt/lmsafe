@@ -535,6 +535,48 @@ describe("events", () => {
     });
   });
 
+  it("a staged update: announced once, then reported when it commits", async () => {
+    await configure();
+    await archiveAndWait();
+    receiver.requests = [];
+    hub.setRepo(REPO, {
+      sha: SHA2,
+      files: { "model.safetensors": weights, "config.json": Buffer.from('{"model_type":"v2"}') },
+    });
+    await scheduledUpdateCheck(h.ctx);
+    await h.ctx.notifier.idle();
+    expect(receiver.payloads().map((p) => p.event)).toEqual(["updates_available"]);
+
+    // Plan and stage the update; while it runs, a check has nothing new to say.
+    hub.faults = { chunkDelayMs: 20 };
+    const up = await h.api<{ job: Job }>("POST", "/api/archives/update", {
+      repoId: REPO,
+      mode: "changed",
+    });
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    await scheduledUpdateCheck(h.ctx);
+    hub.faults = {};
+    await h.waitFor(
+      (jobs) =>
+        jobs.some((j) => j.id === up.body.job.id && j.status === "done") &&
+        jobs.filter((j) => j.type === "verify").length >= 2 &&
+        jobs.every((j) => !["queued", "running"].includes(j.status)),
+    );
+    await h.ctx.notifier.idle();
+
+    const payloads = receiver.payloads();
+    expect(payloads.map((p) => p.event)).toEqual(["updates_available", "download_finished"]);
+    expect(payloads[1]).toMatchObject({
+      title: `Download finished: ${REPO}`,
+      data: { jobId: up.body.job.id, reason: "update", sha: SHA2 },
+    });
+
+    // Committed: up to date, so the next check is quiet too.
+    await scheduledUpdateCheck(h.ctx);
+    await h.ctx.notifier.idle();
+    expect(receiver.requests).toHaveLength(2);
+  });
+
   it("updates available: one message per check, only when something is new", async () => {
     await configure({ events: ["updates_available"] });
     await archiveAndWait();
