@@ -1,4 +1,4 @@
-import { formatBytes } from "@lmsafe/shared";
+import { formatBytes, repoType } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { TriangleExclamationPoint } from "lucide-react";
@@ -19,7 +19,8 @@ import { Label } from "@/components/ui/input.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { useAction } from "@/lib/mutations.ts";
-import { filesQuery, qk, storesQuery } from "@/lib/queries.ts";
+import { filesQuery, hubModelQuery, qk, storesQuery } from "@/lib/queries.ts";
+import { useGgufTagger } from "../models/memory.tsx";
 import { StoreSelect } from "../stores/store-select.tsx";
 import { defaultLockReason, FilePicker, selectionBytes } from "./file-picker.tsx";
 
@@ -43,6 +44,9 @@ export function ArchiveDialog({
   const navigate = useNavigate();
   const files = useQuery({ ...filesQuery(repoId), enabled: open });
   const stores = useQuery({ ...storesQuery, enabled: open });
+  // GGUF quant tags from the model page's details, when they are already loaded (never a new Hub call).
+  const model = useQuery({ ...hubModelQuery(repoId), enabled: false });
+  const ggufTag = useGgufTagger(repoType(repoId) === "model" ? model.data?.memory : null);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [storeId, setStoreId] = useState<string | undefined>(undefined);
@@ -140,7 +144,12 @@ export function ArchiveDialog({
                 </p>
               ) : null}
             </div>
-            <FilePicker files={list} selected={selected} onChange={setSelected} />
+            <FilePicker
+              files={list}
+              selected={selected}
+              onChange={setSelected}
+              tag={ggufTag ? (f) => ggufTag(f.path) : undefined}
+            />
           </div>
         )}
 

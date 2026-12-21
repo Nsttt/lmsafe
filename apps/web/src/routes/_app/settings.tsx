@@ -1,7 +1,9 @@
 import {
   type ApiToken,
   type ApiTokenCreated,
+  formatBytes,
   formatRelative,
+  MAX_VRAM_BYTES,
   MIN_PASSWORD_LENGTH,
   NOTIFICATION_EVENTS,
   type NotificationEvent,
@@ -11,7 +13,17 @@ import {
 } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Bell, KeyRound, Plug, Plus, Send, ShieldCheck, Trash, UserRound } from "lucide-react";
+import {
+  Bell,
+  KeyRound,
+  MemoryStick,
+  Plug,
+  Plus,
+  Send,
+  ShieldCheck,
+  Trash,
+  UserRound,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton, Stat } from "@/components/bits.tsx";
@@ -801,6 +813,88 @@ function NotificationsCard() {
   );
 }
 
+const GiB = 1024 ** 3;
+
+function GpuMemoryCard({ settings }: { settings: Settings }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(
+    settings.vramBytes ? String(Math.round((settings.vramBytes / GiB) * 10) / 10) : "",
+  );
+  const [busy, setBusy] = useState(false);
+  const gb = Number(value);
+  const bytes = Math.round(gb * GiB);
+  const valid = value.trim() !== "" && Number.isFinite(gb) && gb > 0 && bytes <= MAX_VRAM_BYTES;
+
+  const save = async (next: number | null) => {
+    setBusy(true);
+    try {
+      const updated = await api.settings.setVram(next);
+      queryClient.setQueryData(qk.settings, updated);
+      if (next == null) setValue("");
+      toast.success(next ? `GPU memory set to ${formatBytes(next)}` : "GPU memory cleared");
+    } catch (e) {
+      toast.error("Couldn't save the GPU memory", { description: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (valid) void save(bytes);
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="grid gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <MemoryStick className="size-4 text-muted-foreground" />
+            GPU memory
+          </CardTitle>
+          <CardDescription>
+            The memory your inference GPUs have between them. Model pages and the file picker mark
+            which models and quant files should fit. The marks compare estimates, so leave some
+            headroom. Saved on the server, so every browser and MCP client sees the same.
+          </CardDescription>
+        </div>
+        {settings.vramBytes ? (
+          <Badge tone="outline" className="num">
+            {formatBytes(settings.vramBytes)}
+          </Badge>
+        ) : (
+          <Badge>Not set</Badge>
+        )}
+      </CardHeader>
+      <CardContent className="grid gap-3">
+        <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <Field label="Available VRAM (GB)" htmlFor="vram" className="sm:w-48">
+            <Input
+              id="vram"
+              type="number"
+              inputMode="decimal"
+              min={0.5}
+              step={0.5}
+              placeholder="24"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              className="num"
+            />
+          </Field>
+          <Button type="submit" loading={busy && valid} disabled={!valid}>
+            Save
+          </Button>
+          {settings.vramBytes ? (
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => void save(null)}>
+              Clear
+            </Button>
+          ) : null}
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
 function EngineCard({ settings }: { settings: Settings }) {
   const e = settings.engine;
   return (
@@ -889,6 +983,7 @@ function SettingsPage() {
           <PasswordCard settings={settings.data} />
           <NotificationsCard />
           <BandwidthCard />
+          <GpuMemoryCard settings={settings.data} />
           <McpCard />
           <EngineCard settings={settings.data} />
           <DatabaseCard settings={settings.data} />

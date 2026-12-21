@@ -1,9 +1,10 @@
 import { formatParams, type HubModelDetail, taskLabel } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { GitFork, Lock, Scale } from "lucide-react";
+import { GitFork, Lock, MemoryStick, Scale } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { taskIcon } from "@/features/discover/facets.tsx";
+import { MemoryInfo, MemoryPanel, useGgufTagger } from "@/features/models/memory.tsx";
 import { RepoView, SideSection } from "@/features/repo/repo-view.tsx";
 import { hubModelQuery } from "@/lib/queries.ts";
 import { repoParams } from "@/lib/repo-links.ts";
@@ -16,7 +17,16 @@ function ModelPage() {
   const { owner, name } = Route.useParams();
   const repoId = `${owner}/${name}`;
   const detail = useQuery(hubModelQuery(repoId));
-  return <RepoView repoId={repoId} detail={detail} badges={ModelBadges} side={ModelSide} />;
+  const fileTag = useGgufTagger(detail.data?.memory);
+  return (
+    <RepoView
+      repoId={repoId}
+      detail={detail}
+      badges={ModelBadges}
+      side={ModelSide}
+      fileTag={fileTag}
+    />
+  );
 }
 
 function ModelBadges(d: HubModelDetail) {
@@ -55,6 +65,13 @@ function ModelSide(d: HubModelDetail) {
   const tags = d.tags.filter((t) => !t.includes(":") && t !== d.pipelineTag && t !== d.libraryName);
   return (
     <>
+      <SideSection
+        title="Memory"
+        icon={<MemoryStick className="size-3.5" />}
+        action={<MemoryInfo memory={d.memory} />}
+      >
+        <MemoryPanel memory={d.memory} />
+      </SideSection>
       {d.baseModels.length > 0 ? (
         <SideSection
           title={`Base model${d.baseModels.length === 1 ? "" : "s"}`}
