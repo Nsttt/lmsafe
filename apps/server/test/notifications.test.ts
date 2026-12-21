@@ -317,6 +317,8 @@ describe("test notification", () => {
     expect((await put({ url: `${receiver.url}/?t=${encoded}` })).status).toBe(400);
     // A malformed escape elsewhere in the URL doesn't switch the check off.
     expect((await put({ url: `${receiver.url}/?bad=%E0%A4&t=${encoded}` })).status).toBe(400);
+    // ...not even inside the same run of escapes.
+    expect((await put({ url: `${receiver.url}/?t=%E0%A4${encoded}` })).status).toBe(400);
     const basic = Buffer.from(`user:${hub.token}`).toString("base64");
     expect(
       (await put({ headers: [{ name: "Authorization", value: `Basic ${basic}` }] })).status,
