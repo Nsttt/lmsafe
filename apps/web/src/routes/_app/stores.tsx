@@ -10,6 +10,7 @@ import {
   Ellipsis,
   FolderSearch,
   HardDrive,
+  LoaderCircle,
   Plus,
   Star,
   Trash,
@@ -162,6 +163,11 @@ function StoreCard({ store }: { store: Store }) {
               {store.isDefault ? (
                 <Badge tone="accent">
                   <Star /> default
+                </Badge>
+              ) : null}
+              {importScan.isPending ? (
+                <Badge tone="outline">
+                  <LoaderCircle className="animate-spin" aria-hidden /> scanning
                 </Badge>
               ) : null}
               {!store.reachable ? (

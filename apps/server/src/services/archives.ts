@@ -2,7 +2,7 @@
  * Archive operations behind the API: archiving, file selection, updates,
  * verification/repair, moves, deletion and store import.
  */
-import { lstat, readdir, realpath, rm, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import {
   type AdoptedRepo,
@@ -100,14 +100,16 @@ const RECOVERY_MS = 60_000;
 const STORE_PROBE_MS = 5000;
 /** Maximum time spent scanning a store for untracked folders during rescan. */
 const UNTRACKED_SCAN_MS = 10_000;
-/** Maximum time spent walking a single candidate folder during adoption. */
-const ADOPT_SCAN_MS = 30_000;
+/** Maximum idle wait on a single `readdir` or `lstat` during adoption. */
+const ADOPT_OP_TIMEOUT_MS = 10_000;
 
 export interface ImportHooks {
   scanUntracked: typeof findUntrackedDirs | null;
   untrackedTimeoutMs: number | null;
   scanAdopt: typeof scanAdoptDir | null;
-  adoptTimeoutMs: number | null;
+  adoptOpTimeoutMs: number | null;
+  adoptReaddir: ((dir: string) => Promise<Array<import("node:fs").Dirent>>) | null;
+  adoptLstat: typeof lstat | null;
 }
 
 /** Test seams for store rescan and adoption scan timing. */
@@ -115,7 +117,9 @@ export const importHooks: ImportHooks = {
   scanUntracked: null,
   untrackedTimeoutMs: null,
   scanAdopt: null,
-  adoptTimeoutMs: null,
+  adoptOpTimeoutMs: null,
+  adoptReaddir: null,
+  adoptLstat: null,
 };
 
 export type AvailableUpdate = UpdateCheck & { isNew: boolean };
@@ -1094,21 +1098,50 @@ export class ArchiveService {
     }
 
     const dir = modelDir(store.path, repoId);
-    const st = await withTimeout(
-      stat(dir).catch(() => null),
-      STORE_PROBE_MS,
-    );
-    if (st === TIMED_OUT) {
-      throw new AppError(
-        503,
-        `Store "${store.name}" is not responding (${store.path})`,
-        "store_unreachable",
+    const storePrefix = realStore.endsWith(sep) ? realStore : realStore + sep;
+    // Check each path segment with lstat so escaping, same-store, and dangling symlinks
+    // are refused cleanly, matching `findUntrackedDirs` and file-level symlink rules.
+    let segPath = store.path;
+    let dirStat: Awaited<ReturnType<typeof lstat>> | null = null;
+    for (const seg of repoId.split("/")) {
+      segPath = join(segPath, seg);
+      const segStat = await withTimeout(
+        lstat(segPath).catch(() => null),
+        STORE_PROBE_MS,
       );
+      if (segStat === TIMED_OUT) {
+        throw new AppError(
+          503,
+          `Store "${store.name}" is not responding (${store.path})`,
+          "store_unreachable",
+        );
+      }
+      if (!segStat) {
+        throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+      }
+      if (segStat.isSymbolicLink()) {
+        const resolved = await withTimeout(
+          realpath(segPath).catch(() => null),
+          STORE_PROBE_MS,
+        );
+        if (resolved === TIMED_OUT) {
+          throw new AppError(
+            503,
+            `Store "${store.name}" is not responding (${store.path})`,
+            "store_unreachable",
+          );
+        }
+        if (resolved && !resolved.startsWith(storePrefix)) {
+          throw new UnsafePathError(`folder escapes store: ${repoId}`);
+        }
+        throw new AppError(
+          400,
+          `Folder ${repoId} is a symlink and cannot be adopted; copy real files into the store first`,
+        );
+      }
+      dirStat = segStat;
     }
-    if (!st) {
-      throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
-    }
-    if (!st.isDirectory()) {
+    if (!dirStat?.isDirectory()) {
       throw new AppError(400, `${repoId} is not a directory`);
     }
     const realDir = await withTimeout(realpath(dir), STORE_PROBE_MS);
@@ -1119,29 +1152,8 @@ export class ArchiveService {
         "store_unreachable",
       );
     }
-    const storePrefix = realStore.endsWith(sep) ? realStore : realStore + sep;
     if (!realDir.startsWith(storePrefix)) {
       throw new UnsafePathError(`folder escapes store: ${repoId}`);
-    }
-    // Refuse symlinked repo or parent folders even when they target another path
-    // inside the same store, matching `findUntrackedDirs` and file-level symlink rules.
-    let segPath = store.path;
-    for (const seg of repoId.split("/")) {
-      segPath = join(segPath, seg);
-      const segStat = await withTimeout(lstat(segPath), STORE_PROBE_MS);
-      if (segStat === TIMED_OUT) {
-        throw new AppError(
-          503,
-          `Store "${store.name}" is not responding (${store.path})`,
-          "store_unreachable",
-        );
-      }
-      if (segStat.isSymbolicLink()) {
-        throw new AppError(
-          400,
-          `Folder ${repoId} is a symlink and cannot be adopted; copy real files into the store first`,
-        );
-      }
     }
     if (await exists(join(dir, META_NAME))) {
       throw await this.#existingMetaError(store, dir, repoId);
@@ -1160,17 +1172,23 @@ export class ArchiveService {
       throw new AppError(409, `${info.id} is already archived`);
     }
 
-    const scanAbort = new AbortController();
     const scanFn = importHooks.scanAdopt ?? scanAdoptDir;
-    const adoptTimeoutMs = importHooks.adoptTimeoutMs ?? ADOPT_SCAN_MS;
-    const local = await withTimeout(scanFn(dir, scanAbort.signal), adoptTimeoutMs);
-    if (local === TIMED_OUT) {
-      scanAbort.abort();
-      throw new AppError(
-        503,
-        `Timed out scanning folder ${repoId} in store "${store.name}"`,
-        "store_unreachable",
-      );
+    let local: Awaited<ReturnType<typeof scanAdoptDir>>;
+    try {
+      local = await scanFn(dir, {
+        opTimeoutMs: importHooks.adoptOpTimeoutMs ?? ADOPT_OP_TIMEOUT_MS,
+        readdir: importHooks.adoptReaddir ?? undefined,
+        lstat: importHooks.adoptLstat ?? undefined,
+      });
+    } catch (error) {
+      if (error instanceof AdoptScanStalledError) {
+        throw new AppError(
+          503,
+          `Timed out scanning folder ${repoId} in store "${store.name}"`,
+          "store_unreachable",
+        );
+      }
+      throw error;
     }
     if (local.files.size === 0 && local.symlinks.size === 0) {
       throw new AppError(400, `Folder ${repoId} contains no files`);
@@ -1243,36 +1261,50 @@ export class ArchiveService {
   }
 }
 
+class AdoptScanStalledError extends Error {}
+
+interface ScanAdoptOptions {
+  opTimeoutMs?: number;
+  readdir?: (dir: string) => Promise<Array<import("node:fs").Dirent>>;
+  lstat?: typeof lstat;
+}
+
 /**
  * Walk a candidate folder once for adoption. Keeps real regular files (including
  * Hub-tracked dotfiles such as `.gitattributes`), skips hidden directories (`.git`,
  * `.cache`), LMSafe internals, and NAS noise, and records any symlinks without
  * following them so symlinked files or directories are refused cleanly.
+ * Bounds each individual `readdir` and `lstat` so dead mounts fail fast without
+ * capping large healthy folders on slow shares.
  */
 async function scanAdoptDir(
   dir: string,
-  signal?: AbortSignal,
+  opts: ScanAdoptOptions = {},
 ): Promise<{
   files: Map<string, number>;
   symlinks: Set<string>;
 }> {
+  const opTimeoutMs = opts.opTimeoutMs ?? ADOPT_OP_TIMEOUT_MS;
+  const readDir = opts.readdir ?? ((abs: string) => readdir(abs, { withFileTypes: true }));
+  const statEntry = opts.lstat ?? lstat;
   const files = new Map<string, number>();
   const symlinks = new Set<string>();
 
   async function visit(abs: string, rel: string): Promise<void> {
-    if (signal?.aborted) {
-      return;
-    }
     let entries: Array<import("node:fs").Dirent>;
     try {
-      entries = await readdir(abs, { withFileTypes: true });
-    } catch {
+      const result = await withTimeout(readDir(abs), opTimeoutMs);
+      if (result === TIMED_OUT) {
+        throw new AdoptScanStalledError();
+      }
+      entries = result;
+    } catch (error) {
+      if (error instanceof AdoptScanStalledError) {
+        throw error;
+      }
       return;
     }
     for (const e of entries) {
-      if (signal?.aborted) {
-        return;
-      }
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (isFilesystemNoise(e.name) || isInternalName(e.name, childRel)) {
         continue;
@@ -1289,13 +1321,19 @@ async function scanAdoptDir(
         await visit(childAbs, childRel);
       } else if (e.isFile()) {
         try {
-          const st = await lstat(childAbs);
+          const st = await withTimeout(statEntry(childAbs), opTimeoutMs);
+          if (st === TIMED_OUT) {
+            throw new AdoptScanStalledError();
+          }
           if (st.isSymbolicLink()) {
             symlinks.add(childRel);
           } else if (st.isFile()) {
             files.set(childRel, st.size);
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof AdoptScanStalledError) {
+            throw error;
+          }
           // vanished mid-walk
         }
       }
