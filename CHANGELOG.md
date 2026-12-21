@@ -3,6 +3,25 @@
 Release Please adds GitHub's generated release notes for each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.0 (2026-12-21)
+
+## What's Changed
+* fix(server): make archive updates all-or-nothing by @Nsttt in https://github.com/Nsttt/lmsafe/pull/9
+* feat: outgoing notifications (webhook, ntfy, Apprise) by @Nsttt in https://github.com/Nsttt/lmsafe/pull/8
+* feat: download bandwidth limit with a weekly schedule by @Nsttt in https://github.com/Nsttt/lmsafe/pull/6
+* feat: estimate the memory a model needs and mark what fits your GPU by @Nsttt in https://github.com/Nsttt/lmsafe/pull/7
+* docs: explain why a Hugging Face token is required by @jbroma in https://github.com/Nsttt/lmsafe/pull/13
+* feat: discover and adopt untracked folders on store rescan by @jbroma in https://github.com/Nsttt/lmsafe/pull/11
+* feat: add read-only HF_ENDPOINT mirror for archived repos by @jbroma in https://github.com/Nsttt/lmsafe/pull/12
+* build: adopt oxlint, oxfmt, tsrs and @nkzw/oxlint-config by @Nsttt in https://github.com/Nsttt/lmsafe/pull/14
+* test: pause updates on bytes written, not bytes sent by @Nsttt in https://github.com/Nsttt/lmsafe/pull/15
+* ci: switch the changelog to GitHub-generated release notes by @Nsttt in https://github.com/Nsttt/lmsafe/pull/16
+
+## New Contributors
+* @jbroma made their first contribution in https://github.com/Nsttt/lmsafe/pull/13
+
+**Full Changelog**: https://github.com/Nsttt/lmsafe/compare/v0.3.0...v0.4.0
+
 ## [0.3.0](https://github.com/Nsttt/lmsafe/compare/v0.2.0...v0.3.0) (2026-12-20)
 
 
