@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  truncate,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { type AddressInfo, connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -197,7 +206,7 @@ describe("HF mirror auth and method isolation", () => {
       });
     }
 
-    // OAuth grant tokens also authenticate on /hf/*.
+    // OAuth grant tokens issued for `/mcp` are refused on `/hf/*`: only Settings tokens authenticate here.
     const client = h.ctx.oauth.register(
       { name: "OAuth Client", redirectUris: ["http://127.0.0.1/cb"], clientUri: null },
       "127.0.0.1",
@@ -211,8 +220,14 @@ describe("HF mirror auth and method isolation", () => {
     const oauthWhoami = await fetch(`${base}/hf/api/whoami-v2`, {
       headers: authHeader(grant.accessToken),
     });
-    expect(oauthWhoami.status).toBe(200);
-    expect(((await oauthWhoami.json()) as { name: string }).name).toBe("OAuth Client");
+    expect(oauthWhoami.status).toBe(401);
+    expect(oauthWhoami.headers.get("www-authenticate")).toBe("Bearer");
+    await oauthWhoami.text();
+    const oauthResolve = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+      headers: authHeader(grant.accessToken),
+    });
+    expect(oauthResolve.status).toBe(401);
+    await oauthResolve.text();
 
     // Revoked token -> 401 immediately.
     expect((await h.api("DELETE", `/api/tokens/${ro.token.id}`)).status).toBe(200);
@@ -873,5 +888,174 @@ describe("HF mirror security and snapshot integrity", () => {
     });
     expect(cfgV2.status).toBe(200);
     expect(Buffer.from(await cfgV2.arrayBuffer())).toEqual(configV2);
+  });
+
+  it("refuses files that failed verification (badFiles) even when their size matches", async () => {
+    await archiveRepo(MODEL);
+    const { secret } = await createToken("mirror", true);
+
+    // Corrupt a same-size LFS file on disk and run verify so it lands in DB badFiles.
+    const dir = join(h.ctx.stores.default().path, "org", "model");
+    const corrupted = Buffer.from(weightsBuf);
+    corrupted[0] = (corrupted[0]! + 1) & 0xff;
+    await writeFile(join(dir, "model.safetensors"), corrupted);
+
+    const ver = await h.api<{ job: Job }>("POST", "/api/archives/verify", { repoId: MODEL });
+    expect(ver.status).toBe(200);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === ver.body.job.id)?.status === "error");
+
+    const info = (await (
+      await fetch(`${base}/hf/api/models/${MODEL}`, { headers: authHeader(secret) })
+    ).json()) as { siblings: Array<{ rfilename: string }> };
+    expect(info.siblings.map((s) => s.rfilename)).not.toContain("model.safetensors");
+
+    const tree = (await (
+      await fetch(`${base}/hf/api/models/${MODEL}/tree/main?recursive=True`, {
+        headers: authHeader(secret),
+      })
+    ).json()) as Array<{ path: string }>;
+    expect(tree.map((e) => e.path)).not.toContain("model.safetensors");
+    // Capital-T `recursive=True` (pre-1.0 huggingface_hub) still lists nested files.
+    expect(tree.map((e) => e.path)).toContain("weights/nested/meta.json");
+
+    const res = await fetch(`${base}/hf/${MODEL}/resolve/main/model.safetensors`, {
+      headers: authHeader(secret),
+    });
+    expect(res.status).toBe(404);
+    expect(res.headers.get("x-error-code")).toBe("EntryNotFound");
+    await res.text();
+  });
+
+  it("returns retryable 503 while an update commit is in progress", async () => {
+    await archiveRepo(MODEL);
+    const { secret } = await createToken("mirror", true);
+
+    const dir = join(h.ctx.stores.default().path, "org", "model");
+    const meta = JSON.parse(await readFile(join(dir, ".lmsafe.json"), "utf8"));
+    await mkdir(join(dir, ".lmsafe"), { recursive: true });
+    await writeFile(
+      join(dir, ".lmsafe", "update.json"),
+      JSON.stringify({
+        version: 1,
+        state: "committing",
+        createdAt: new Date().toISOString(),
+        meta: { ...meta, sha: SHA2 },
+        fetch: [],
+        remove: [],
+        verified: {},
+      }),
+    );
+
+    for (const [method, path] of [
+      ["GET", `/hf/api/models/${MODEL}`],
+      ["GET", `/hf/api/models/${MODEL}/tree/main`],
+      ["HEAD", `/hf/${MODEL}/resolve/main/config.json`],
+      ["GET", `/hf/${MODEL}/resolve/main/config.json`],
+    ] as const) {
+      const res = await fetch(`${base}${path}`, { method, headers: authHeader(secret) });
+      expect(res.status, `${method} ${path}`).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("2");
+      await res.text();
+    }
+  });
+
+  it("produces distinct ETags when rhash is null for same-size files, matches case-insensitively, answers main for tagged archives, and handles repos named resolve/tree/revision", async () => {
+    // 1. Distinct ETags for same-size files when rhash is null.
+    await archiveRepo(MODEL);
+    const { secret } = await createToken("mirror", true);
+    const dir = join(h.ctx.stores.default().path, "org", "model");
+    const metaPath = join(dir, ".lmsafe.json");
+    const meta = JSON.parse(await readFile(metaPath, "utf8")) as {
+      files: Array<{ path: string; size: number; lfs: boolean; rhash: string | null }>;
+    };
+    await writeFile(join(dir, "a.txt"), "1234");
+    await writeFile(join(dir, "b.txt"), "5678");
+    meta.files.push(
+      { path: "a.txt", size: 4, lfs: false, rhash: null },
+      { path: "b.txt", size: 4, lfs: false, rhash: null },
+    );
+    await writeFile(metaPath, JSON.stringify(meta, null, 2));
+
+    const headA = await fetch(`${base}/hf/${MODEL}/resolve/main/a.txt`, {
+      method: "HEAD",
+      headers: authHeader(secret),
+    });
+    const headB = await fetch(`${base}/hf/${MODEL}/resolve/main/b.txt`, {
+      method: "HEAD",
+      headers: authHeader(secret),
+    });
+    expect(headA.status).toBe(200);
+    expect(headB.status).toBe(200);
+    expect(headA.headers.get("etag")).not.toBe(headB.headers.get("etag"));
+    expect(headA.headers.get("x-linked-etag")).toBe(headA.headers.get("etag"));
+    expect(headB.headers.get("x-linked-etag")).toBe(headB.headers.get("etag"));
+
+    // 2. Case-insensitive lookup returns canonical repo id; non-main tagged archive answers `main`.
+    const mixed = "Qwen/Qwen2.5-7B";
+    hub.setRepo(mixed, { sha: SHA1, files: { "config.json": configBuf } });
+    const ar = await h.api<{ job: Job }>("POST", "/api/archives", {
+      repoId: mixed,
+      revision: "v1.0",
+    });
+    expect(ar.status).toBe(200);
+    await h.waitFor(settled(mixed, "verify"));
+
+    const ciInfo = await fetch(`${base}/hf/api/models/qwen/qwen2.5-7b/revision/main`, {
+      headers: authHeader(secret),
+    });
+    expect(ciInfo.status).toBe(200);
+    expect(await ciInfo.json()).toMatchObject({ id: mixed, sha: SHA1 });
+
+    const ciTag = await fetch(`${base}/hf/api/models/qwen/qwen2.5-7b/revision/v1.0`, {
+      headers: authHeader(secret),
+    });
+    expect(ciTag.status).toBe(200);
+    await ciTag.text();
+
+    const wrongTag = await fetch(`${base}/hf/api/models/qwen/qwen2.5-7b/revision/v2.0`, {
+      headers: authHeader(secret),
+    });
+    expect(wrongTag.status).toBe(404);
+    expect(wrongTag.headers.get("x-error-code")).toBe("RevisionNotFound");
+    await wrongTag.text();
+
+    const ciResolve = await fetch(`${base}/hf/qwen/qwen2.5-7b/resolve/main/config.json`, {
+      headers: authHeader(secret),
+    });
+    expect(ciResolve.status).toBe(200);
+    expect(Buffer.from(await ciResolve.arrayBuffer())).toEqual(configBuf);
+
+    // 3. Two-segment repos named `resolve`, `tree`, and `revision` work across info, tree, and resolve.
+    for (const special of ["acme/resolve", "acme/tree", "acme/revision"]) {
+      hub.setRepo(special, {
+        sha: SHA1,
+        files: { "config.json": configBuf, "sub/a.txt": Buffer.from("ok") },
+      });
+      await archiveRepo(special);
+
+      const sInfo = await fetch(`${base}/hf/api/models/${special}/revision/main`, {
+        headers: authHeader(secret),
+      });
+      expect(sInfo.status, `info ${special}`).toBe(200);
+      expect(await sInfo.json()).toMatchObject({ id: special, sha: SHA1 });
+
+      const sTree = await fetch(`${base}/hf/api/models/${special}/tree/main?recursive=True`, {
+        headers: authHeader(secret),
+      });
+      expect(sTree.status, `tree ${special}`).toBe(200);
+      const treeEntries = (await sTree.json()) as Array<{ path: string }>;
+      expect(treeEntries.map((e) => e.path).sort()).toEqual(["config.json", "sub/a.txt"]);
+
+      const sResolve = await fetch(`${base}/hf/${special}/resolve/main/config.json`, {
+        headers: authHeader(secret),
+      });
+      expect(sResolve.status, `resolve ${special}`).toBe(200);
+      expect(Buffer.from(await sResolve.arrayBuffer())).toEqual(configBuf);
+    }
+
+    hub.repos.delete(mixed);
+    hub.repos.delete("acme/resolve");
+    hub.repos.delete("acme/tree");
+    hub.repos.delete("acme/revision");
   });
 });

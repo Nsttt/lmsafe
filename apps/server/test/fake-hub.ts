@@ -204,7 +204,11 @@ export class FakeHub {
       });
     }
 
-    const resolve = /^\/(.+?)\/resolve\/([^/]+)\/(.+)$/.exec(path);
+    let resolve = /^\/(.+?)\/resolve\/([^/]+)\/(.+)$/.exec(path);
+    if (resolve && !this.repos.has(resolve[1]!)) {
+      const greedy = /^\/(.+)\/resolve\/([^/]+)\/(.+)$/.exec(path);
+      if (greedy && this.repos.has(greedy[1]!)) resolve = greedy;
+    }
     if (resolve) {
       const repo = this.repos.get(resolve[1]!);
       const file = repo?.files[resolve[3]!];
