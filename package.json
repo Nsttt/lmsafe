@@ -2,32 +2,34 @@
   "name": "lmsafe",
   "version": "0.3.0",
   "private": true,
-  "license": "MIT",
-  "type": "module",
-  "packageManager": "pnpm@12.18.0",
-  "engines": {
-    "node": ">=26.0.0"
-  },
-  "scripts": {
-    "dev": "turbo run dev --filter=@lmsafe/server --filter=@lmsafe/web",
-    "dev:site": "pnpm --filter @lmsafe/site dev",
-    "dev:ext": "turbo run dev --filter=@lmsafe/extension",
-    "build": "turbo run build",
-    "start": "pnpm --filter @lmsafe/server start",
-    "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
-    "lint": "biome check .",
-    "format": "biome check --write .",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "turbo": "2.11.17",
-    "typescript": "7.1.2"
-  },
   "description": "Self-hosted safe for Hugging Face models and datasets.",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Nsttt/lmsafe.git"
-  }
+  },
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "dev": "turbo run dev --filter=@lmsafe/server --filter=@lmsafe/web",
+    "dev:ext": "turbo run dev --filter=@lmsafe/extension",
+    "dev:site": "pnpm --filter @lmsafe/site dev",
+    "format": "TSRS_LINT_RUN_EXTERNAL_CODE=1 oxlint --fix && oxfmt",
+    "lint": "TSRS_LINT_RUN_EXTERNAL_CODE=1 oxlint && oxfmt --check",
+    "start": "pnpm --filter @lmsafe/server start",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck"
+  },
+  "devDependencies": {
+    "@nkzw/oxlint-config": "4.2.1",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
+    "turbo": "2.11.17"
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "packageManager": "pnpm@12.18.0"
 }

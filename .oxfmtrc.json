@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "experimentalSortImports": {
+    "newlinesBetween": false
+  },
+  "experimentalSortPackageJson": {
+    "sortScripts": true
+  },
+  "ignorePatterns": [
+    "assets",
+    "apps/server/reylo/.cache",
+    "DESIGN.md",
+    "CHANGELOG.md",
+    ".impeccable",
+    "**/.impeccable",
+    "**/routeTree.gen.ts",
+    "**/.wxt",
+    "**/.output"
+  ]
+}

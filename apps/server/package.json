@@ -3,20 +3,20 @@
   "version": "0.3.0",
   "private": true,
   "license": "MIT",
-  "type": "module",
   "files": [
     "dist"
   ],
+  "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=../../.env --watch --import reylo/register src/main.ts",
-    "start": "node --enable-source-maps dist/main.js",
+    "build": "pnpm db:prepare >/dev/null && rolldown -c rolldown.config.ts",
     "db:dev": "node -e \"require('fs').mkdirSync('.data',{recursive:true})\" && reylo migrate dev",
     "db:new": "reylo migrate new",
-    "typecheck": "pnpm db:prepare >/dev/null && tsc --noEmit --runExternalCode -p tsconfig.json",
-    "test": "pnpm db:prepare >/dev/null && vitest run",
-    "build": "pnpm db:prepare >/dev/null && rolldown -c rolldown.config.ts",
+    "db:prepare": "node -e \"require('fs').mkdirSync('.data',{recursive:true})\" && reylo migrate deploy",
+    "dev": "node --env-file-if-exists=../../.env --watch --import reylo/register src/main.ts",
+    "start": "node --enable-source-maps dist/main.js",
     "start:src": "node --env-file-if-exists=../../.env --import reylo/register src/main.ts",
-    "db:prepare": "node -e \"require('fs').mkdirSync('.data',{recursive:true})\" && reylo migrate deploy"
+    "test": "pnpm db:prepare >/dev/null && vitest run",
+    "typecheck": "pnpm db:prepare >/dev/null && tsrs --noEmit --runExternalCode -p tsconfig.json"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",
