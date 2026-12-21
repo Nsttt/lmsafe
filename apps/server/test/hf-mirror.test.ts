@@ -11,10 +11,19 @@ import {
 } from "node:fs/promises";
 import { type AddressInfo, connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ApiTokenCreated, Archive, Job } from "@lmsafe/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readMeta, writeMeta } from "../src/fs/archive-dir.ts";
+import {
+  commitHooks,
+  commitPlan,
+  readPlan,
+  stagedPath,
+  type UpdatePlan,
+  writePlan,
+} from "../src/fs/update-plan.ts";
+import { hfMirrorHooks } from "../src/http/hf-mirror.ts";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { createHarness, type Harness, settled } from "./harness.ts";
 
@@ -956,6 +965,155 @@ describe("HF mirror security and snapshot integrity", () => {
       expect(res.status, `${method} ${path}`).toBe(503);
       expect(res.headers.get("retry-after")).toBe("2");
       await res.text();
+    }
+  });
+
+  it("returns 503 when an update commits or stalls mid-commit between initial check and open/stat", async () => {
+    await archiveRepo(MODEL);
+    const { secret } = await createToken("mirror", true);
+    const dir = join(h.ctx.stores.default().path, "org", "model");
+
+    const stageSameSizeUpdate = async (
+      nextSha: string,
+      overrides: Record<string, Buffer>,
+    ): Promise<UpdatePlan> => {
+      const current = (await readMeta(dir))!;
+      const files = current.files.map((f) => {
+        const next = overrides[f.path];
+        if (!next) return f;
+        return { ...f, size: next.length, rhash: gitBlob(next) };
+      });
+      for (const [rel, buf] of Object.entries(overrides)) {
+        const dest = stagedPath(dir, rel);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, buf);
+      }
+      const plan: UpdatePlan = {
+        version: 1,
+        state: "staging",
+        createdAt: new Date().toISOString(),
+        meta: { ...current, sha: nextSha, files, refetch: [] },
+        fetch: Object.keys(overrides),
+        remove: [],
+        verified: {},
+        removed: false,
+      };
+      await writePlan(dir, plan);
+      return plan;
+    };
+
+    try {
+      // Case 1: Full commit completes between loadArchivedRepo and HEAD's stat (same-size swap).
+      const configV2 = Buffer.from('{"model_type":"v002"}\n');
+      expect(configV2.length).toBe(configBuf.length);
+      const planV2 = await stageSameSizeUpdate(SHA2, { "config.json": configV2 });
+
+      hfMirrorHooks.beforeOpen = async () => {
+        hfMirrorHooks.beforeOpen = null;
+        await commitPlan(dir, planV2);
+      };
+      const headRaced = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        method: "HEAD",
+        headers: authHeader(secret),
+      });
+      expect(headRaced.status).toBe(503);
+      expect(headRaced.headers.get("retry-after")).toBe("2");
+      await headRaced.text();
+
+      // Immediate retry serves the committed SHA2 headers.
+      const headRetry = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        method: "HEAD",
+        headers: authHeader(secret),
+      });
+      expect(headRetry.status).toBe(200);
+      expect(headRetry.headers.get("x-repo-commit")).toBe(SHA2);
+      expect(headRetry.headers.get("etag")).toBe(`"${gitBlob(configV2)}"`);
+      await headRetry.arrayBuffer();
+
+      // Case 2: Full commit completes between loadArchivedRepo and GET's open (same-size swap).
+      const SHA3 = "3".repeat(40);
+      const configV3 = Buffer.from('{"model_type":"v003"}\n');
+      expect(configV3.length).toBe(configBuf.length);
+      const planV3 = await stageSameSizeUpdate(SHA3, { "config.json": configV3 });
+
+      hfMirrorHooks.beforeOpen = async () => {
+        hfMirrorHooks.beforeOpen = null;
+        await commitPlan(dir, planV3);
+      };
+      const getRaced = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        headers: authHeader(secret),
+      });
+      expect(getRaced.status).toBe(503);
+      expect(getRaced.headers.get("retry-after")).toBe("2");
+      await getRaced.text();
+
+      // Immediate retry serves SHA3 bytes and headers.
+      const getRetry = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        headers: authHeader(secret),
+      });
+      expect(getRetry.status).toBe(200);
+      expect(getRetry.headers.get("x-repo-commit")).toBe(SHA3);
+      expect(Buffer.from(await getRetry.arrayBuffer())).toEqual(configV3);
+
+      // Case 3: Commit starts between loadArchivedRepo and GET's open, moves same-size config.json,
+      // then fails mid-commit via commitHooks.beforeMove before updating .lmsafe.json.
+      const SHA4 = "4".repeat(40);
+      const configV4 = Buffer.from('{"model_type":"v004"}\n');
+      const readmeV4 = Buffer.from("# Test modv4\n");
+      expect(configV4.length).toBe(configBuf.length);
+      expect(readmeV4.length).toBe(readmeBuf.length);
+      const planV4 = await stageSameSizeUpdate(SHA4, {
+        "config.json": configV4,
+        "README.md": readmeV4,
+      });
+
+      commitHooks.beforeMove = (rel) => {
+        if (rel === "README.md") throw new Error("simulated crash mid-commit");
+      };
+      hfMirrorHooks.beforeOpen = async () => {
+        hfMirrorHooks.beforeOpen = null;
+        await expect(commitPlan(dir, planV4)).rejects.toThrow("simulated crash mid-commit");
+      };
+      const midCommitGet = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        headers: authHeader(secret),
+      });
+      expect(midCommitGet.status).toBe(503);
+      expect(midCommitGet.headers.get("retry-after")).toBe("2");
+      await midCommitGet.text();
+
+      // Confirm live config.json really was swapped to v4 while .lmsafe.json stayed at SHA3.
+      expect(await readFile(join(dir, "config.json"))).toEqual(configV4);
+      expect((await readMeta(dir))?.sha).toBe(SHA3);
+
+      // Finish the stalled commit so HEAD mid-commit can also be tested cleanly.
+      commitHooks.beforeMove = null;
+      await commitPlan(dir, (await readPlan(dir))!);
+
+      // Case 4: Same mid-commit stall racing HEAD's stat.
+      const SHA5 = "5".repeat(40);
+      const configV5 = Buffer.from('{"model_type":"v005"}\n');
+      const readmeV5 = Buffer.from("# Test modv5\n");
+      const planV5 = await stageSameSizeUpdate(SHA5, {
+        "config.json": configV5,
+        "README.md": readmeV5,
+      });
+      commitHooks.beforeMove = (rel) => {
+        if (rel === "README.md") throw new Error("simulated crash mid-commit");
+      };
+      hfMirrorHooks.beforeOpen = async () => {
+        hfMirrorHooks.beforeOpen = null;
+        await expect(commitPlan(dir, planV5)).rejects.toThrow("simulated crash mid-commit");
+      };
+      const midCommitHead = await fetch(`${base}/hf/${MODEL}/resolve/main/config.json`, {
+        method: "HEAD",
+        headers: authHeader(secret),
+      });
+      expect(midCommitHead.status).toBe(503);
+      expect(midCommitHead.headers.get("retry-after")).toBe("2");
+      await midCommitHead.text();
+    } finally {
+      hfMirrorHooks.beforeOpen = null;
+      commitHooks.beforeMove = null;
     }
   });
 
