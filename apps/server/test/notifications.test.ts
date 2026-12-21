@@ -60,7 +60,10 @@ class Receiver {
         }
         const status = this.mode === "ok" ? 200 : this.mode;
         res
-          .writeHead(status, { "content-type": "text/plain" })
+          // Errors echo what was sent, in the reason phrase and the body.
+          .writeHead(status, status === 200 ? "OK" : `Nope ${req.headers.authorization ?? ""}`, {
+            "content-type": "text/plain",
+          })
           .end(status === 200 ? "ok" : `nope: ${req.url} ${req.headers.authorization ?? ""}`);
       });
     });
@@ -326,6 +329,11 @@ describe("test notification", () => {
     expect((await put({ headers: [{ name: "lmsafe_abcdefghijklmnop", value: "x" }] })).status).toBe(
       400,
     );
+    // ntfy's ?auth= carries a base64 "Basic …" or "Bearer …" header value.
+    const ntfyAuth = Buffer.from(`Basic ${basic}`).toString("base64url");
+    expect((await put({ url: `${receiver.url}/topic?auth=${ntfyAuth}` })).status).toBe(400);
+    const bearer = Buffer.from("Bearer lmsafe_abcdefghijklmnop").toString("base64");
+    expect((await put({ url: `${receiver.url}/topic?auth=${bearer}` })).status).toBe(400);
     const fine = Buffer.from("user:receiver-password").toString("base64");
     expect(
       (await put({ headers: [{ name: "Authorization", value: `Basic ${fine}` }] })).status,
