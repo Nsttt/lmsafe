@@ -1,7 +1,7 @@
 /**
  * Fastify application: security middleware, the JSON API under /api, live
- * events over SSE, the MCP endpoint at /mcp with its OAuth sign-in, and the
- * built web app (SPA) for everything else.
+ * events over SSE, the MCP endpoint at /mcp with its OAuth sign-in, the
+ * read-only Hub mirror at /hf, and the built web app (SPA) for everything else.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -55,6 +55,7 @@ import { MCP_PATH, registerMcp } from "../mcp/endpoint.ts";
 import { AppError } from "../services/errors.ts";
 import { settingsView, updateHfToken, updateVram } from "../services/settings-view.ts";
 import { VERSION } from "../version.ts";
+import { isHfMirrorPath, registerHfMirror } from "./hf-mirror.ts";
 import { publicBase, registerOAuthRoutes, resourceMetadataUrl } from "./oauth-routes.ts";
 
 declare module "fastify" {
@@ -192,6 +193,7 @@ export async function buildApp(
   });
 
   app.decorateRequest("session", null);
+  app.decorateRequest("apiToken", null);
 
   app.addHook("onRequest", async (req, reply) => {
     if (config.allowedHosts.length > 0) {
@@ -206,6 +208,7 @@ export async function buildApp(
     if (!req.url.startsWith("/")) return reply.code(400).send({ error: "Bad request target" });
     // ...and decide on the route Fastify actually matched, never on the raw URL.
     const route = req.routeOptions.url;
+    const rawPath = req.url.split("?", 1)[0] ?? "";
     if (route === MCP_PATH) {
       // Programs: an OAuth access token or a Settings token in the Authorization
       // header, never the session cookie.
@@ -225,7 +228,29 @@ export async function buildApp(
       }
       return;
     }
-    const rawPath = req.url.split("?", 1)[0] ?? "";
+    if (isHfMirrorPath(route, rawPath)) {
+      // Read-only Hub mirror: Bearer API token only (never cookies), GET/HEAD/OPTIONS only.
+      reply.header("Cache-Control", "private, no-store");
+      const presented = bearerToken(req.headers.authorization);
+      req.apiToken = ctx.tokens.verify(presented);
+      if (!req.apiToken) {
+        reply.header("WWW-Authenticate", "Bearer");
+        return reply.code(401).send({ error: "Unauthorized" });
+      }
+      if (!SAFE_METHODS.has(req.method)) {
+        reply.header("Allow", "GET, HEAD, OPTIONS");
+        return reply.code(405).send({ error: "Method not allowed" });
+      }
+      if (req.method === "OPTIONS") {
+        reply.header("Allow", "GET, HEAD, OPTIONS");
+        return reply.code(204).send();
+      }
+      // Never let unmatched /hf paths fall through to @fastify/static's `/*` wildcard or SPA HTML.
+      if (!route || !isHfMirrorPath(route, "")) {
+        return reply.code(404).send({ error: "Not found" });
+      }
+      return;
+    }
     const isApi = (route ?? rawPath).startsWith("/api/");
     if (!isApi) return;
     reply.header("Cache-Control", "no-store");
@@ -295,6 +320,7 @@ export async function buildApp(
   registerApiRoutes(app, ctx);
   registerEvents(app, ctx);
   registerMcp(app, ctx);
+  registerHfMirror(app, ctx);
   registerOAuthRoutes(app, ctx);
   await registerWeb(app, ctx);
   return app;
@@ -743,7 +769,13 @@ async function registerWeb(app: FastifyInstance, ctx: AppContext) {
     });
   }
   app.setNotFoundHandler((req, reply) => {
-    if (req.url.startsWith("/api/") || req.method !== "GET" || !hasWeb) {
+    const rawPath = req.url.split("?", 1)[0] ?? "";
+    if (
+      rawPath.startsWith("/api/") ||
+      isHfMirrorPath(undefined, rawPath) ||
+      req.method !== "GET" ||
+      !hasWeb
+    ) {
       return reply.code(404).send({ error: "Not found" });
     }
     reply.header("Cache-Control", "no-cache");

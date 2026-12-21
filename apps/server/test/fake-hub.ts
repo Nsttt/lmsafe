@@ -54,6 +54,7 @@ export class FakeHub {
   /** Bytes the CDN actually sent (to assert resume fetched only gaps). */
   cdnBytesSent = 0;
   cdnRequests = 0;
+  hubRequests = 0;
   authLeakedToCdn = false;
   hub!: Server;
   cdn!: Server;
@@ -84,6 +85,7 @@ export class FakeHub {
   }
 
   #hub(req: IncomingMessage, res: ServerResponse) {
+    this.hubRequests++;
     const url = new URL(req.url ?? "/", this.hubUrl);
     const path = decodeURIComponent(url.pathname);
 

@@ -15,6 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   Bell,
+  Download,
   KeyRound,
   MemoryStick,
   Plug,
@@ -328,8 +329,10 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 /** The secret of a token that was just created: shown once, with ready-to-paste setup. */
 function NewTokenNotice({ created, onDone }: { created: ApiTokenCreated; onDone: () => void }) {
-  const endpoint = `${window.location.origin}/mcp`;
+  const origin = window.location.origin;
+  const endpoint = `${origin}/mcp`;
   const command = `claude mcp add --transport http lmsafe ${endpoint} --header "Authorization: Bearer ${created.secret}"`;
+  const mirrorCommand = `HF_ENDPOINT=${origin}/hf HF_TOKEN=${created.secret} hf download owner/model`;
   return (
     <div className="grid gap-3 rounded-lg border border-primary/30 bg-primary-soft/40 p-4">
       <p className="text-sm">
@@ -338,6 +341,7 @@ function NewTokenNotice({ created, onDone }: { created: ApiTokenCreated; onDone:
       </p>
       <CopyField label="Token" value={created.secret} />
       <CopyField label="Claude Code" value={command} />
+      <CopyField label="Hub mirror" value={mirrorCommand} />
       <div>
         <Button variant="secondary" size="sm" onClick={onDone}>
           I've saved it
@@ -436,7 +440,8 @@ function McpCard() {
             Agents can do everything the web app does through LMSafe's Model Context Protocol
             endpoint. Add it to Claude Code, Claude, Cursor or another MCP client: the client opens
             LMSafe in your browser, and you sign in and choose full or read-only access. Scripts
-            that can't sign in use a token instead.
+            that can't sign in, and tools pulling from the read-only Hub mirror below, use a token
+            instead.
           </CardDescription>
         </div>
       </CardHeader>
@@ -497,6 +502,37 @@ function McpCard() {
         loading={revokeBusy}
         onConfirm={() => void revoke()}
       />
+    </Card>
+  );
+}
+
+/** Read-only HF_ENDPOINT mirror serving only already-archived repositories. */
+function HubMirrorCard() {
+  const endpoint = `${window.location.origin}/hf`;
+  const command = `HF_ENDPOINT=${endpoint} HF_TOKEN=<token> hf download owner/model`;
+  return (
+    <Card>
+      <CardHeader>
+        <div className="grid gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <Download className="size-4 text-muted-foreground" />
+            Hub mirror
+          </CardTitle>
+          <CardDescription>
+            Serve already-archived models and datasets over HTTP to{" "}
+            <code className="num text-foreground">huggingface_hub</code>,{" "}
+            <code className="num text-foreground">hf download</code>, vLLM, mlx-lm and other clients
+            that honor <code className="num text-foreground">HF_ENDPOINT</code>. Unarchived
+            repositories return 404 and requests never proxy upstream. Authenticate with any token
+            created above; a read-only token is enough.
+          </CardDescription>
+        </div>
+        <Badge tone="outline">Read-only</Badge>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <CopyField label="Endpoint" value={endpoint} />
+        <CopyField label="Example" value={command} />
+      </CardContent>
     </Card>
   );
 }
@@ -985,6 +1021,7 @@ function SettingsPage() {
           <BandwidthCard />
           <GpuMemoryCard settings={settings.data} />
           <McpCard />
+          <HubMirrorCard />
           <EngineCard settings={settings.data} />
           <DatabaseCard settings={settings.data} />
         </>
