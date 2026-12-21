@@ -26,7 +26,9 @@ Open [http://127.0.0.1:7860](http://127.0.0.1:7860) on the same machine. Create 
 
 ## Connect Hugging Face
 
-Create a [Read token on Hugging Face](https://huggingface.co/settings/tokens). Paste it into the second setup screen. LMSafe checks it with the Hub and saves it on the server. You can replace it in **Settings**.
+Create a free [Read token on Hugging Face](https://huggingface.co/settings/tokens). Paste it into the second setup screen. LMSafe checks it with the Hub and saves it on the server. You can replace it in **Settings**.
+
+A token is required even for public models and datasets. Hugging Face applies strict rate limits to anonymous traffic and can throttle or temporarily block an unauthenticated IP during catalog browsing, scheduled update checks, and multi-connection downloads. Authenticating with a Read token raises those limits, reduces the risk of IP bans, and unlocks gated or private repositories.
 
 Open **Discover**. If the catalogue loads, you're ready to [archive a model](/docs/first-archive/).
 
