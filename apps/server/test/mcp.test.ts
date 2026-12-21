@@ -773,6 +773,7 @@ describe("MCP tools for the rest of the app", () => {
     expect(scanned).toEqual({
       imported: 0,
       skipped: 0,
+      untrackedTimedOut: false,
       untracked: [
         {
           repoId: REPO,

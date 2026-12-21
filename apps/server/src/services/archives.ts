@@ -99,6 +99,12 @@ const STORE_PROBE_MS = 5_000;
 /** Maximum time spent scanning a store for untracked folders during rescan. */
 const UNTRACKED_SCAN_MS = 10_000;
 
+/** Test seam for store rescan untracked discovery timing. */
+export const importHooks: {
+  scanUntracked: typeof findUntrackedDirs | null;
+  untrackedTimeoutMs: number | null;
+} = { scanUntracked: null, untrackedTimeoutMs: null };
+
 export type AvailableUpdate = UpdateCheck & { isNew: boolean };
 
 export class ArchiveService {
@@ -891,21 +897,23 @@ export class ArchiveService {
       imported++;
     }
     const scanAbort = new AbortController();
-    const scanned = await withTimeout(
-      findUntrackedDirs(store.path, { signal: scanAbort.signal }),
-      UNTRACKED_SCAN_MS,
-    );
+    const scanFn = importHooks.scanUntracked ?? findUntrackedDirs;
+    const timeoutMs = importHooks.untrackedTimeoutMs ?? UNTRACKED_SCAN_MS;
+    const scanned = await withTimeout(scanFn(store.path, { signal: scanAbort.signal }), timeoutMs);
+    let untrackedTimedOut = false;
+    let untracked: StoreImportResult["untracked"] = [];
     if (scanned === TIMED_OUT) {
       scanAbort.abort();
-      throw new AppError(
-        503,
-        `Timed out scanning store "${store.name}" for untracked folders (${store.path})`,
-        "store_unreachable",
+      untrackedTimedOut = true;
+      this.#d.log.warn(
+        { store: store.name, path: store.path },
+        "untracked folder scan timed out during store rescan",
       );
+    } else {
+      untracked = scanned.filter((c) => !findArchive(this.#d.db, c.repoId));
     }
-    const untracked = scanned.filter((c) => !findArchive(this.#d.db, c.repoId));
     if (imported) this.#d.events.invalidate("archives", "stores");
-    return { imported, skipped, untracked };
+    return { imported, skipped, untracked, untrackedTimedOut };
   }
 
   /**

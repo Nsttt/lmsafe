@@ -133,6 +133,8 @@ export const StoreImportResult = z.object({
   imported: z.number(),
   skipped: z.number(),
   untracked: z.array(UntrackedRepo),
+  /** True when scanning for untracked folders hit its time budget; tracked archives were still imported. */
+  untrackedTimedOut: z.boolean().default(false),
 });
 export type StoreImportResult = z.infer<typeof StoreImportResult>;
 
