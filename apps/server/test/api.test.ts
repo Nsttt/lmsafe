@@ -156,6 +156,24 @@ async function startUpdate(): Promise<Job> {
   return r.body.job;
 }
 
+/**
+ * Start an update and pause it with over 1 MB of the new weights on disk. The CDN hangs partway
+ * through every chunk, so the download can't finish first, and the wait is on bytes written: bytes
+ * sent may still sit in socket buffers when the disk is slow, and a pause drops those.
+ */
+async function pauseUpdateMidway(): Promise<Job> {
+  hub.faults = { stallAfterBytes: 384 * 1024, stallNext: Number.POSITIVE_INFINITY };
+  const job = await startUpdate();
+  const written = () =>
+    h.ctx.manager.find(job.id)?.activeFiles.find((f) => f.path === "model.safetensors")
+      ?.doneBytes ?? 0;
+  await h.waitFor(() => written() > 1_000_000);
+  await h.api("POST", `/api/jobs/${job.id}/pause`);
+  await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+  hub.faults = {};
+  return job;
+}
+
 async function archiveAndWait(body: ArchiveRequest = { repoId: REPO }) {
   const r = await h.api<{ job: Job }>("POST", "/api/archives", body);
   expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -1149,17 +1167,12 @@ describe("updates, integrity and file management", () => {
   it("resumes a paused update without refetching what it staged", async () => {
     await archiveAndWait();
     publishUpdate();
-    hub.faults = { chunkDelayMs: 15 };
     const sent = hub.cdnBytesSent;
-    const job = await startUpdate();
-    await h.waitFor(() => hub.cdnBytesSent - sent > 1_000_000);
-    await h.api("POST", `/api/jobs/${job.id}/pause`);
-    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+    const job = await pauseUpdateMidway();
     await expectOldCommit();
     // Partial progress counts, not only files that are already complete.
-    expect((await archiveRecord()).pendingUpdate?.stagedBytes).toBeGreaterThan(500_000);
+    expect((await archiveRecord()).pendingUpdate?.stagedBytes).toBeGreaterThan(1_000_000);
 
-    hub.faults = {};
     const resumedAt = hub.cdnBytesSent;
     expect((await h.api("POST", `/api/jobs/${job.id}/resume`)).status).toBe(200);
     await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "done");
@@ -1360,12 +1373,7 @@ describe("persistence", () => {
     await h.login();
     await archiveAndWait();
     publishUpdate();
-    hub.faults = { chunkDelayMs: 15 };
-    const sent = hub.cdnBytesSent;
-    const job = await startUpdate();
-    await h.waitFor(() => hub.cdnBytesSent - sent > 500_000);
-    await h.api("POST", `/api/jobs/${job.id}/pause`);
-    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+    await pauseUpdateMidway();
 
     const home = h.home;
     await h.app.close();
@@ -1373,7 +1381,6 @@ describe("persistence", () => {
     for (const f of ["lmsafe.db", "lmsafe.db-wal", "lmsafe.db-shm"]) {
       await rm(join(home, f), { force: true });
     }
-    hub.faults = {};
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token, LMSAFE_HOME: home });
     await h.login();
     const stores = (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores;
