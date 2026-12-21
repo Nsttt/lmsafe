@@ -13,7 +13,7 @@ export function ModelFiles({
   tag,
 }: {
   detail: Pick<HubModelDetail, "files" | "totalBytes">;
-  onArchive: (paths?: string[]) => void;
+  onArchive: (paths?: Array<string>) => void;
   /** Extra tags after the path, e.g. a GGUF quant label. */
   tag?: (path: string) => ReactNode;
 }) {
@@ -29,8 +29,11 @@ export function ModelFiles({
   const pickedBytes = detail.files.reduce((s, f) => s + (picked.has(f.path) ? f.size : 0), 0);
   const toggle = (path: string, on: boolean) => {
     const next = new Set(picked);
-    if (on) next.add(path);
-    else next.delete(path);
+    if (on) {
+      next.add(path);
+    } else {
+      next.delete(path);
+    }
     setPicked(next);
   };
 

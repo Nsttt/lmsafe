@@ -12,7 +12,9 @@ function basename(path: string): { dir: string; name: string } {
 }
 
 function ActiveFiles({ job }: { job: Job }) {
-  if (job.activeFiles.length === 0) return null;
+  if (job.activeFiles.length === 0) {
+    return null;
+  }
   const shown = job.activeFiles.slice(0, 4);
   const more = job.activeFiles.length - shown.length;
   return (

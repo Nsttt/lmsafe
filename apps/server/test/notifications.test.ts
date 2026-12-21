@@ -30,7 +30,7 @@ class Receiver {
 
   async start() {
     this.#server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
+      const chunks: Array<Buffer> = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         this.requests.push({
@@ -48,8 +48,12 @@ class Receiver {
           res.writeHead(500, { "content-type": "text/plain" });
           const chunk = Buffer.alloc(64 * 1024, "x");
           const pump = () => {
-            while (!res.destroyed && res.write(chunk)) {}
-            if (!res.destroyed) res.once("drain", pump);
+            while (!res.destroyed && res.write(chunk)) {
+              // Keep writing until the socket pushes back.
+            }
+            if (!res.destroyed) {
+              res.once("drain", pump);
+            }
           };
           pump();
           return;
@@ -72,14 +76,16 @@ class Receiver {
   }
 
   /** Webhook payloads received so far (webhook transport only). */
-  payloads(): NotificationPayload[] {
+  payloads(): Array<NotificationPayload> {
     return this.requests.map((r) => JSON.parse(r.body) as NotificationPayload);
   }
 
   reset() {
     this.requests = [];
     this.mode = "ok";
-    for (const res of this.#hanging) res.destroy();
+    for (const res of this.#hanging) {
+      res.destroy();
+    }
     this.#hanging.clear();
   }
 
@@ -108,6 +114,10 @@ function resetRepo() {
 }
 
 let h: Harness;
+
+/** PUT notification settings as given, valid or not. */
+const putSettings = (body: unknown) =>
+  h.api<{ error: string }>("PUT", "/api/settings/notifications", body);
 
 beforeAll(async () => {
   await hub.start();
@@ -199,14 +209,14 @@ describe("notification settings", () => {
   });
 
   it("reject invalid settings", async () => {
-    const put = (body: unknown) =>
-      h.api<{ error: string }>("PUT", "/api/settings/notifications", body);
     const base = { transport: "webhook", headers: [], events: [] };
-    expect((await put({ ...base, enabled: true })).body.error).toMatch(/Add a URL/);
-    expect((await put({ ...base, enabled: false, url: "ftp://x.example/a" })).status).toBe(400);
+    expect((await putSettings({ ...base, enabled: true })).body.error).toMatch(/Add a URL/);
+    expect((await putSettings({ ...base, enabled: false, url: "ftp://x.example/a" })).status).toBe(
+      400,
+    );
     expect(
       (
-        await put({
+        await putSettings({
           ...base,
           enabled: false,
           url: receiver.url,
@@ -215,12 +225,18 @@ describe("notification settings", () => {
       ).body.error,
     ).toMatch(/sets the Host header/);
     expect(
-      (await put({ ...base, enabled: false, url: receiver.url, headers: [{ name: "X-New" }] })).body
-        .error,
+      (
+        await putSettings({
+          ...base,
+          enabled: false,
+          url: receiver.url,
+          headers: [{ name: "X-New" }],
+        })
+      ).body.error,
     ).toMatch(/needs a value/);
     expect(
       (
-        await put({
+        await putSettings({
           ...base,
           enabled: false,
           url: receiver.url,
@@ -229,8 +245,8 @@ describe("notification settings", () => {
       ).status,
     ).toBe(400);
     expect(
-      (await put({ ...base, enabled: false, transport: "ntfy", url: "https://ntfy.sh/" })).body
-        .error,
+      (await putSettings({ ...base, enabled: false, transport: "ntfy", url: "https://ntfy.sh/" }))
+        .body.error,
     ).toMatch(/topic/);
   });
 
@@ -316,7 +332,7 @@ describe("test notification", () => {
     const split = `${hub.token.slice(0, 5)}\t${hub.token.slice(5)}`;
     expect((await put({ url: `${receiver.url}/?t=${split}` })).status).toBe(400);
     // Percent-encoded, as a receiver would decode it.
-    const encoded = [...hub.token].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
+    const encoded = hub.token.replaceAll(/./gs, (c) => `%${c.charCodeAt(0).toString(16)}`);
     expect((await put({ url: `${receiver.url}/?t=${encoded}` })).status).toBe(400);
     // A malformed escape elsewhere in the URL doesn't switch the check off.
     expect((await put({ url: `${receiver.url}/?bad=%E0%A4&t=${encoded}` })).status).toBe(400);
@@ -629,14 +645,15 @@ describe("a hanging webhook", () => {
     receiver.mode = "hang";
     const started = Date.now();
     await archiveAndWait(); // download_finished goes out and never gets an answer
-    const archive = (await h.api<{ archives: { complete: boolean }[] }>("GET", "/api/archives"))
-      .body.archives[0];
+    const archive = (
+      await h.api<{ archives: Array<{ complete: boolean }> }>("GET", "/api/archives")
+    ).body.archives[0];
     expect(archive?.complete).toBe(true);
 
     hub.setRepo(REPO, { sha: SHA2, files: { "model.safetensors": weights } });
     await scheduledUpdateCheck(h.ctx);
     // Both finished well before the 10 s notification timeout.
-    expect(Date.now() - started).toBeLessThan(8_000);
+    expect(Date.now() - started).toBeLessThan(8000);
     // Delivery is fire-and-forget: wait for the second request to arrive (still unanswered).
     for (let i = 0; receiver.requests.length < 2 && i < 100; i++) {
       await new Promise((r) => setTimeout(r, 20));
@@ -648,13 +665,13 @@ describe("a hanging webhook", () => {
   });
 
   it("gives up after the timeout and only logs", async () => {
-    const warnings: string[] = [];
-    const log = {
+    const warnings: Array<string> = [];
+    const log: Log = {
       info: () => {},
       debug: () => {},
       error: () => {},
       warn: (_obj: unknown, msg?: string) => warnings.push(msg ?? ""),
-    } as unknown as Log;
+    };
     const svc = new NotificationService({
       settings: h.ctx.settings,
       log,
@@ -684,7 +701,7 @@ describe("a hanging webhook", () => {
     await h.waitFor(settled(REPO, "download"));
     const t0 = Date.now();
     await h.ctx.notifier.close();
-    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 });
 

@@ -1,7 +1,6 @@
 import "@fontsource-variable/archivo/wdth.css";
 import "@fontsource-variable/azeret-mono";
 import "./styles.css";
-
 import { ApiError, HF_TOKEN_REQUIRED } from "@lmsafe/shared";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
@@ -15,13 +14,19 @@ function onAuthError(error: unknown): void {
   const { pathname, search } = window.location;
   // The Hugging Face token went away (cleared or never set): back to setup.
   if (error instanceof ApiError && error.code === HF_TOKEN_REQUIRED) {
-    if (pathname === "/setup") return;
+    if (pathname === "/setup") {
+      return;
+    }
     queryClient.removeQueries({ queryKey: qk.me });
     void router.navigate({ to: "/setup", search: { redirect: pathname + search } });
     return;
   }
-  if (!isUnauthorized(error)) return;
-  if (pathname === "/login") return;
+  if (!isUnauthorized(error)) {
+    return;
+  }
+  if (pathname === "/login") {
+    return;
+  }
   queryClient.removeQueries({ queryKey: qk.me });
   void router.navigate({ to: "/login", search: { redirect: pathname + search } });
 }
@@ -55,7 +60,9 @@ declare module "@tanstack/react-router" {
 }
 
 const root = document.getElementById("root");
-if (!root) throw new Error("#root missing");
+if (!root) {
+  throw new Error("#root missing");
+}
 
 createRoot(root).render(
   <StrictMode>

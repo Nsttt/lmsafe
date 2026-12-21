@@ -31,7 +31,7 @@ function JobsPage() {
     onSuccess: () => setConfirmClear(false),
   });
 
-  const all = jobs.data ?? [];
+  const all = useMemo(() => jobs.data ?? [], [jobs.data]);
   const active = activeJobs(all);
   const finished = useMemo(
     () =>

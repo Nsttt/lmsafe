@@ -65,7 +65,7 @@ function Assumptions({ memory }: { memory: MemoryEstimate }) {
     <div className="grid gap-1.5 py-0.5 leading-snug">
       <p>Estimated memory to run the model, not a measurement.</p>
       <p>
-        Weights: parameters × bytes per dtype from the Hub's safetensors metadata, else the weight
+        Weights: parameters × bytes per dtype from the Hub’s safetensors metadata, else the weight
         file sizes. GGUF: the file size.
       </p>
       <p>
@@ -228,14 +228,22 @@ export function useGgufTagger(
   memory: MemoryEstimate | null | undefined,
 ): ((path: string) => ReactNode) | undefined {
   const vram = useVram();
-  if (!memory) return undefined;
+  if (!memory) {
+    return undefined;
+  }
   const byPath = ggufVariantsByPath(memory);
-  if (byPath.size === 0) return undefined;
+  if (byPath.size === 0) {
+    return undefined;
+  }
   const ctx = formatTokens(memory.contextTokens);
   return (path) => {
     const v = byPath.get(path);
-    if (!v) return null;
-    if (v.projector) return <Badge tone="outline">projector</Badge>;
+    if (!v) {
+      return null;
+    }
+    if (v.projector) {
+      return <Badge tone="outline">projector</Badge>;
+    }
     const part = v.parts ? v.paths.indexOf(path) + 1 : 0;
     const est = v.estimate;
     return (

@@ -16,7 +16,7 @@ export function StoreSelect({
   exclude,
   id,
 }: {
-  stores: Store[];
+  stores: Array<Store>;
   value: string | undefined;
   onChange: (id: string) => void;
   disabled?: boolean;

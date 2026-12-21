@@ -1,5 +1,4 @@
 ---
-
 title: Install LMSafe
 description: Run LMSafe with Docker Compose on a local machine, create the admin account and connect to Hugging Face.
 section: Getting started

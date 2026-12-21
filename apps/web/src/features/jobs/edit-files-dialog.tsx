@@ -1,6 +1,6 @@
 import { formatBytes, type Job } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ErrorState } from "@/components/page.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import {
@@ -31,14 +31,13 @@ export function EditFilesDialog({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [seeded, setSeeded] = useState(false);
 
-  useEffect(() => {
-    if (files.data && !seeded) {
-      setSelected(new Set(files.data.files.filter((f) => f.selected).map((f) => f.path)));
-      setSeeded(true);
-    }
-  }, [files.data, seeded]);
+  // Seed from the job's current selection once the file list arrives.
+  if (files.data && !seeded) {
+    setSelected(new Set(files.data.files.filter((f) => f.selected).map((f) => f.path)));
+    setSeeded(true);
+  }
 
-  const save = useAction((paths: string[]) => api.jobs.setFiles(job.id, paths), {
+  const save = useAction((paths: Array<string>) => api.jobs.setFiles(job.id, paths), {
     success: "File selection updated",
     failure: "Couldn't update files",
     invalidate: [qk.files(job.repoId), qk.archives],

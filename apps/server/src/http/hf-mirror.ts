@@ -27,9 +27,11 @@ const STAT_CONCURRENCY = 16;
 const SAFE_HEADER_TOKEN = /^[A-Za-z0-9._-]+$/;
 
 /** Test seam: runs after `loadArchivedRepo` and before `open`/`stat` in `/resolve/`. */
-export const hfMirrorHooks: {
+export interface HfMirrorHooks {
   beforeOpen: ((rel: string) => Promise<void> | void) | null;
-} = { beforeOpen: null };
+}
+
+export const hfMirrorHooks: HfMirrorHooks = { beforeOpen: null };
 
 type MetaFile = ArchiveMeta["files"][number];
 
@@ -42,7 +44,9 @@ interface ArchivedRepo {
 }
 
 type LoadRepoResult =
-  { kind: "ok"; repo: ArchivedRepo } | { kind: "not_found" } | { kind: "committing" };
+  | { kind: "ok"; repo: ArchivedRepo }
+  | { kind: "not_found" }
+  | { kind: "committing" };
 
 /** True when a matched route or raw request path targets `/hf` or `/hf/*`. */
 export function isHfMirrorPath(route: string | undefined, rawPath: string): boolean {
@@ -60,22 +64,34 @@ export function isHfMirrorPath(route: string | undefined, rawPath: string): bool
  * encoded slashes or reserved roots that could cross repo kinds.
  */
 function parseRepoId(type: RepoType, owner: string | undefined, name: string): string | null {
-  if (!name || name.includes("/")) return null;
-  if (owner !== undefined && (!owner || owner.includes("/"))) return null;
-  if (owner === "datasets" || name === "datasets") return null;
-  if (type === "model" && !owner && name === "api") return null;
+  if (!name || name.includes("/")) {
+    return null;
+  }
+  if (owner !== undefined && (!owner || owner.includes("/"))) {
+    return null;
+  }
+  if (owner === "datasets" || name === "datasets") {
+    return null;
+  }
+  if (type === "model" && !owner && name === "api") {
+    return null;
+  }
   const bare = owner ? `${owner}/${name}` : name;
   const repoId = toRepoId(type, bare);
-  if (repoType(repoId) !== type || !isValidRepoId(repoId)) return null;
+  if (repoType(repoId) !== type || !isValidRepoId(repoId)) {
+    return null;
+  }
   return repoId;
 }
 
 async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRepoResult> {
   const rec = findArchiveCaseInsensitive(ctx.db, repoId);
-  if (!rec) return { kind: "not_found" };
+  if (!rec) {
+    return { kind: "not_found" };
+  }
   // Fast pre-check before touching live files. A commit can still start between
   // here and `open`/`stat`, so handlers call `isSnapshotUnchanged` again afterward.
-  let planState: "staging" | "committing" | null = null;
+  let planState: "staging" | "committing" | null;
   try {
     planState = (await readPlan(rec.path))?.state ?? null;
   } catch {
@@ -86,7 +102,9 @@ async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRe
     return { kind: "committing" };
   }
   const meta = await readMeta(rec.path);
-  if (!meta || meta.repoId.toLowerCase() !== repoId.toLowerCase()) return { kind: "not_found" };
+  if (!meta || meta.repoId.toLowerCase() !== repoId.toLowerCase()) {
+    return { kind: "not_found" };
+  }
   let rootReal: string;
   try {
     rootReal = await realpath(rec.path);
@@ -114,7 +132,9 @@ async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRe
  */
 async function isSnapshotUnchanged(repo: ArchivedRepo): Promise<boolean> {
   try {
-    if ((await readPlan(repo.dir))?.state === "committing") return false;
+    if ((await readPlan(repo.dir))?.state === "committing") {
+      return false;
+    }
   } catch {
     return false;
   }
@@ -125,7 +145,9 @@ async function isSnapshotUnchanged(repo: ArchivedRepo): Promise<boolean> {
 function revisionMatches(meta: ArchiveMeta, revision: string | undefined): boolean {
   // LMSafe holds one snapshot per repo: plain `hf download` asks for `main`, so
   // answer `main` even when the archive was pinned to a tag or commit SHA.
-  if (revision === undefined || revision === "main") return true;
+  if (revision === undefined || revision === "main") {
+    return true;
+  }
   return revision === meta.revision || revision === meta.sha;
 }
 
@@ -134,7 +156,9 @@ function revisionMatches(meta: ArchiveMeta, revision: string | undefined): boole
  * and its realpath stays confined inside the archive root without targeting `.lmsafe*`.
  */
 async function resolveConfinedPath(repo: ArchivedRepo, file: MetaFile): Promise<string | null> {
-  if (repo.excluded.has(file.path)) return null;
+  if (repo.excluded.has(file.path)) {
+    return null;
+  }
   let abs: string;
   try {
     abs = filePath(repo.dir, file.path);
@@ -144,7 +168,9 @@ async function resolveConfinedPath(repo: ArchivedRepo, file: MetaFile): Promise<
   try {
     const fileReal = await realpath(abs);
     const rootPrefix = repo.rootReal.endsWith(sep) ? repo.rootReal : repo.rootReal + sep;
-    if (!fileReal.startsWith(rootPrefix)) return null;
+    if (!fileReal.startsWith(rootPrefix)) {
+      return null;
+    }
     // Refuse symlinks pointing to `.lmsafe.json` or `.lmsafe/*` inside the same archive dir.
     const relReal = fileReal.slice(rootPrefix.length).split(sep).join("/");
     filePath(repo.rootReal, relReal);
@@ -160,10 +186,14 @@ async function resolveReadyFile(
   file: MetaFile,
 ): Promise<{ abs: string; size: number } | null> {
   const fileReal = await resolveConfinedPath(repo, file);
-  if (!fileReal) return null;
+  if (!fileReal) {
+    return null;
+  }
   try {
     const st = await stat(fileReal);
-    if (!st.isFile() || st.size !== file.size) return null;
+    if (!st.isFile() || st.size !== file.size) {
+      return null;
+    }
     return { abs: fileReal, size: st.size };
   } catch {
     return null;
@@ -179,7 +209,9 @@ async function openReadyFile(
   file: MetaFile,
 ): Promise<{ fh: FileHandle; size: number } | null> {
   const fileReal = await resolveConfinedPath(repo, file);
-  if (!fileReal) return null;
+  if (!fileReal) {
+    return null;
+  }
   let fh: FileHandle | null = null;
   try {
     fh = await open(fileReal, "r");
@@ -197,9 +229,11 @@ async function openReadyFile(
 
 async function readyFilesFor(
   repo: ArchivedRepo,
-  candidates: readonly MetaFile[] = repo.meta.files,
-): Promise<MetaFile[]> {
-  if (candidates.length === 0) return [];
+  candidates: ReadonlyArray<MetaFile> = repo.meta.files,
+): Promise<Array<MetaFile>> {
+  if (candidates.length === 0) {
+    return [];
+  }
   const flags = new Array<boolean>(candidates.length).fill(false);
   let next = 0;
   const worker = async () => {
@@ -224,12 +258,14 @@ function toTreeFile(f: MetaFile, commitSha: string) {
     path: f.path,
     ...(f.lfs && f.rhash
       ? { lfs: { oid: f.rhash, size: f.size, pointerSize: LFS_POINTER_SIZE } }
-      : {}),
+      : null),
   };
 }
 
 export type ByteRangeResult =
-  { kind: "none" } | { kind: "unsatisfiable" } | { kind: "range"; start: number; end: number };
+  | { kind: "none" }
+  | { kind: "unsatisfiable" }
+  | { kind: "range"; start: number; end: number };
 
 /**
  * Parse a single HTTP byte-range header per RFC 9110 §14.1.2.
@@ -237,26 +273,44 @@ export type ByteRangeResult =
  * `"none"` so the caller serves the full 200 representation.
  */
 export function parseByteRange(header: string | undefined, size: number): ByteRangeResult {
-  if (!header) return { kind: "none" };
+  if (!header) {
+    return { kind: "none" };
+  }
   const unit = /^bytes=(.+)$/i.exec(header.trim());
-  if (!unit) return { kind: "none" };
+  if (!unit) {
+    return { kind: "none" };
+  }
   const spec = unit[1]!.trim();
-  if (spec.includes(",")) return { kind: "none" };
+  if (spec.includes(",")) {
+    return { kind: "none" };
+  }
   const match = /^(\d*)-(\d*)$/.exec(spec);
-  if (!match || (!match[1] && !match[2])) return { kind: "none" };
-  if (size <= 0) return { kind: "unsatisfiable" };
+  if (!match || (!match[1] && !match[2])) {
+    return { kind: "none" };
+  }
+  if (size <= 0) {
+    return { kind: "unsatisfiable" };
+  }
 
   const [, startStr, endStr] = match;
   if (!startStr) {
     const suffix = Number(endStr);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: "unsatisfiable" };
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+      return { kind: "unsatisfiable" };
+    }
     return { kind: "range", start: Math.max(0, size - suffix), end: size - 1 };
   }
   const start = Number(startStr);
-  if (!Number.isSafeInteger(start) || start >= size) return { kind: "unsatisfiable" };
-  if (!endStr) return { kind: "range", start, end: size - 1 };
+  if (!Number.isSafeInteger(start) || start >= size) {
+    return { kind: "unsatisfiable" };
+  }
+  if (!endStr) {
+    return { kind: "range", start, end: size - 1 };
+  }
   const reqEnd = Number(endStr);
-  if (Number.isNaN(reqEnd) || reqEnd < start) return { kind: "unsatisfiable" };
+  if (Number.isNaN(reqEnd) || reqEnd < start) {
+    return { kind: "unsatisfiable" };
+  }
   return { kind: "range", start, end: Math.min(reqEnd, size - 1) };
 }
 
@@ -279,14 +333,20 @@ function decodeRawTail(
   rawUrl: string,
   prefix: string,
   stripTrailingSlash = true,
-): string[] | "malformed" {
+): Array<string> | "malformed" {
   const rawPath = rawUrl.split("?", 1)[0] ?? "";
-  if (!rawPath.startsWith(prefix)) return [];
+  if (!rawPath.startsWith(prefix)) {
+    return [];
+  }
   let tail = rawPath.slice(prefix.length);
-  if (stripTrailingSlash && tail.endsWith("/")) tail = tail.slice(0, -1);
-  if (!tail) return [];
+  if (stripTrailingSlash && tail.endsWith("/")) {
+    tail = tail.slice(0, -1);
+  }
+  if (!tail) {
+    return [];
+  }
   const rawSegs = tail.split("/");
-  const out: string[] = [];
+  const out: Array<string> = [];
   for (const s of rawSegs) {
     try {
       out.push(decodeURIComponent(s));
@@ -329,10 +389,14 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     revision: string | undefined,
   ) {
     const repoId = parseRepoId(type, owner, name);
-    if (!repoId) return hubNotFound(reply, "RepoNotFound", "Repository not found");
+    if (!repoId) {
+      return hubNotFound(reply, "RepoNotFound", "Repository not found");
+    }
 
     const loaded = await loadArchivedRepo(ctx, repoId);
-    if (loaded.kind === "committing") return hubCommitting(reply);
+    if (loaded.kind === "committing") {
+      return hubCommitting(reply);
+    }
     if (loaded.kind === "not_found") {
       return hubNotFound(reply, "RepoNotFound", "Repository not found");
     }
@@ -342,7 +406,9 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     }
 
     const ready = await readyFilesFor(repo);
-    if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
+    if (!(await isSnapshotUnchanged(repo))) {
+      return hubCommitting(reply);
+    }
     const bareId = bareRepoId(repo.meta.repoId);
     return {
       _id: bareId,
@@ -351,77 +417,19 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
       private: false,
       gated: false,
       disabled: false,
-      ...(repo.meta.pipelineTag ? { pipeline_tag: repo.meta.pipelineTag } : {}),
-      ...(repo.meta.libraryName ? { library_name: repo.meta.libraryName } : {}),
+      ...(repo.meta.pipelineTag ? { pipeline_tag: repo.meta.pipelineTag } : null),
+      ...(repo.meta.libraryName ? { library_name: repo.meta.libraryName } : null),
       lastModified: repo.meta.updatedAt,
       tags: [],
       siblings: ready.map((f) => ({
         rfilename: f.path,
         size: f.size,
-        ...(!f.lfs && f.rhash ? { blobId: f.rhash } : {}),
+        ...(!f.lfs && f.rhash ? { blobId: f.rhash } : null),
         ...(f.lfs && f.rhash
           ? { lfs: { sha256: f.rhash, size: f.size, pointerSize: LFS_POINTER_SIZE } }
-          : {}),
+          : null),
       })),
     };
-  }
-
-  async function sendTree(
-    reply: FastifyReply,
-    loaded: LoadRepoResult,
-    revision: string,
-    subSegs: string[],
-    recursiveQuery: string | undefined,
-  ) {
-    if (loaded.kind === "committing") return hubCommitting(reply);
-    if (loaded.kind === "not_found") {
-      return hubNotFound(reply, "RepoNotFound", "Repository not found");
-    }
-    const { repo } = loaded;
-    if (!revisionMatches(repo.meta, revision)) {
-      return hubNotFound(reply, "RevisionNotFound", "Revision not found");
-    }
-
-    const subpath = subSegs.join("/");
-    if (subpath) {
-      // Throws UnsafePathError (400) for traversal or `.lmsafe*` subpaths.
-      filePath(repo.dir, subpath);
-    }
-
-    const prefix = subpath ? `${subpath}/` : "";
-    const candidates = prefix
-      ? repo.meta.files.filter((f) => f.path.startsWith(prefix))
-      : repo.meta.files;
-    const ready = await readyFilesFor(repo, candidates);
-    if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
-    if (subpath && ready.length === 0) {
-      return hubNotFound(reply, "EntryNotFound", "Path not found");
-    }
-
-    // Pre-1.0 huggingface_hub (requests-based) sends `recursive=True` with a capital T.
-    const recursive = /^(true|1)$/i.test(recursiveQuery ?? "");
-    if (recursive) {
-      return ready.map((f) => toTreeFile(f, repo.meta.sha)).sort(comparePath);
-    }
-
-    const dirs = new Set<string>();
-    const entries: Array<
-      ReturnType<typeof toTreeFile> | { type: "directory"; oid: string; path: string }
-    > = [];
-    for (const f of ready) {
-      const rest = f.path.slice(prefix.length);
-      const slash = rest.indexOf("/");
-      if (slash === -1) {
-        entries.push(toTreeFile(f, repo.meta.sha));
-      } else {
-        dirs.add(`${prefix}${rest.slice(0, slash)}`);
-      }
-    }
-    for (const dirRel of dirs) {
-      entries.push({ type: "directory", oid: repo.meta.sha, path: dirRel });
-    }
-    entries.sort(comparePath);
-    return entries;
   }
 
   /**
@@ -436,13 +444,21 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     const prefix = `${HF_PREFIX}/api/${segment}/`;
     app.get(`${prefix}*`, async (req, reply) => {
       const segs = decodeRawTail(req.url, prefix);
-      if (segs === "malformed") return reply.code(400).send({ error: "Bad request" });
-      if (segs.length === 0) return reply.code(404).send({ error: "Not found" });
+      if (segs === "malformed") {
+        return reply.code(400).send({ error: "Bad request" });
+      }
+      if (segs.length === 0) {
+        return reply.code(404).send({ error: "Not found" });
+      }
 
       const q = (req.query ?? {}) as { recursive?: string };
 
-      if (segs.length === 1) return sendRepoInfo(reply, type, undefined, segs[0]!, undefined);
-      if (segs.length === 2) return sendRepoInfo(reply, type, segs[0], segs[1]!, undefined);
+      if (segs.length === 1) {
+        return sendRepoInfo(reply, type, undefined, segs[0]!, undefined);
+      }
+      if (segs.length === 2) {
+        return sendRepoInfo(reply, type, segs[0], segs[1]!, undefined);
+      }
       if (segs.length === 3 && segs[1] === "revision") {
         return sendRepoInfo(reply, type, undefined, segs[0]!, segs[2]);
       }
@@ -483,108 +499,6 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
 
   // ----------------------------------------------------------- file resolve
 
-  async function sendResolveFile(
-    req: FastifyRequest,
-    reply: FastifyReply,
-    loaded: LoadRepoResult,
-    revision: string,
-    rel: string,
-  ) {
-    if (loaded.kind === "committing") return hubCommitting(reply);
-    if (loaded.kind === "not_found") {
-      return hubNotFound(reply, "RepoNotFound", "Repository not found");
-    }
-    const { repo } = loaded;
-    if (!revisionMatches(repo.meta, revision)) {
-      return hubNotFound(reply, "RevisionNotFound", "Revision not found");
-    }
-
-    if (!rel) return hubNotFound(reply, "EntryNotFound", "File not found");
-    // Throws UnsafePathError (400) for traversal, `.lmsafe.json`, `.lmsafe/*`, etc.
-    filePath(repo.dir, rel);
-
-    const metaFile = repo.meta.files.find((f) => f.path === rel);
-    if (!metaFile) return hubNotFound(reply, "EntryNotFound", "File not found");
-
-    await hfMirrorHooks.beforeOpen?.(metaFile.path);
-
-    const setFileHeaders = (size: number) => {
-      // Per-file unique ETag fallback when rhash is null, so same-size files in one
-      // commit never collide in huggingface_hub's ETag-keyed blob cache.
-      const rawTag =
-        metaFile.rhash && SAFE_HEADER_TOKEN.test(metaFile.rhash)
-          ? metaFile.rhash
-          : createHash("sha256")
-              .update(`${repo.meta.sha}\0${metaFile.path}\0${size}`)
-              .digest("hex");
-      const etag = `"${rawTag}"`;
-
-      reply
-        .header("Accept-Ranges", "bytes")
-        .header("X-Repo-Commit", repo.meta.sha)
-        .header("ETag", etag)
-        .header("X-Linked-Etag", etag)
-        .header("X-Linked-Size", String(size))
-        .header("Cache-Control", "private, no-store");
-    };
-
-    if (req.method === "HEAD") {
-      const ready = await resolveReadyFile(repo, metaFile);
-      if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
-      if (!ready) return hubNotFound(reply, "EntryNotFound", "File not found");
-
-      setFileHeaders(ready.size);
-      reply
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Length", String(ready.size));
-      return reply.code(200).send();
-    }
-
-    const opened = await openReadyFile(repo, metaFile);
-    if (!(await isSnapshotUnchanged(repo))) {
-      await opened?.fh.close().catch(() => {});
-      return hubCommitting(reply);
-    }
-    if (!opened) return hubNotFound(reply, "EntryNotFound", "File not found");
-
-    let handedOff = false;
-    try {
-      setFileHeaders(opened.size);
-      const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
-      const parsed = parseByteRange(rangeHeader, opened.size);
-      if (parsed.kind === "unsatisfiable") {
-        reply.header("Content-Range", `bytes */${opened.size}`);
-        return reply.code(416).send();
-      }
-
-      reply.header("Content-Type", "application/octet-stream");
-
-      if (parsed.kind === "none" && opened.size === 0) {
-        reply.header("Content-Length", "0");
-        return reply.code(200).send(Buffer.alloc(0));
-      }
-
-      const start = parsed.kind === "range" ? parsed.start : 0;
-      const end = parsed.kind === "range" ? parsed.end : opened.size - 1;
-      const length = end - start + 1;
-      if (parsed.kind === "range") {
-        reply.header("Content-Range", `bytes ${start}-${end}/${opened.size}`);
-      }
-      reply.header("Content-Length", String(length));
-      // Stream from the already-opened handle so any concurrent rename cannot swap
-      // the bytes under the validated snapshot headers. Always pass an explicit `end`
-      // so Node's ReadStream emits EOF with the final bytes without an extra read().
-      const stream = opened.fh.createReadStream({ start, end, autoClose: true });
-      handedOff = true;
-      reply.raw.once("close", () => {
-        if (!stream.destroyed) stream.destroy();
-      });
-      return reply.code(parsed.kind === "range" ? 206 : 200).send(stream);
-    } finally {
-      if (!handedOff) await opened.fh.close().catch(() => {});
-    }
-  }
-
   /**
    * Dispatch `/hf/<repo>/resolve/<revision>/<path>` and
    * `/hf/datasets/<repo>/resolve/<revision>/<path>` by decoded segment shape,
@@ -596,7 +510,9 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     url: `${HF_PREFIX}/*`,
     handler: async (req, reply) => {
       const segs = decodeRawTail(req.url, `${HF_PREFIX}/`, false);
-      if (segs === "malformed") return reply.code(400).send({ error: "Bad request" });
+      if (segs === "malformed") {
+        return reply.code(400).send({ error: "Bad request" });
+      }
       if (segs.length < 4 || segs[0] === "api") {
         return reply.code(404).send({ error: "Not found" });
       }
@@ -607,7 +523,7 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
 
       let loaded: LoadRepoResult;
       let revision: string;
-      let fileSegs: string[];
+      let fileSegs: Array<string>;
 
       if (rest.length >= 5 && rest[1] === "resolve" && rest[2] === "resolve") {
         // Ambiguous `<owner>/resolve/resolve/<rev>/<file>` vs legacy `<name>/resolve/resolve/<file>`.
@@ -642,4 +558,190 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
       return sendResolveFile(req, reply, loaded, revision, fileSegs.join("/"));
     },
   });
+}
+
+async function sendTree(
+  reply: FastifyReply,
+  loaded: LoadRepoResult,
+  revision: string,
+  subSegs: Array<string>,
+  recursiveQuery: string | undefined,
+) {
+  if (loaded.kind === "committing") {
+    return hubCommitting(reply);
+  }
+  if (loaded.kind === "not_found") {
+    return hubNotFound(reply, "RepoNotFound", "Repository not found");
+  }
+  const { repo } = loaded;
+  if (!revisionMatches(repo.meta, revision)) {
+    return hubNotFound(reply, "RevisionNotFound", "Revision not found");
+  }
+
+  const subpath = subSegs.join("/");
+  if (subpath) {
+    // Throws UnsafePathError (400) for traversal or `.lmsafe*` subpaths.
+    filePath(repo.dir, subpath);
+  }
+
+  const prefix = subpath ? `${subpath}/` : "";
+  const candidates = prefix
+    ? repo.meta.files.filter((f) => f.path.startsWith(prefix))
+    : repo.meta.files;
+  const ready = await readyFilesFor(repo, candidates);
+  if (!(await isSnapshotUnchanged(repo))) {
+    return hubCommitting(reply);
+  }
+  if (subpath && ready.length === 0) {
+    return hubNotFound(reply, "EntryNotFound", "Path not found");
+  }
+
+  // Pre-1.0 huggingface_hub (requests-based) sends `recursive=True` with a capital T.
+  const recursive = /^(true|1)$/i.test(recursiveQuery ?? "");
+  if (recursive) {
+    return ready.map((f) => toTreeFile(f, repo.meta.sha)).sort(comparePath);
+  }
+
+  const dirs = new Set<string>();
+  const entries: Array<
+    ReturnType<typeof toTreeFile> | { type: "directory"; oid: string; path: string }
+  > = [];
+  for (const f of ready) {
+    const rest = f.path.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    if (slash === -1) {
+      entries.push(toTreeFile(f, repo.meta.sha));
+    } else {
+      dirs.add(`${prefix}${rest.slice(0, slash)}`);
+    }
+  }
+  for (const dirRel of dirs) {
+    entries.push({ type: "directory", oid: repo.meta.sha, path: dirRel });
+  }
+  entries.sort(comparePath);
+  return entries;
+}
+
+async function sendResolveFile(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  loaded: LoadRepoResult,
+  revision: string,
+  rel: string,
+) {
+  if (loaded.kind === "committing") {
+    return hubCommitting(reply);
+  }
+  if (loaded.kind === "not_found") {
+    return hubNotFound(reply, "RepoNotFound", "Repository not found");
+  }
+  const { repo } = loaded;
+  if (!revisionMatches(repo.meta, revision)) {
+    return hubNotFound(reply, "RevisionNotFound", "Revision not found");
+  }
+
+  if (!rel) {
+    return hubNotFound(reply, "EntryNotFound", "File not found");
+  }
+  // Throws UnsafePathError (400) for traversal, `.lmsafe.json`, `.lmsafe/*`, etc.
+  filePath(repo.dir, rel);
+
+  const metaFile = repo.meta.files.find((f) => f.path === rel);
+  if (!metaFile) {
+    return hubNotFound(reply, "EntryNotFound", "File not found");
+  }
+
+  await hfMirrorHooks.beforeOpen?.(metaFile.path);
+
+  const setFileHeaders = (size: number) => {
+    // Per-file unique ETag fallback when rhash is null, so same-size files in one
+    // commit never collide in huggingface_hub's ETag-keyed blob cache.
+    const rawTag =
+      metaFile.rhash && SAFE_HEADER_TOKEN.test(metaFile.rhash)
+        ? metaFile.rhash
+        : createHash("sha256").update(`${repo.meta.sha}\0${metaFile.path}\0${size}`).digest("hex");
+    const etag = `"${rawTag}"`;
+
+    reply
+      .header("Accept-Ranges", "bytes")
+      .header("X-Repo-Commit", repo.meta.sha)
+      .header("ETag", etag)
+      .header("X-Linked-Etag", etag)
+      .header("X-Linked-Size", String(size))
+      .header("Cache-Control", "private, no-store");
+  };
+
+  if (req.method === "HEAD") {
+    const ready = await resolveReadyFile(repo, metaFile);
+    if (!(await isSnapshotUnchanged(repo))) {
+      return hubCommitting(reply);
+    }
+    if (!ready) {
+      return hubNotFound(reply, "EntryNotFound", "File not found");
+    }
+
+    setFileHeaders(ready.size);
+    reply
+      .header("Content-Type", "application/octet-stream")
+      .header("Content-Length", String(ready.size));
+    return reply.code(200).send();
+  }
+
+  const opened = await openReadyFile(repo, metaFile);
+  if (!(await isSnapshotUnchanged(repo))) {
+    await opened?.fh.close().catch(() => {});
+    return hubCommitting(reply);
+  }
+  if (!opened) {
+    return hubNotFound(reply, "EntryNotFound", "File not found");
+  }
+
+  const closeOpened = () => opened.fh.close().catch(() => {});
+  let parsed: ByteRangeResult;
+  try {
+    setFileHeaders(opened.size);
+    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+    parsed = parseByteRange(rangeHeader, opened.size);
+  } catch (error) {
+    await closeOpened();
+    throw error;
+  }
+  if (parsed.kind === "unsatisfiable") {
+    await closeOpened();
+    reply.header("Content-Range", `bytes */${opened.size}`);
+    return reply.code(416).send();
+  }
+
+  reply.header("Content-Type", "application/octet-stream");
+
+  if (parsed.kind === "none" && opened.size === 0) {
+    await closeOpened();
+    reply.header("Content-Length", "0");
+    return reply.code(200).send(Buffer.alloc(0));
+  }
+
+  const start = parsed.kind === "range" ? parsed.start : 0;
+  const end = parsed.kind === "range" ? parsed.end : opened.size - 1;
+  const length = end - start + 1;
+  if (parsed.kind === "range") {
+    reply.header("Content-Range", `bytes ${start}-${end}/${opened.size}`);
+  }
+  reply.header("Content-Length", String(length));
+  // Stream from the already-opened handle so any concurrent rename cannot swap
+  // the bytes under the validated snapshot headers. Always pass an explicit `end`
+  // so Node's ReadStream emits EOF with the final bytes without an extra read().
+  let stream: ReturnType<typeof opened.fh.createReadStream>;
+  try {
+    stream = opened.fh.createReadStream({ start, end, autoClose: true });
+  } catch (error) {
+    await closeOpened();
+    throw error;
+  }
+  // The stream owns the handle from here and closes it when it ends or is destroyed.
+  reply.raw.once("close", () => {
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  });
+  return reply.code(parsed.kind === "range" ? 206 : 200).send(stream);
 }

@@ -125,7 +125,7 @@ function MastheadStatus() {
   );
 }
 
-const THEMES: { value: ThemePreference; icon: typeof Sun; label: string }[] = [
+const THEMES: Array<{ value: ThemePreference; icon: typeof Sun; label: string }> = [
   { value: "light", icon: Sun, label: "Light" },
   { value: "system", icon: Monitor, label: "System" },
   { value: "dark", icon: Moon, label: "Dark" },
@@ -148,8 +148,8 @@ function UserMenu() {
         return;
       }
       await navigate({ to: "/login" });
-    } catch (e) {
-      toast.error("Couldn't sign out", { description: errorMessage(e) });
+    } catch (error) {
+      toast.error("Couldn't sign out", { description: errorMessage(error) });
     }
   };
 

@@ -38,8 +38,8 @@ export const JOB_STATUSES = [
 export const JobStatus = z.enum(JOB_STATUSES);
 export type JobStatus = z.infer<typeof JobStatus>;
 
-export const ACTIVE_JOB_STATUSES: readonly JobStatus[] = ["queued", "running", "paused"];
-export const FINISHED_JOB_STATUSES: readonly JobStatus[] = [
+export const ACTIVE_JOB_STATUSES: ReadonlyArray<JobStatus> = ["queued", "running", "paused"];
+export const FINISHED_JOB_STATUSES: ReadonlyArray<JobStatus> = [
   "done",
   "error",
   "retried",

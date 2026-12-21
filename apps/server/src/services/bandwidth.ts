@@ -13,6 +13,12 @@ import type { SettingsService } from "./settings.ts";
 /** Re-check at least this often, so clock jumps and DST never leave a stale limit for long. */
 const MAX_TICK_MS = 60_000;
 
+/** The schedule in force and where it came from. */
+export interface ScheduleOrigin {
+  schedule: BandwidthSchedule;
+  source: Bandwidth["source"];
+}
+
 export interface BandwidthDeps {
   settings: SettingsService;
   limiter: RateLimiter;
@@ -36,9 +42,11 @@ export class BandwidthService {
     return this.#d.now?.() ?? new Date();
   }
 
-  schedule(): { schedule: BandwidthSchedule; source: Bandwidth["source"] } {
+  schedule(): ScheduleOrigin {
     const saved = this.#d.settings.bandwidthSchedule();
-    if (saved) return { schedule: saved, source: "ui" };
+    if (saved) {
+      return { schedule: saved, source: "ui" };
+    }
     if (this.#d.envLimit !== null) {
       return { schedule: { defaultLimit: this.#d.envLimit, windows: [] }, source: "env" };
     }
@@ -66,7 +74,9 @@ export class BandwidthService {
 
   /** Resolve the schedule, update the limiter, and arm the timer for the next boundary. */
   apply(): void {
-    if (this.#timer) clearTimeout(this.#timer);
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+    }
     this.#timer = null;
     const now = this.#now();
     const next = resolveSchedule(this.schedule().schedule, now);
@@ -95,7 +105,9 @@ export class BandwidthService {
   }
 
   stop(): void {
-    if (this.#timer) clearTimeout(this.#timer);
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+    }
     this.#timer = null;
   }
 }

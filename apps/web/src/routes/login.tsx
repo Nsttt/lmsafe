@@ -17,23 +17,31 @@ interface LoginSearch {
 
 /** Only allow same-app relative paths as post-login targets. */
 function safeRedirect(target: string | undefined): string {
-  if (!target?.startsWith("/") || target.startsWith("//")) return "/";
-  if (target.startsWith("/login")) return "/";
+  if (!target?.startsWith("/") || target.startsWith("//")) {
+    return "/";
+  }
+  if (target.startsWith("/login")) {
+    return "/";
+  }
   return target;
 }
 
 export const Route = createFileRoute("/login")({
-  validateSearch: (search: Record<string, unknown>): LoginSearch => ({
+  validateSearch: (search): LoginSearch => ({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
     error: typeof search.error === "string" ? search.error : undefined,
   }),
   beforeLoad: async ({ context, search }) => {
     try {
       const me = await context.queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
-      if (me.authenticated) throw redirect({ href: safeRedirect(search.redirect) });
-    } catch (e) {
+      if (me.authenticated) {
+        throw redirect({ href: safeRedirect(search.redirect) });
+      }
+    } catch (error) {
       // A redirect must propagate; a failed probe just shows the login page.
-      if (isRedirect(e)) throw e;
+      if (isRedirect(error)) {
+        throw error;
+      }
     }
   },
   component: LoginPage,
@@ -65,13 +73,13 @@ function LoginPage() {
       const next = await api.auth.setupPassword(password);
       queryClient.setQueryData(qk.me, next);
       await navigate({ href: returnTo, replace: true });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+    } catch (error_) {
+      if (error_ instanceof ApiError && error_.status === 409) {
         // Someone (or another tab) finished setup first: show the normal sign-in.
         await me.refetch();
         setError("Sign-in was set up in the meantime. Sign in with that password.");
       } else {
-        setError(errorMessage(err));
+        setError(errorMessage(error_));
       }
     } finally {
       setBusy(false);
@@ -86,13 +94,13 @@ function LoginPage() {
       const next = await api.auth.login(password);
       queryClient.setQueryData(qk.me, next);
       await navigate({ href: returnTo, replace: true });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        setError(err.message || "Too many attempts. Wait a few minutes and try again.");
-      } else if (err instanceof ApiError && err.status === 401) {
+    } catch (error_) {
+      if (error_ instanceof ApiError && error_.status === 429) {
+        setError(error_.message || "Too many attempts. Wait a few minutes and try again.");
+      } else if (error_ instanceof ApiError && error_.status === 401) {
         setError("That password isn't right.");
       } else {
-        setError(errorMessage(err));
+        setError(errorMessage(error_));
       }
       setPassword("");
     } finally {
@@ -126,7 +134,7 @@ function LoginPage() {
           <Skeleton className="h-4 w-2/3" />
         </div>
       ) : me.isError ? (
-        <p className="text-sm text-danger">Can't reach the server: {errorMessage(me.error)}</p>
+        <p className="text-sm text-danger">Can’t reach the server: {errorMessage(me.error)}</p>
       ) : auth?.passwordSetup ? (
         <form onSubmit={createPassword} className="grid gap-4">
           <Field
@@ -174,7 +182,7 @@ function LoginPage() {
         </form>
       ) : !auth?.oidc && !auth?.password ? (
         <div className="grid gap-2 text-sm">
-          <p className="font-semibold">Sign-in isn't configured on the server</p>
+          <p className="font-semibold">Sign-in isn’t configured on the server</p>
           <p className="text-muted-foreground">
             This LMSafe was set up before, but no sign-in method is configured now. Set{" "}
             <code className="num text-foreground">LMSAFE_PASSWORD</code> (or the OpenID Connect

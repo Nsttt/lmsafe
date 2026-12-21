@@ -81,6 +81,8 @@ import {
 import { AppError } from "./errors.ts";
 import type { StoreRecord, StoreService } from "./stores.ts";
 
+const gib = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+
 export interface ArchiveServiceDeps {
   db: Db;
   hub: HubClient;
@@ -95,19 +97,21 @@ const unique = (xs: Iterable<string>) => [...new Set(xs)];
 /** How long startup recovery waits on one archive before moving on. */
 const RECOVERY_MS = 60_000;
 /** How long a bounded store path probe (realpath / stat) may take. */
-const STORE_PROBE_MS = 5_000;
+const STORE_PROBE_MS = 5000;
 /** Maximum time spent scanning a store for untracked folders during rescan. */
 const UNTRACKED_SCAN_MS = 10_000;
 /** Maximum time spent walking a single candidate folder during adoption. */
 const ADOPT_SCAN_MS = 30_000;
 
-/** Test seams for store rescan and adoption scan timing. */
-export const importHooks: {
+export interface ImportHooks {
   scanUntracked: typeof findUntrackedDirs | null;
   untrackedTimeoutMs: number | null;
   scanAdopt: typeof scanAdoptDir | null;
   adoptTimeoutMs: number | null;
-} = {
+}
+
+/** Test seams for store rescan and adoption scan timing. */
+export const importHooks: ImportHooks = {
   scanUntracked: null,
   untrackedTimeoutMs: null,
   scanAdopt: null,
@@ -130,29 +134,33 @@ export class ArchiveService {
 
   #require(repoId: string) {
     const rec = findArchive(this.#d.db, repoId);
-    if (!rec) throw new AppError(404, `${repoId} is not archived`);
+    if (!rec) {
+      throw new AppError(404, `${repoId} is not archived`);
+    }
     return rec;
   }
 
   async #requireMeta(dir: string): Promise<ArchiveMeta> {
     const meta = await readMeta(dir);
-    if (!meta)
+    if (!meta) {
       throw new AppError(409, "Archive metadata (.lmsafe.json) is missing; re-import the store");
+    }
     return meta;
   }
 
   /** Throw unless `store` can hold `required` more bytes on top of what's already queued for it. */
   async #ensureSpace(store: StoreRecord, required: number, excludeJobId?: string): Promise<void> {
     const space = await this.#d.stores.space(store);
-    if (!space) return;
+    if (!space) {
+      return;
+    }
     const pending = this.#m.pendingBytes(store.id, excludeJobId);
     if (required + pending > space.free) {
-      const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
       throw new AppError(
         507,
-        `Not enough space in store "${store.name}": needs ${gb(required)}` +
-          (pending ? ` (+${gb(pending)} already queued)` : "") +
-          `, ${gb(space.free)} free`,
+        `Not enough space in store "${store.name}": needs ${gib(required)}` +
+          (pending ? ` (+${gib(pending)} already queued)` : "") +
+          `, ${gib(space.free)} free`,
         "insufficient_space",
       );
     }
@@ -175,7 +183,7 @@ export class ArchiveService {
 
   // ------------------------------------------------------------------ reads
 
-  list(): Archive[] {
+  list(): Array<Archive> {
     return allArchives(this.#d.db).map(toApiArchive);
   }
 
@@ -232,7 +240,11 @@ export class ArchiveService {
         selected: selected.has(f.path),
       })),
     );
-    for (const f of files) if (f.downloaded) f.downloading = false;
+    for (const f of files) {
+      if (f.downloaded) {
+        f.downloading = false;
+      }
+    }
     return {
       repoId: info.id,
       revision: meta?.revision ?? revision ?? "main",
@@ -252,7 +264,9 @@ export class ArchiveService {
     const repoId = info.id;
 
     const active = this.#activeDownload(repoId);
-    if (active) return active;
+    if (active) {
+      return active;
+    }
 
     const existing = findArchive(this.#d.db, repoId);
     let store: StoreRecord;
@@ -319,12 +333,12 @@ export class ArchiveService {
     });
   }
 
-  async addFiles(repoId: string, paths: string[]): Promise<Job> {
+  async addFiles(repoId: string, paths: Array<string>): Promise<Job> {
     const rec = this.#require(repoId);
     return this.archive({ repoId: rec.repoId, files: paths });
   }
 
-  async removeFiles(repoId: string, paths: string[]): Promise<Archive> {
+  async removeFiles(repoId: string, paths: Array<string>): Promise<Archive> {
     const rec = this.#require(repoId);
     const dl = this.#activeDownload(rec.repoId);
     if (dl && dl.status !== "paused") {
@@ -338,7 +352,7 @@ export class ArchiveService {
   async #removeFilesLocked(
     rec: NonNullable<ReturnType<typeof findArchive>>,
     dl: Job | undefined,
-    paths: string[],
+    paths: Array<string>,
   ): Promise<void> {
     await this.#assertNoPendingUpdate(rec.path);
     const meta = await this.#requireMeta(rec.path);
@@ -375,7 +389,9 @@ export class ArchiveService {
     await this.#m.cancelAllFor(rec.repoId);
     const store = this.#d.stores.get(rec.storeId);
     await rm(rec.path, { recursive: true, force: true });
-    if (store) await pruneEmptyDirs(rec.path, store.path);
+    if (store) {
+      await pruneEmptyDirs(rec.path, store.path);
+    }
     deleteArchive.runSync(this.#d.db, { repoId: rec.repoId });
     deleteRepoHashes.runSync(this.#d.db, { repoId: rec.repoId });
     this.#d.events.invalidate("archives", "stores");
@@ -401,11 +417,17 @@ export class ArchiveService {
    * Check every archive. `available` lists each one with an update; `isNew` marks those that
    * weren't already flagged with the same upstream revision before this check.
    */
-  async checkAll(): Promise<{ checked: number; updates: number; available: AvailableUpdate[] }> {
-    if (this.#checkingAll) throw new AppError(409, "An update check is already running");
+  async checkAll(): Promise<{
+    checked: number;
+    updates: number;
+    available: Array<AvailableUpdate>;
+  }> {
+    if (this.#checkingAll) {
+      throw new AppError(409, "An update check is already running");
+    }
     this.#checkingAll = true;
     let checked = 0;
-    const available: AvailableUpdate[] = [];
+    const available: Array<AvailableUpdate> = [];
     try {
       for (const rec of allArchives(this.#d.db)) {
         try {
@@ -415,9 +437,9 @@ export class ArchiveService {
             const known = rec.updateAvailable && rec.remoteSha === r.remoteSha;
             available.push({ ...r, isNew: !known });
           }
-        } catch (err) {
+        } catch (error) {
           this.#d.log.warn(
-            { repo: rec.repoId, err: (err as Error).message },
+            { repo: rec.repoId, err: (error as Error).message },
             "update check failed",
           );
         }
@@ -443,13 +465,19 @@ export class ArchiveService {
     for (const r of info.files) {
       const l = local.get(r.path);
       let status: UpdateDiff["files"][number]["status"];
-      if (!l) status = "new";
-      else if (l.rhash !== r.rhash || l.size !== r.size) status = "changed";
-      else status = (await isFilePresent(dir, r.path, r.size)) ? "unchanged" : "missing";
+      if (!l) {
+        status = "new";
+      } else if (l.rhash !== r.rhash || l.size !== r.size) {
+        status = "changed";
+      } else {
+        status = (await isFilePresent(dir, r.path, r.size)) ? "unchanged" : "missing";
+      }
       files.push({ path: r.path, size: r.size, status });
     }
     for (const l of meta.files) {
-      if (!remote.has(l.path)) files.push({ path: l.path, size: l.size, status: "removed" });
+      if (!remote.has(l.path)) {
+        files.push({ path: l.path, size: l.size, status: "removed" });
+      }
     }
     return {
       repoId: meta.repoId,
@@ -502,14 +530,18 @@ export class ArchiveService {
       // Staging needs room for every fetched file while the old copies still exist.
       // Without a plan, nothing vouches for leftover staged files: they don't count.
       const staged = previous ? await stagedFiles(rec.path, plan) : new Set<string>();
-      for (const p of stale) staged.delete(p);
+      for (const p of stale) {
+        staged.delete(p);
+      }
       const remaining = fetchFiles(plan)
         .filter((f) => !staged.has(f.path))
         .reduce((n, f) => n + f.size, 0);
       await this.#ensureSpace(store, remaining);
       // Only now does anything change on disk.
       await dropStaged(rec.path, stale);
-      if (!previous) await clearStaged(rec.path);
+      if (!previous) {
+        await clearStaged(rec.path);
+      }
       await writePlan(rec.path, plan);
       await syncArchiveRow(this.#d.db, store.id, rec.path, current);
       setUpdateStatus.runSync(this.#d.db, {
@@ -553,7 +585,9 @@ export class ArchiveService {
   async #retryUpdate(repoId: string): Promise<Job> {
     const rec = this.#require(repoId);
     const active = this.#activeDownload(rec.repoId);
-    if (active) return active;
+    if (active) {
+      return active;
+    }
     const store = this.#d.stores.require(rec.storeId);
     // The interrupted update only had its commit left: finishing it completes
     // that update (at its own commit, not whatever the Hub has now).
@@ -562,7 +596,9 @@ export class ArchiveService {
     }
     const resumed = await withPlanLock(rec.path, async () => {
       const plan = await readPlan(rec.path);
-      if (!plan || this.#activeDownload(rec.repoId)) return this.#activeDownload(rec.repoId);
+      if (!plan || this.#activeDownload(rec.repoId)) {
+        return this.#activeDownload(rec.repoId);
+      }
       this.#assertNoActiveDownload(rec.repoId); // refuses during a move
       const staged = await stagedFiles(rec.path, plan);
       const remaining = fetchFiles(plan)
@@ -571,7 +607,9 @@ export class ArchiveService {
       await this.#ensureSpace(store, remaining);
       return this.#enqueueUpdate(store, plan, remaining);
     });
-    if (resumed) return resumed;
+    if (resumed) {
+      return resumed;
+    }
     const meta = await this.#requireMeta(rec.path);
     return this.update(rec.repoId, meta.fullSnapshot ? "all" : "changed");
   }
@@ -596,7 +634,9 @@ export class ArchiveService {
         );
       }
       const plan = await readPlan(rec.path);
-      if (!plan) throw new AppError(404, "No update is pending for this archive");
+      if (!plan) {
+        throw new AppError(404, "No update is pending for this archive");
+      }
       if (plan.state === "committing") {
         await commitUpdate(this.#d.db, rec.storeId, rec.path, plan);
         recovered = true;
@@ -607,24 +647,36 @@ export class ArchiveService {
       await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
     });
     this.#d.events.invalidate("archives", "stores");
-    if (recovered) this.verify(rec.repoId, true);
+    if (recovered) {
+      this.verify(rec.repoId, true);
+    }
     return this.get(rec.repoId);
   }
 
   /** A cancelled update rolls back: its staging goes, the archive keeps its commit. */
   async onJobCancelled(job: Job): Promise<void> {
-    if (job.type !== "download" || job.reason !== "update") return;
+    if (job.type !== "download" || job.reason !== "update") {
+      return;
+    }
     const rec = findArchive(this.#d.db, job.repoId);
-    if (!rec) return;
+    if (!rec) {
+      return;
+    }
     let recovered = false;
     const touched = await withPlanLock(rec.path, async () => {
       // During a move the directory (and its catalog row) is the move's: the
       // update stays behind as a stopped one, to resume or discard afterwards.
-      if (this.#m.activeFor(rec.repoId, "move").length > 0) return false;
+      if (this.#m.activeFor(rec.repoId, "move").length > 0) {
+        return false;
+      }
       // A newer update already took the plan over.
-      if (this.#m.activeFor(rec.repoId, "download").some((j) => j.id !== job.id)) return false;
+      if (this.#m.activeFor(rec.repoId, "download").some((j) => j.id !== job.id)) {
+        return false;
+      }
       const plan = await readPlan(rec.path);
-      if (!plan) return false;
+      if (!plan) {
+        return false;
+      }
       if (plan.state === "committing") {
         await commitUpdate(this.#d.db, rec.storeId, rec.path, plan);
         recovered = true;
@@ -632,12 +684,18 @@ export class ArchiveService {
         await discardPlan(rec.path, plan);
       }
       const meta = await readMeta(rec.path);
-      if (meta) await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
+      if (meta) {
+        await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
+      }
       return true;
     });
-    if (!touched) return;
+    if (!touched) {
+      return;
+    }
     this.#d.events.invalidate("archives", "stores");
-    if (recovered) this.verify(rec.repoId, true);
+    if (recovered) {
+      this.verify(rec.repoId, true);
+    }
   }
 
   /**
@@ -647,13 +705,19 @@ export class ArchiveService {
    */
   async #refreshStalePending(storeId: string, repoId: string, dir: string): Promise<void> {
     const stale = await withPlanLock(dir, async () => {
-      if (!findArchive(this.#d.db, repoId)?.pendingUpdate || (await readPlan(dir))) return false;
+      if (!findArchive(this.#d.db, repoId)?.pendingUpdate || (await readPlan(dir))) {
+        return false;
+      }
       const meta = await readMeta(dir);
-      if (!meta) return false;
+      if (!meta) {
+        return false;
+      }
       await syncArchiveRow(this.#d.db, storeId, dir, meta);
       return true;
     });
-    if (!stale) return;
+    if (!stale) {
+      return;
+    }
     this.#d.events.invalidate("archives", "stores");
     this.verify(repoId, true);
   }
@@ -667,12 +731,16 @@ export class ArchiveService {
   async recoverInterrupted({ pendingOnly = false }: { pendingOnly?: boolean } = {}): Promise<void> {
     const byStore = new Map<string, ReturnType<typeof allArchives>>();
     for (const rec of allArchives(this.#d.db)) {
-      if (pendingOnly && !rec.pendingUpdate) continue;
+      if (pendingOnly && !rec.pendingUpdate) {
+        continue;
+      }
       byStore.set(rec.storeId, [...(byStore.get(rec.storeId) ?? []), rec]);
     }
     for (const [storeId, recs] of byStore) {
       const store = this.#d.stores.get(storeId);
-      if (!store) continue;
+      if (!store) {
+        continue;
+      }
       try {
         await this.#d.stores.space(store); // fails fast when the share is gone
       } catch {
@@ -694,9 +762,9 @@ export class ArchiveService {
           } else if (rec.pendingUpdate) {
             await this.#refreshStalePending(storeId, rec.repoId, rec.path);
           }
-        } catch (err) {
+        } catch (error) {
           this.#d.log.warn(
-            { repo: rec.repoId, err: (err as Error).message },
+            { repo: rec.repoId, err: (error as Error).message },
             "update recovery failed",
           );
         }
@@ -709,7 +777,9 @@ export class ArchiveService {
   verify(repoId: string, auto = false): Job {
     const rec = this.#require(repoId);
     const existing = this.#m.activeFor(rec.repoId, "verify")[0];
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     return this.#m.enqueue({
       type: "verify",
       repoId: rec.repoId,
@@ -722,14 +792,16 @@ export class ArchiveService {
   }
 
   /** Re-download `paths` (default: the files that failed verification). */
-  async repair(repoId: string, paths?: string[], opts: { auto: boolean } = { auto: false }) {
+  async repair(repoId: string, paths?: Array<string>, opts: { auto: boolean } = { auto: false }) {
     const rec = this.#require(repoId);
     const { meta, targets } = await withPlanLock(rec.path, async () => {
       await this.#assertNoPendingUpdate(rec.path);
       const meta = await this.#requireMeta(rec.path);
       const selected = new Set(meta.files.map((f) => f.path));
       const targets = (paths ?? rec.badFiles).filter((p) => selected.has(p));
-      if (targets.length === 0) throw new AppError(400, "Nothing to repair");
+      if (targets.length === 0) {
+        throw new AppError(400, "Nothing to repair");
+      }
       meta.refetch = unique([...meta.refetch, ...targets]);
       meta.updatedAt = nowIso();
       await writeMeta(rec.path, meta);
@@ -746,7 +818,9 @@ export class ArchiveService {
     });
     const active = this.#activeDownload(rec.repoId);
     if (active) {
-      if (active.status === "paused") this.#m.resume(active.id);
+      if (active.status === "paused") {
+        this.#m.resume(active.id);
+      }
       return active;
     }
     return this.#startDownload(this.#d.stores.require(rec.storeId), rec.path, meta, "repair");
@@ -756,13 +830,16 @@ export class ArchiveService {
 
   async move(repoId: string, storeId: string): Promise<Job> {
     const rec = this.#require(repoId);
-    if (rec.storeId === storeId) throw new AppError(409, "The model is already in that store");
+    if (rec.storeId === storeId) {
+      throw new AppError(409, "The model is already in that store");
+    }
     for (const j of this.#m.activeFor(rec.repoId)) {
       if (j.type === "download" && j.status !== "paused") {
         throw new AppError(409, "Pause the download before moving this model");
       }
-      if (j.type !== "download")
+      if (j.type !== "download") {
         throw new AppError(409, `A ${j.type} job is already active for this model`);
+      }
     }
     const dest = this.#d.stores.require(storeId);
     await this.#d.stores.assertWritable(dest);
@@ -810,7 +887,9 @@ export class ArchiveService {
 
   async retry(jobId: string): Promise<Job> {
     const old = this.#m.find(jobId);
-    if (!old) throw new AppError(404, "Job not found");
+    if (!old) {
+      throw new AppError(404, "Job not found");
+    }
     if (old.status !== "error" && old.status !== "cancelled") {
       throw new AppError(
         409,
@@ -818,9 +897,11 @@ export class ArchiveService {
       );
     }
     let job: Job;
-    if (old.type === "move") job = await this.move(old.repoId, old.storeId ?? "");
-    else if (old.type === "verify") job = this.verify(old.repoId, false);
-    else if (old.reason === "update" && findArchive(this.#d.db, old.repoId)) {
+    if (old.type === "move") {
+      job = await this.move(old.repoId, old.storeId ?? "");
+    } else if (old.type === "verify") {
+      job = this.verify(old.repoId, false);
+    } else if (old.reason === "update" && findArchive(this.#d.db, old.repoId)) {
       job = await this.#retryUpdate(old.repoId);
     } else {
       const rec = findArchive(this.#d.db, old.repoId);
@@ -847,7 +928,7 @@ export class ArchiveService {
   }
 
   /** Change which files a paused download will fetch. */
-  async setJobFiles(jobId: string, files: string[]): Promise<Job> {
+  async setJobFiles(jobId: string, files: Array<string>): Promise<Job> {
     const job = this.#m.get(jobId);
     if (job?.type !== "download" || job.status !== "paused") {
       throw new AppError(409, "Only a paused download's files can be edited");
@@ -860,7 +941,9 @@ export class ArchiveService {
     const prev = await readMeta(dir);
     const info = await this.#d.hub.repoInfo(job.repoId, prev?.sha ?? job.sha ?? job.revision);
     const known = new Set(info.files.map((f) => f.path));
-    if (files.some((p) => !known.has(p))) throw new AppError(400, "Unknown file in selection");
+    if (files.some((p) => !known.has(p))) {
+      throw new AppError(400, "Unknown file in selection");
+    }
     const meta = buildMeta(info, prev?.revision ?? job.revision, files, prev);
     const state = await dirState(dir, meta);
     await this.#ensureSpace(store, Math.max(0, state.totalBytes - state.downloadedBytes), job.id);
@@ -900,9 +983,13 @@ export class ArchiveService {
       // An update caught mid-commit is finished first; one still staging is
       // imported at the committed commit, with the update shown as pending.
       const recovered = await finishInterruptedCommit(this.#d.db, store.id, dir);
-      if (recovered) meta = (await readMeta(dir)) ?? meta;
+      if (recovered) {
+        meta = (await readMeta(dir)) ?? meta;
+      }
       await syncArchiveRow(this.#d.db, store.id, dir, meta);
-      if (recovered) this.verify(meta.repoId, true);
+      if (recovered) {
+        this.verify(meta.repoId, true);
+      }
       imported++;
     }
     const scanAbort = new AbortController();
@@ -921,7 +1008,9 @@ export class ArchiveService {
     } else {
       untracked = scanned.filter((c) => !findArchive(this.#d.db, c.repoId));
     }
-    if (imported) this.#d.events.invalidate("archives", "stores");
+    if (imported) {
+      this.#d.events.invalidate("archives", "stores");
+    }
     return { imported, skipped, untracked, untrackedTimedOut };
   }
 
@@ -933,7 +1022,7 @@ export class ArchiveService {
    */
   async adoptUntracked(
     storeId: string,
-    repoIds: string[],
+    repoIds: Array<string>,
     revision = "main",
   ): Promise<AdoptResult> {
     const store = this.#d.stores.require(storeId);
@@ -947,18 +1036,20 @@ export class ArchiveService {
       );
     }
 
-    const adopted: AdoptedRepo[] = [];
-    const failed: AdoptFailure[] = [];
+    const adopted: Array<AdoptedRepo> = [];
+    const failed: Array<AdoptFailure> = [];
 
     for (const repoId of unique(repoIds)) {
       try {
         adopted.push(await this.#adoptOne(store, realStore, repoId, revision));
-      } catch (err) {
-        failed.push({ repoId, error: adoptErrorMessage(err) });
+      } catch (error) {
+        failed.push({ repoId, error: adoptErrorMessage(error) });
       }
     }
 
-    if (adopted.length > 0) this.#d.events.invalidate("archives", "stores");
+    if (adopted.length > 0) {
+      this.#d.events.invalidate("archives", "stores");
+    }
     return { adopted, failed };
   }
 
@@ -992,8 +1083,12 @@ export class ArchiveService {
     repoId: string,
     revision: string,
   ): Promise<AdoptedRepo> {
-    if (!isValidRepoId(repoId)) throw new AppError(400, `Not a valid repo id: ${repoId}`);
-    if (findArchive(this.#d.db, repoId)) throw new AppError(409, `${repoId} is already archived`);
+    if (!isValidRepoId(repoId)) {
+      throw new AppError(400, `Not a valid repo id: ${repoId}`);
+    }
+    if (findArchive(this.#d.db, repoId)) {
+      throw new AppError(409, `${repoId} is already archived`);
+    }
     if (this.#m.activeFor(repoId).length > 0) {
       throw new AppError(409, `A job is already active for ${repoId}`);
     }
@@ -1010,8 +1105,12 @@ export class ArchiveService {
         "store_unreachable",
       );
     }
-    if (!st) throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
-    if (!st.isDirectory()) throw new AppError(400, `${repoId} is not a directory`);
+    if (!st) {
+      throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+    }
+    if (!st.isDirectory()) {
+      throw new AppError(400, `${repoId} is not a directory`);
+    }
     const realDir = await withTimeout(realpath(dir), STORE_PROBE_MS);
     if (realDir === TIMED_OUT) {
       throw new AppError(
@@ -1077,9 +1176,9 @@ export class ArchiveService {
       throw new AppError(400, `Folder ${repoId} contains no files`);
     }
 
-    const matchedPaths: string[] = [];
-    const sizeMismatches: string[] = [];
-    const symlinkedHubFiles: string[] = [];
+    const matchedPaths: Array<string> = [];
+    const sizeMismatches: Array<string> = [];
+    const symlinkedHubFiles: Array<string> = [];
 
     for (const f of info.files) {
       if (isPathUnderSymlink(f.path, local.symlinks)) {
@@ -1087,9 +1186,14 @@ export class ArchiveService {
         continue;
       }
       const localSize = local.files.get(f.path);
-      if (localSize === undefined) continue;
-      if (localSize === f.size) matchedPaths.push(f.path);
-      else sizeMismatches.push(f.path);
+      if (localSize === undefined) {
+        continue;
+      }
+      if (localSize === f.size) {
+        matchedPaths.push(f.path);
+      } else {
+        sizeMismatches.push(f.path);
+      }
     }
 
     if (symlinkedHubFiles.length > 0) {
@@ -1156,30 +1260,41 @@ async function scanAdoptDir(
   const symlinks = new Set<string>();
 
   async function visit(abs: string, rel: string): Promise<void> {
-    if (signal?.aborted) return;
-    let entries: import("node:fs").Dirent[];
+    if (signal?.aborted) {
+      return;
+    }
+    let entries: Array<import("node:fs").Dirent>;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch {
       return;
     }
     for (const e of entries) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        return;
+      }
       const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (isFilesystemNoise(e.name) || isInternalName(e.name, childRel)) continue;
+      if (isFilesystemNoise(e.name) || isInternalName(e.name, childRel)) {
+        continue;
+      }
       const childAbs = join(abs, e.name);
       if (e.isSymbolicLink()) {
         symlinks.add(childRel);
         continue;
       }
       if (e.isDirectory()) {
-        if (e.name.startsWith(".")) continue;
+        if (e.name.startsWith(".")) {
+          continue;
+        }
         await visit(childAbs, childRel);
       } else if (e.isFile()) {
         try {
           const st = await lstat(childAbs);
-          if (st.isSymbolicLink()) symlinks.add(childRel);
-          else if (st.isFile()) files.set(childRel, st.size);
+          if (st.isSymbolicLink()) {
+            symlinks.add(childRel);
+          } else if (st.isFile()) {
+            files.set(childRel, st.size);
+          }
         } catch {
           // vanished mid-walk
         }
@@ -1192,11 +1307,17 @@ async function scanAdoptDir(
 }
 
 function isPathUnderSymlink(rel: string, symlinks: ReadonlySet<string>): boolean {
-  if (symlinks.size === 0) return false;
-  if (symlinks.has(rel)) return true;
+  if (symlinks.size === 0) {
+    return false;
+  }
+  if (symlinks.has(rel)) {
+    return true;
+  }
   let idx = rel.indexOf("/");
   while (idx !== -1) {
-    if (symlinks.has(rel.slice(0, idx))) return true;
+    if (symlinks.has(rel.slice(0, idx))) {
+      return true;
+    }
     idx = rel.indexOf("/", idx + 1);
   }
   return false;
@@ -1207,6 +1328,8 @@ function adoptErrorMessage(err: unknown): string {
     return err.message;
   }
   const e = err as { path?: unknown; code?: unknown };
-  if (typeof e?.path === "string" && typeof e?.code === "string") return describeError(err);
+  if (typeof e?.path === "string" && typeof e?.code === "string") {
+    return describeError(err);
+  }
   return err instanceof Error ? err.message : String(err);
 }

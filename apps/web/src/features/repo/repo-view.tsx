@@ -31,7 +31,7 @@ export interface RepoDetail {
   likes: number;
   lastModified: string | null;
   totalBytes: number;
-  files: { path: string; size: number; lfs: boolean }[];
+  files: Array<{ path: string; size: number; lfs: boolean }>;
   card: string | null;
   cardBaseUrl: string;
   hubUrl: string;
@@ -56,7 +56,7 @@ export function RepoView<D extends RepoDetail>({
 }) {
   const archives = useQuery(archivesQuery);
   const jobs = useQuery(jobsQuery);
-  const [archiveFiles, setArchiveFiles] = useState<string[] | "all" | null>(null);
+  const [archiveFiles, setArchiveFiles] = useState<Array<string> | "all" | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
 
   const archive = archives.data?.find((a) => a.repoId === repoId);
@@ -191,7 +191,9 @@ export function RepoView<D extends RepoDetail>({
           open
           initialSelection={archiveFiles === "all" ? undefined : archiveFiles}
           onOpenChange={(o) => {
-            if (!o) setArchiveFiles(null);
+            if (!o) {
+              setArchiveFiles(null);
+            }
           }}
         />
       ) : null}

@@ -58,10 +58,14 @@ export class SessionStore {
   }
 
   read(raw: string | undefined): Session | null {
-    if (!raw || raw.length > 128) return null;
+    if (!raw || raw.length > 128) {
+      return null;
+    }
     const idHash = hashId(raw);
     const row = getSession.runSync(this.#db, { idHash, now: nowIso() });
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
     if (Date.now() - Date.parse(row.lastSeenAt) > TOUCH_INTERVAL_MS) {
       touchSession.runSync(this.#db, {
         idHash,
@@ -70,7 +74,9 @@ export class SessionStore {
       });
     }
     const method = AuthMethod.safeParse(row.method);
-    if (!method.success) return null;
+    if (!method.success) {
+      return null;
+    }
     return {
       user: { id: row.userId, name: row.name, email: row.email, method: method.data },
       idToken: row.idToken,
@@ -79,7 +85,9 @@ export class SessionStore {
   }
 
   destroy(raw: string | undefined): void {
-    if (raw) deleteSession.runSync(this.#db, { idHash: hashId(raw) });
+    if (raw) {
+      deleteSession.runSync(this.#db, { idHash: hashId(raw) });
+    }
   }
 
   /** Delete password sessions not issued under `credential` (null: password sign-in is off). */

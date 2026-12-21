@@ -43,7 +43,7 @@ import {
 import { repoPage } from "@/lib/repo-links.ts";
 import { cn } from "@/lib/utils.ts";
 
-const HUB_SORTS = Object.keys(SORT_LABELS) as HubSort[];
+const HUB_SORTS = Object.keys(SORT_LABELS) as Array<HubSort>;
 
 interface DiscoverSearch {
   /** Absent for models. */
@@ -71,7 +71,7 @@ const KIND_FILTERS = {
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 export const Route = createFileRoute("/_app/discover")({
-  validateSearch: (s: Record<string, unknown>): DiscoverSearch => ({
+  validateSearch: (s): DiscoverSearch => ({
     type: s.type === "datasets" ? "datasets" : undefined,
     q: str(s.q),
     task: str(s.task),
@@ -121,10 +121,14 @@ function useSentinel(onVisible: () => void, enabled: boolean) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !enabled) return;
+    if (!el || !enabled) {
+      return;
+    }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) onVisible();
+        if (entries.some((e) => e.isIntersecting)) {
+          onVisible();
+        }
       },
       { rootMargin: "600px 0px" },
     );
@@ -134,6 +138,12 @@ function useSentinel(onVisible: () => void, enabled: boolean) {
   return ref;
 }
 
+const kindTab = (on: boolean) =>
+  cn(
+    "rounded-[3px] outline-offset-4 transition-colors",
+    on ? "text-foreground" : "text-muted-foreground/55 hover:text-muted-foreground",
+  );
+
 /** "Models  Datasets": the catalogue heading doubles as the switch between the two. */
 function KindSwitch({
   datasets,
@@ -142,17 +152,12 @@ function KindSwitch({
   datasets: boolean;
   onChange: (datasets: boolean) => void;
 }) {
-  const tab = (on: boolean) =>
-    cn(
-      "rounded-[3px] outline-offset-4 transition-colors",
-      on ? "text-foreground" : "text-muted-foreground/55 hover:text-muted-foreground",
-    );
   return (
     <span className="flex items-baseline gap-4">
       <button
         type="button"
         aria-pressed={!datasets}
-        className={tab(!datasets)}
+        className={kindTab(!datasets)}
         onClick={() => onChange(false)}
       >
         Models
@@ -160,7 +165,7 @@ function KindSwitch({
       <button
         type="button"
         aria-pressed={datasets}
-        className={tab(datasets)}
+        className={kindTab(datasets)}
         onClick={() => onChange(true)}
       >
         Datasets
@@ -190,7 +195,9 @@ function Discover() {
   const jobs = useQuery(jobsQuery);
 
   useEffect(() => {
-    if (task && !datasets) setLastTask(task);
+    if (task && !datasets) {
+      setLastTask(task);
+    }
   }, [task, datasets]);
 
   const archiveById = useMemo(
@@ -199,7 +206,11 @@ function Discover() {
   );
   const jobById = useMemo(() => {
     const m = new Map<string, Job>();
-    for (const j of jobs.data ?? []) if (isActiveJob(j) && !m.has(j.repoId)) m.set(j.repoId, j);
+    for (const j of jobs.data ?? []) {
+      if (isActiveJob(j) && !m.has(j.repoId)) {
+        m.set(j.repoId, j);
+      }
+    }
     return m;
   }, [jobs.data]);
 
@@ -210,7 +221,9 @@ function Discover() {
   );
   const onQuery = useCallback(
     (next: string) => {
-      if ((next || undefined) !== q) setSearch({ q: next || undefined });
+      if ((next || undefined) !== q) {
+        setSearch({ q: next || undefined });
+      }
     },
     [q, setSearch],
   );
@@ -228,21 +241,31 @@ function Discover() {
   const results = datasets ? datasetResults : modelResults;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = results;
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+    if (hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
   const sentinel = useSentinel(loadMore, Boolean(hasNextPage));
 
   const ids = datasets
     ? (datasetResults.data?.pages.flatMap((p) => p.datasets.map((d) => d.id)) ?? [])
     : (modelResults.data?.pages.flatMap((p) => p.models.map((m) => m.id)) ?? []);
-  const chips: { label: string; clear: Partial<DiscoverSearch> }[] = [];
-  if (task) chips.push({ label: taskLabel(task), clear: { task: undefined } });
-  if (!datasets && library)
+  const chips: Array<{ label: string; clear: Partial<DiscoverSearch> }> = [];
+  if (task) {
+    chips.push({ label: taskLabel(task), clear: { task: undefined } });
+  }
+  if (!datasets && library) {
     chips.push({ label: libraryLabel(library), clear: { library: undefined } });
-  if (datasets && modality)
+  }
+  if (datasets && modality) {
     chips.push({ label: modalityLabel(modality), clear: { modality: undefined } });
-  if (datasets && size) chips.push({ label: sizeCategoryLabel(size), clear: { size: undefined } });
-  if (datasets && format) chips.push({ label: formatLabel(format), clear: { format: undefined } });
+  }
+  if (datasets && size) {
+    chips.push({ label: sizeCategoryLabel(size), clear: { size: undefined } });
+  }
+  if (datasets && format) {
+    chips.push({ label: formatLabel(format), clear: { format: undefined } });
+  }
   const activeFilters = chips.length;
 
   const inSafe = ids.filter((id) => archiveById.has(id)).length;
@@ -366,7 +389,7 @@ function Discover() {
                     <LoaderCircle className="size-4 animate-spin" aria-label="Loading more" />
                   ) : results.isFetchNextPageError ? (
                     <Button size="sm" variant="secondary" onClick={loadMore}>
-                      Couldn't load more. Retry
+                      Couldn’t load more. Retry
                     </Button>
                   ) : hasNextPage ? (
                     <Button size="sm" variant="secondary" onClick={loadMore}>

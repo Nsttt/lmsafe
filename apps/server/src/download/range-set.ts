@@ -5,26 +5,32 @@
 export type Range = readonly [start: number, end: number];
 
 export class RangeSet {
-  #ranges: [number, number][] = [];
+  #ranges: Array<[number, number]> = [];
 
   constructor(ranges: Iterable<Range> = []) {
-    for (const [s, e] of ranges) this.add(s, e);
+    for (const [s, e] of ranges) {
+      this.add(s, e);
+    }
   }
 
-  get ranges(): readonly Range[] {
+  get ranges(): ReadonlyArray<Range> {
     return this.#ranges;
   }
 
   /** Total bytes covered. */
   get covered(): number {
     let n = 0;
-    for (const [s, e] of this.#ranges) n += e - s;
+    for (const [s, e] of this.#ranges) {
+      n += e - s;
+    }
     return n;
   }
 
   add(start: number, end: number): void {
-    if (!(end > start)) return;
-    const out: [number, number][] = [];
+    if (!(end > start)) {
+      return;
+    }
+    const out: Array<[number, number]> = [];
     let s = start;
     let e = end;
     let placed = false;
@@ -42,39 +48,55 @@ export class RangeSet {
         e = Math.max(e, r[1]);
       }
     }
-    if (!placed) out.push([s, e]);
+    if (!placed) {
+      out.push([s, e]);
+    }
     this.#ranges = out;
   }
 
   /** True when [start, end) is fully covered. */
   contains(start: number, end: number): boolean {
-    if (end <= start) return true;
+    if (end <= start) {
+      return true;
+    }
     return this.#ranges.some(([s, e]) => s <= start && e >= end);
   }
 
   /** Gaps within [start, end) that are not yet covered. */
-  missing(start: number, end: number): Range[] {
-    const gaps: Range[] = [];
+  missing(start: number, end: number): Array<Range> {
+    const gaps: Array<Range> = [];
     let cursor = start;
     for (const [s, e] of this.#ranges) {
-      if (e <= cursor) continue;
-      if (s >= end) break;
-      if (s > cursor) gaps.push([cursor, Math.min(s, end)]);
+      if (e <= cursor) {
+        continue;
+      }
+      if (s >= end) {
+        break;
+      }
+      if (s > cursor) {
+        gaps.push([cursor, Math.min(s, end)]);
+      }
       cursor = Math.max(cursor, e);
-      if (cursor >= end) break;
+      if (cursor >= end) {
+        break;
+      }
     }
-    if (cursor < end) gaps.push([cursor, end]);
+    if (cursor < end) {
+      gaps.push([cursor, end]);
+    }
     return gaps;
   }
 
-  toJSON(): Range[] {
+  toJSON(): Array<Range> {
     return this.#ranges.map(([s, e]) => [s, e] as const);
   }
 }
 
 /** Split [start, end) into consecutive chunks of at most `size` bytes. */
-export function chunk(range: Range, size: number): Range[] {
-  const out: Range[] = [];
-  for (let s = range[0]; s < range[1]; s += size) out.push([s, Math.min(s + size, range[1])]);
+export function chunk(range: Range, size: number): Array<Range> {
+  const out: Array<Range> = [];
+  for (let s = range[0]; s < range[1]; s += size) {
+    out.push([s, Math.min(s + size, range[1])]);
+  }
   return out;
 }

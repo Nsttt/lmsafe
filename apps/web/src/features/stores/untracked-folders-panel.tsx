@@ -12,8 +12,8 @@ interface UntrackedFoldersPanelProps {
   storeId: string;
   storeName: string;
   writable: boolean;
-  folders: UntrackedRepo[];
-  onChange: Dispatch<SetStateAction<UntrackedRepo[]>>;
+  folders: Array<UntrackedRepo>;
+  onChange: Dispatch<SetStateAction<Array<UntrackedRepo>>>;
   onPendingChange?: (pending: boolean) => void;
 }
 
@@ -45,7 +45,7 @@ export function UntrackedFoldersPanel({
         ? "indeterminate"
         : false;
 
-  const adopt = useAction((repoIds: string[]) => api.stores.adopt(storeId, { repoIds }), {
+  const adopt = useAction((repoIds: Array<string>) => api.stores.adopt(storeId, { repoIds }), {
     failure: "Couldn't adopt folders",
     invalidate: [qk.stores, qk.archives, qk.jobs],
     onSuccess: (res, requestedIds) => {
@@ -54,13 +54,19 @@ export function UntrackedFoldersPanel({
 
       setErrors((prev) => {
         const next = new Map(prev);
-        for (const id of requestedSet) next.delete(id);
-        for (const f of res.failed) next.set(f.repoId, f.error);
+        for (const id of requestedSet) {
+          next.delete(id);
+        }
+        for (const f of res.failed) {
+          next.set(f.repoId, f.error);
+        }
         return next;
       });
       setSelected((prev) => {
         const next = new Set(prev);
-        for (const id of adoptedIds) next.delete(id);
+        for (const id of adoptedIds) {
+          next.delete(id);
+        }
         return next;
       });
       onChange((prev) => prev.filter((f) => !adoptedIds.has(f.repoId)));
@@ -98,7 +104,9 @@ export function UntrackedFoldersPanel({
     return () => onPendingChange?.(false);
   }, [adopt.isPending, onPendingChange]);
 
-  if (folders.length === 0) return null;
+  if (folders.length === 0) {
+    return null;
+  }
 
   const toggleAll = (on: boolean) => {
     setSelected(on ? new Set(folders.map((f) => f.repoId)) : new Set());
@@ -107,8 +115,11 @@ export function UntrackedFoldersPanel({
   const toggleOne = (repoId: string, on: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (on) next.add(repoId);
-      else next.delete(repoId);
+      if (on) {
+        next.add(repoId);
+      } else {
+        next.delete(repoId);
+      }
       return next;
     });
   };

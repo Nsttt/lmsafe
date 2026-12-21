@@ -1,5 +1,4 @@
 ---
-
 title: Connect an MCP client
 description: Give an agent access to the catalogue and choose whether it can start downloads or change archives.
 section: Administration

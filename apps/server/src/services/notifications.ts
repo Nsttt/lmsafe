@@ -16,10 +16,11 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   formatBytes,
+  type Json,
   NOTIFICATION_EVENTS,
   type NotificationEvent,
   NotificationEvent as NotificationEventSchema,
-  type NotificationPayload,
+  NotificationPayload,
   type NotificationSettings,
   type NotificationSettingsRequest,
   type NotificationSeverity,
@@ -68,7 +69,7 @@ const RESERVED_HEADERS = new Set([
 
 export const NOTIFY_TIMEOUT_MS = 10_000;
 const ATTEMPTS = 3;
-const RETRY_DELAY_MS = 2_000;
+const RETRY_DELAY_MS = 2000;
 /** Deliveries waiting on a destination at once; beyond this, new messages are dropped. */
 const MAX_IN_FLIGHT = 16;
 const MAX_LISTED = 50;
@@ -79,7 +80,9 @@ export function maskUrl(raw: string): string {
     const u = new URL(raw);
     const rest = `${u.pathname.replace(/^\/+/, "")}${u.search}`;
     const base = `${u.protocol}//${u.host}`;
-    if (!rest && !u.username && !u.password) return base;
+    if (!rest && !u.username && !u.password) {
+      return base;
+    }
     return `${base}/${rest.length <= 8 ? "••••" : `…${rest.slice(-4)}`}`;
   } catch {
     return "••••";
@@ -130,11 +133,16 @@ export class NotificationService {
 
   #config(): StoredConfig {
     const raw = this.#d.settings.notificationsJson();
-    if (!raw) return DEFAULT_CONFIG;
+    if (!raw) {
+      return DEFAULT_CONFIG;
+    }
     try {
       return StoredConfig.parse(JSON.parse(raw));
-    } catch (err) {
-      this.#d.log.warn({ err: (err as Error).message }, "stored notification settings unreadable");
+    } catch (error) {
+      this.#d.log.warn(
+        { err: (error as Error).message },
+        "stored notification settings unreadable",
+      );
       return DEFAULT_CONFIG;
     }
   }
@@ -167,7 +175,9 @@ export class NotificationService {
       if (RESERVED_HEADERS.has(key)) {
         throw new AppError(400, `LMSafe sets the ${h.name} header itself`);
       }
-      if (seen.has(key)) throw new AppError(400, `The ${h.name} header is listed twice`);
+      if (seen.has(key)) {
+        throw new AppError(400, `The ${h.name} header is listed twice`);
+      }
       seen.add(key);
       const saved = sameOrigin
         ? prev.headers.find((p) => p.name.toLowerCase() === key)?.value
@@ -212,7 +222,9 @@ export class NotificationService {
   /** Send a test message with the saved settings, enabled or not, and report what happened. */
   async test(): Promise<NotificationTestResult> {
     const cfg = this.#config();
-    if (!cfg.url) throw new AppError(400, "Save a URL before sending a test");
+    if (!cfg.url) {
+      throw new AppError(400, "Save a URL before sending a test");
+    }
     const payload = this.#payload("test", {
       severity: "info",
       title: "LMSafe test notification",
@@ -222,18 +234,23 @@ export class NotificationService {
     });
     try {
       return { ok: true, status: await this.#send(cfg, payload) };
-    } catch (err) {
-      throw new AppError(502, `The test notification wasn't delivered: ${(err as Error).message}`);
+    } catch (error) {
+      throw new AppError(
+        502,
+        `The test notification wasn't delivered: ${(error as Error).message}`,
+      );
     }
   }
 
   // ------------------------------------------------------------------ events
 
   /** One message per scheduled check, sent only when it found something new. */
-  updatesAvailable(result: { checked: number; available: AvailableUpdate[] }): void {
+  updatesAvailable(result: { checked: number; available: Array<AvailableUpdate> }): void {
     const { available } = result;
     const fresh = available.filter((u) => u.isNew);
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) {
+      return;
+    }
     this.#emit("updates_available", () => {
       const names = available.map((u) => u.repoId);
       const listed =
@@ -264,7 +281,9 @@ export class NotificationService {
 
   /** A job reached `done`. Only finished downloads are worth a message. */
   jobDone(job: Job): void {
-    if (job.type !== "download") return;
+    if (job.type !== "download") {
+      return;
+    }
     this.#emit("download_finished", () => {
       const size = formatBytes(job.totalBytes);
       const what = {
@@ -294,7 +313,9 @@ export class NotificationService {
   /** A job ended in `error`. Verification failures get their own event. */
   jobFailed(job: Job, err: unknown): void {
     if (err instanceof VerificationFailedError) {
-      if (err.repairing > 0) return; // auto-repair is re-downloading; the next verify reports
+      if (err.repairing > 0) {
+        return;
+      } // auto-repair is re-downloading; the next verify reports
       this.#emit("verification_failed", () => {
         const bad = err.badFiles;
         const listed = bad.slice(0, 3).join(", ") + (bad.length > 3 ? ", …" : "");
@@ -337,8 +358,12 @@ export class NotificationService {
 
   #emit(event: NotificationEvent, build: () => Content): void {
     const cfg = this.#config();
-    if (!cfg.enabled || !cfg.url || !cfg.events.includes(event)) return;
-    if (this.#closing.signal.aborted) return;
+    if (!cfg.enabled || !cfg.url || !cfg.events.includes(event)) {
+      return;
+    }
+    if (this.#closing.signal.aborted) {
+      return;
+    }
     if (this.#pending.size >= MAX_IN_FLIGHT) {
       this.#d.log.warn({ event }, "notification dropped: too many deliveries pending");
       return;
@@ -346,8 +371,8 @@ export class NotificationService {
     let payload: NotificationPayload;
     try {
       payload = this.#payload(event, build());
-    } catch (err) {
-      this.#d.log.error({ err, event }, "couldn't build notification");
+    } catch (error) {
+      this.#d.log.error({ err: error, event }, "couldn't build notification");
       return;
     }
     const delivery = this.#deliver(cfg, payload).finally(() => this.#pending.delete(delivery));
@@ -360,12 +385,14 @@ export class NotificationService {
         const status = await this.#send(cfg, payload);
         this.#d.log.debug({ event: payload.event, status }, "notification sent");
         return;
-      } catch (err) {
-        const retryable = err instanceof DeliveryError && err.retryable;
-        if (this.#closing.signal.aborted) return;
+      } catch (error) {
+        const retryable = error instanceof DeliveryError && error.retryable;
+        if (this.#closing.signal.aborted) {
+          return;
+        }
         if (!retryable || attempt >= ATTEMPTS) {
           this.#d.log.warn(
-            { event: payload.event, attempts: attempt, err: (err as Error).message },
+            { event: payload.event, attempts: attempt, err: (error as Error).message },
             "notification not delivered",
           );
           return;
@@ -383,7 +410,9 @@ export class NotificationService {
 
   /** One POST. Resolves with the HTTP status; throws a DeliveryError otherwise. */
   async #send(cfg: StoredConfig, payload: NotificationPayload): Promise<number> {
-    if (!cfg.url) throw new DeliveryError("no URL configured", false);
+    if (!cfg.url) {
+      throw new DeliveryError("no URL configured", false);
+    }
     // Checked again at send time: the Hub token may have changed since the settings were saved.
     const target = normalizeUrl(cfg.url);
     const outgoing = [cfg.url, target, ...cfg.headers.flatMap((h) => [h.name, h.value])];
@@ -392,7 +421,9 @@ export class NotificationService {
     }
     const { url, body } = buildRequest(cfg.transport, target, payload);
     const headers = new Headers();
-    for (const h of cfg.headers) headers.set(h.name, h.value);
+    for (const h of cfg.headers) {
+      headers.set(h.name, h.value);
+    }
     headers.set("content-type", "application/json");
     headers.set("user-agent", `lmsafe/${VERSION}`);
     const signal = AbortSignal.any([AbortSignal.timeout(this.#timeoutMs), this.#closing.signal]);
@@ -406,8 +437,8 @@ export class NotificationService {
         redirect: "error",
         signal,
       });
-    } catch (err) {
-      throw new DeliveryError(scrub(this.#describeFetchError(err), cfg), true);
+    } catch (error) {
+      throw new DeliveryError(scrub(this.#describeFetchError(error), cfg), true);
     }
     if (res.ok) {
       await res.body?.cancel().catch(() => {});
@@ -415,7 +446,7 @@ export class NotificationService {
     }
     let detail = "";
     try {
-      detail = (await readPrefix(res, 1024)).trim().replace(/\s+/g, " ").slice(0, 200);
+      detail = (await readPrefix(res, 1024)).trim().replaceAll(/\s+/g, " ").slice(0, 200);
     } catch {
       // the body is only a hint
     }
@@ -434,8 +465,12 @@ export class NotificationService {
 
   #describeFetchError(err: unknown): string {
     const e = err as Error & { cause?: { message?: string; code?: string } };
-    if (e.name === "TimeoutError") return `no answer within ${this.#timeoutMs / 1000}s`;
-    if (e.name === "AbortError") return "LMSafe is shutting down";
+    if (e.name === "TimeoutError") {
+      return `no answer within ${this.#timeoutMs / 1000}s`;
+    }
+    if (e.name === "AbortError") {
+      return "LMSafe is shutting down";
+    }
     const cause = e.cause?.message ?? e.cause?.code;
     if (cause?.includes("redirect")) {
       return "the destination redirected the request; use the final URL instead";
@@ -453,7 +488,7 @@ export class NotificationService {
     };
     // Redact each string before serializing: JSON escapes (\n, \") would otherwise sit
     // right against a token and hide it from the patterns.
-    return this.#redactDeep(payload) as NotificationPayload;
+    return NotificationPayload.parse(this.#redactDeep(payload));
   }
 
   /**
@@ -464,44 +499,61 @@ export class NotificationService {
     // Escapes decode as bytes with invalid UTF-8 replaced, like a receiver's query parser:
     // malformed bytes never hide the valid ones around them.
     const decoded = value
-      .replace(/\+/g, " ")
-      .replace(/(%[0-9a-fA-F]{2})+/g, (run) =>
-        Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"),
+      .replaceAll("+", " ")
+      .replaceAll(/(%[0-9a-fA-F]{2})+/g, (run) =>
+        Buffer.from(run.replaceAll("%", ""), "hex").toString("utf8"),
       );
     const candidates = [value, decoded];
     try {
-      for (const v of new URL(value).searchParams.values()) candidates.push(v, unbase64(v));
+      for (const v of new URL(value).searchParams.values()) {
+        candidates.push(v, unbase64(v));
+      }
     } catch {
       // not a URL
     }
     // Base64 is no disguise: a token used as a Basic password is still that token.
-    for (const c of [...candidates]) {
+    // A snapshot: the loop appends Basic-decoded values, which need no second pass.
+    for (const c of candidates.slice()) {
       const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]+)\s*$/i.exec(c)?.[1];
-      if (basic) candidates.push(unbase64(basic));
+      if (basic) {
+        candidates.push(unbase64(basic));
+      }
     }
     return candidates.some((v) => this.#redact(v) !== v);
   }
 
-  #redactDeep(value: unknown): unknown {
-    if (typeof value === "string") return this.#redact(value);
-    if (Array.isArray(value)) return value.map((v) => this.#redactDeep(v));
-    if (value && typeof value === "object") {
+  /** `value` as the JSON it will be sent as, with every string redacted. */
+  #redactDeep(value: unknown): Json | undefined {
+    if (typeof value === "string") {
+      return this.#redact(value);
+    }
+    if (typeof value === "number" || typeof value === "boolean" || value === null) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      // JSON.stringify writes null for array slots it cannot represent.
+      return value.map((v) => this.#redactDeep(v) ?? null);
+    }
+    if (typeof value === "object") {
       return Object.fromEntries(
         Object.entries(value).map(([k, v]) => [this.#redact(k), this.#redactDeep(v)]),
       );
     }
-    return value;
+    // Functions, symbols and undefined have no JSON form; serializing drops them.
+    return undefined;
   }
 
   /** Strip anything that looks like a credential from outgoing text. */
   #redact(text: string): string {
     let out = text;
     for (const secret of this.#d.secrets()) {
-      if (secret && secret.length >= 8) out = out.split(secret).join("[redacted]");
+      if (secret && secret.length >= 8) {
+        out = out.split(secret).join("[redacted]");
+      }
     }
     return out
-      .replace(/hf_[A-Za-z0-9]{10,}/g, "[redacted]")
-      .replace(/lmsafe_[A-Za-z0-9_-]{10,}/g, "[redacted]");
+      .replaceAll(/hf_[A-Za-z0-9]{10,}/g, "[redacted]")
+      .replaceAll(/lmsafe_[A-Za-z0-9_-]{10,}/g, "[redacted]");
   }
 
   #link(path: string): string | null {
@@ -510,7 +562,9 @@ export class NotificationService {
 
   /** Resolves once every delivery started so far has finished (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.#pending.size) await Promise.allSettled([...this.#pending]);
+    while (this.#pending.size) {
+      await Promise.allSettled(this.#pending);
+    }
   }
 
   /** Abort pending deliveries; nothing new is sent afterwards. */
@@ -555,7 +609,7 @@ function hasUserinfo(raw: string): boolean {
  * diagnostic: error text and receiver bodies can echo them, and these reach the log.
  */
 function scrub(text: string, cfg: StoredConfig): string {
-  const secrets: string[] = cfg.headers.map((h) => h.value);
+  const secrets: Array<string> = cfg.headers.map((h) => h.value);
   if (cfg.url) {
     secrets.push(cfg.url);
     try {
@@ -577,13 +631,17 @@ function scrub(text: string, cfg: StoredConfig): string {
 /** At most `limit` bytes of the body, then the rest is discarded unread. */
 async function readPrefix(res: Response, limit: number): Promise<string> {
   const reader = res.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
+  if (!reader) {
+    return "";
+  }
+  const chunks: Array<Uint8Array> = [];
   let size = 0;
   try {
     while (size < limit) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        break;
+      }
       chunks.push(value);
       size += value.byteLength;
     }
@@ -622,12 +680,18 @@ const NTFY_TAGS: Record<NotificationPayload["event"], string> = {
   test: "bell",
 };
 
+/** Where a notification goes and the JSON body sent there. */
+export interface OutgoingRequest {
+  url: string;
+  body: string;
+}
+
 /** Shape the message for the destination. Every transport sends JSON. */
 export function buildRequest(
   transport: z.infer<typeof NotificationTransport>,
   rawUrl: string,
   p: NotificationPayload,
-): { url: string; body: string } {
+): OutgoingRequest {
   switch (transport) {
     case "webhook":
       return { url: rawUrl, body: JSON.stringify(p) };
@@ -646,7 +710,7 @@ export function buildRequest(
           message: p.message,
           tags: [NTFY_TAGS[p.event]],
           priority: p.severity === "error" || p.severity === "warning" ? 4 : 3,
-          ...(p.url ? { click: p.url } : {}),
+          ...(p.url ? { click: p.url } : null),
         }),
       };
     }

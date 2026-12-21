@@ -29,15 +29,17 @@ const inFlight = new Map<string, Promise<unknown>>();
 
 export function shared<T>(key: string, run: () => Promise<T>): Promise<T> {
   const existing = inFlight.get(key);
-  if (existing) return existing as Promise<T>;
+  if (existing) {
+    return existing as Promise<T>;
+  }
   const probe = run().finally(() => inFlight.delete(key));
   inFlight.set(key, probe);
   return probe;
 }
 
 /** Things about a store's filesystem that will lose data or break downloads. */
-export function storeWarnings(fs: FsInfo): string[] {
-  const warnings: string[] = [];
+export function storeWarnings(fs: FsInfo): Array<string> {
+  const warnings: Array<string> = [];
   if (fs.softMount) {
     warnings.push(
       "Soft NFS mount: if the NAS stops answering, writes fail instead of waiting. Downloads are " +
@@ -61,12 +63,16 @@ export type StoreRecord = NonNullable<StoreRow>;
  */
 export const normalize = realPathOf;
 
+/** True when the relative path `r` stays inside its base (or is the base itself). */
+function isInside(r: string): boolean {
+  return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+}
+
 /** True when a and b are the same directory or one contains the other. */
 export function pathsOverlap(a: string, b: string): boolean {
   const ab = relative(a, b);
   const ba = relative(b, a);
-  const inside = (r: string) => r === "" || (!r.startsWith("..") && !isAbsolute(r));
-  return inside(ab) || inside(ba);
+  return isInside(ab) || isInside(ba);
 }
 
 export class StoreService {
@@ -82,20 +88,26 @@ export class StoreService {
 
   require(id: string): StoreRecord {
     const store = this.get(id);
-    if (!store) throw new AppError(404, "Store not found");
+    if (!store) {
+      throw new AppError(404, "Store not found");
+    }
     return store;
   }
 
   default(): StoreRecord {
     const store = getDefaultStore.runSync(this.#db);
-    if (!store) throw new AppError(500, "No default store configured");
+    if (!store) {
+      throw new AppError(500, "No default store configured");
+    }
     return store;
   }
 
   /** Create the default store on first run. */
   async ensureDefault(archiveDir: string): Promise<StoreRecord> {
     const existing = getDefaultStore.runSync(this.#db);
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     await checkWritable(archiveDir);
     const id = newId();
     insertStore.runSync(this.#db, {
@@ -112,7 +124,7 @@ export class StoreService {
    * Every store with its free space, writability and filesystem. Each probe is
    * bounded, so a NAS that went away shows up as unreachable instead of hanging.
    */
-  async list(): Promise<Store[]> {
+  async list(): Promise<Array<Store>> {
     const rows = listStores.runSync(this.#db);
     return Promise.all(
       rows.map(async (row) => {
@@ -150,10 +162,12 @@ export class StoreService {
     let answered: boolean;
     try {
       answered = await probeWritable(store.path);
-    } catch (err) {
-      throw new AppError(400, `Store "${store.name}" is not writable: ${describeError(err)}`);
+    } catch (error) {
+      throw new AppError(400, `Store "${store.name}" is not writable: ${describeError(error)}`);
     }
-    if (!answered) throw unreachable(store);
+    if (!answered) {
+      throw unreachable(store);
+    }
   }
 
   /** Free and total bytes of a store, or null when the filesystem won't say. */
@@ -162,12 +176,16 @@ export class StoreService {
       shared(`space:${store.path}`, () => diskSpace(store.path)),
       PROBE_MS,
     );
-    if (space === TIMED_OUT) throw unreachable(store);
+    if (space === TIMED_OUT) {
+      throw unreachable(store);
+    }
     return space;
   }
 
   async create(name: string, path: string): Promise<StoreRecord> {
-    if (!isAbsolute(path)) throw new AppError(400, "Store path must be absolute");
+    if (!isAbsolute(path)) {
+      throw new AppError(400, "Store path must be absolute");
+    }
     const normalized = await withTimeout(
       shared(`resolve:${path}`, () => normalize(path)),
       PROBE_MS,
@@ -186,8 +204,8 @@ export class StoreService {
     let answered: boolean;
     try {
       answered = await probeWritable(normalized);
-    } catch (err) {
-      throw new AppError(400, `Path is not writable: ${describeError(err)}`);
+    } catch (error) {
+      throw new AppError(400, `Path is not writable: ${describeError(error)}`);
     }
     if (!answered) {
       throw new AppError(
@@ -216,7 +234,9 @@ export class StoreService {
 
   remove(id: string): void {
     const store = this.require(id);
-    if (store.isDefault) throw new AppError(409, "The default store cannot be removed");
+    if (store.isDefault) {
+      throw new AppError(409, "The default store cannot be removed");
+    }
     const { count } = countStoreArchives.runSync(this.#db, { storeId: id });
     if (count > 0) {
       throw new AppError(409, `Store still holds ${count} model(s); move or delete them first`);

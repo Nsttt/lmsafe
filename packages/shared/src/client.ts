@@ -1,3 +1,4 @@
+import type { Json } from "./json.ts";
 /**
  * Typed client for the LMSafe HTTP API. The web app is the only client; it
  * runs same-origin and authenticates with the session cookie. (Programs use the
@@ -39,6 +40,7 @@ import type {
   UpdateCheck,
   UpdateDiff,
 } from "./schemas.ts";
+import { ApiErrorBody } from "./schemas.ts";
 
 export const CSRF_HEADER = "X-LMSafe-Request";
 
@@ -61,11 +63,26 @@ export interface ClientOptions {
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
+/** The JSON body, or for a reply that is not JSON (a proxy's error page) its start as `error`. */
+function parseBody(text: string): Json {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { error: text.slice(0, 300) };
+  }
+}
+
+const ErrorReply = ApiErrorBody.partial();
+
 function qs(query?: Query): string {
-  if (!query) return "";
+  if (!query) {
+    return "";
+  }
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
-    if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+    if (v !== undefined && v !== null && v !== "") {
+      params.set(k, String(v));
+    }
   }
   const s = params.toString();
   return s ? `?${s}` : "";
@@ -80,26 +97,21 @@ export function createApiClient(options: ClientOptions = {}) {
     path: string,
     init: { query?: Query; body?: unknown } = {},
   ): Promise<T> {
-    const headers: Record<string, string> = { [CSRF_HEADER]: "1", Accept: "application/json" };
-    if (init.body !== undefined) headers["Content-Type"] = "application/json";
     const res = await doFetch(`${base}${path}${qs(init.query)}`, {
       method,
-      headers,
+      headers: {
+        [CSRF_HEADER]: "1",
+        Accept: "application/json",
+        ...(init.body === undefined ? null : { "Content-Type": "application/json" }),
+      },
       credentials: "same-origin",
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
     const text = await res.text();
-    let data: unknown = null;
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = { error: text.slice(0, 300) };
-      }
-    }
+    const data = text ? parseBody(text) : null;
     if (!res.ok) {
-      const body = (data ?? {}) as { error?: string; code?: string };
-      throw new ApiError(res.status, body.error ?? `HTTP ${res.status}`, body.code);
+      const body = ErrorReply.safeParse(data).data;
+      throw new ApiError(res.status, body?.error ?? `HTTP ${res.status}`, body?.code);
     }
     return data as T;
   }
@@ -144,7 +156,7 @@ export function createApiClient(options: ClientOptions = {}) {
       get<FilesResponse>("/api/files", { repoId, revision }),
 
     archives: {
-      list: () => get<{ archives: Archive[] }>("/api/archives"),
+      list: () => get<{ archives: Array<Archive> }>("/api/archives"),
       status: (repoId: string) => get<ArchiveStatus>("/api/archives/status", { repoId }),
       create: (req: ArchiveRequest) => post<{ job: Job }>("/api/archives", req),
       remove: (repoId: string) =>
@@ -158,27 +170,27 @@ export function createApiClient(options: ClientOptions = {}) {
       discardUpdate: (repoId: string) =>
         request<{ archive: Archive }>("DELETE", "/api/archives/update", { query: { repoId } }),
       verify: (repoId: string) => post<{ job: Job }>("/api/archives/verify", { repoId }),
-      repair: (repoId: string, paths?: string[]) =>
+      repair: (repoId: string, paths?: Array<string>) =>
         post<{ job: Job }>("/api/archives/repair", { repoId, paths }),
       move: (repoId: string, storeId: string) =>
         post<{ job: Job }>("/api/archives/move", { repoId, storeId }),
-      addFiles: (repoId: string, paths: string[]) =>
+      addFiles: (repoId: string, paths: Array<string>) =>
         post<{ job: Job }>("/api/archives/files", { repoId, paths }),
-      removeFiles: (repoId: string, paths: string[]) =>
+      removeFiles: (repoId: string, paths: Array<string>) =>
         request<{ archive: Archive }>("DELETE", "/api/archives/files", {
           body: { repoId, paths },
         }),
     },
 
     jobs: {
-      list: (scope: "active" | "all" = "all") => get<{ jobs: Job[] }>("/api/jobs", { scope }),
+      list: (scope: "active" | "all" = "all") => get<{ jobs: Array<Job> }>("/api/jobs", { scope }),
       get: (id: string) => get<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`),
       pause: (id: string) => post<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/pause`),
       resume: (id: string) => post<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/resume`),
       runNow: (id: string) => post<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/run-now`),
       retry: (id: string) => post<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/retry`),
       cancel: (id: string) => post<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`),
-      setFiles: (id: string, files: string[]) =>
+      setFiles: (id: string, files: Array<string>) =>
         request<{ job: Job }>("PUT", `/api/jobs/${encodeURIComponent(id)}/files`, {
           body: { files },
         }),
@@ -186,7 +198,7 @@ export function createApiClient(options: ClientOptions = {}) {
     },
 
     stores: {
-      list: () => get<{ stores: Store[] }>("/api/stores"),
+      list: () => get<{ stores: Array<Store> }>("/api/stores"),
       create: (name: string, path: string) => post<{ store: Store }>("/api/stores", { name, path }),
       importScan: (id: string) =>
         post<StoreImportResult>(`/api/stores/${encodeURIComponent(id)}/import`),
@@ -199,7 +211,7 @@ export function createApiClient(options: ClientOptions = {}) {
     },
 
     tokens: {
-      list: () => get<{ tokens: ApiToken[] }>("/api/tokens"),
+      list: () => get<{ tokens: Array<ApiToken> }>("/api/tokens"),
       /** The response carries the secret; it is never shown again. */
       create: (req: ApiTokenCreateRequest) => post<ApiTokenCreated>("/api/tokens", req),
       revoke: (id: string) =>

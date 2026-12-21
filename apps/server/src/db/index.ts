@@ -26,15 +26,23 @@ export type Db = DatabaseSync;
 
 export type JournalSetting = "auto" | "wal" | "delete";
 
+export type JournalMode = "wal" | "delete";
+
+/** The journal and locking mode chosen for a database. */
+export interface JournalChoice {
+  journal: JournalMode;
+  exclusive: boolean;
+}
+
 /** How the database ended up being opened, for logs and Settings. */
 export interface DbStorage {
   path: string;
   fs: FsInfo;
-  journal: "wal" | "delete";
+  journal: JournalMode;
   /** Exclusive locking: held from startup until the process exits. */
   exclusive: boolean;
   /** Things the operator should fix about where the database lives. */
-  warnings: string[];
+  warnings: Array<string>;
 }
 
 export class DatabaseLockedError extends Error {
@@ -53,18 +61,15 @@ const isBusy = (err: unknown) =>
   /database is locked/i.test((err as Error).message ?? "");
 
 /** Pick the journal and locking mode for a database on `fs`. */
-export function chooseJournal(
-  fs: FsInfo,
-  setting: JournalSetting = "auto",
-): { journal: "wal" | "delete"; exclusive: boolean } {
+export function chooseJournal(fs: FsInfo, setting: JournalSetting = "auto"): JournalChoice {
   const journal = setting === "auto" ? (isShared(fs) ? "delete" : "wal") : setting;
   // A rollback journal always pairs with exclusive locking here; WAL on a shared
   // filesystem needs it too, so SQLite keeps the WAL index in heap memory.
   return { journal, exclusive: journal === "delete" || isShared(fs) };
 }
 
-export function storageWarnings(fs: FsInfo, journal: "wal" | "delete"): string[] {
-  const warnings: string[] = [];
+export function storageWarnings(fs: FsInfo, journal: JournalMode): Array<string> {
+  const warnings: Array<string> = [];
   const where = fsLabel(fs);
   if (fs.softMount) {
     warnings.push(
@@ -96,9 +101,11 @@ export function storageWarnings(fs: FsInfo, journal: "wal" | "delete"): string[]
 export async function openDatabase(
   path: string,
   opts: { journal?: JournalSetting; busyTimeoutMs?: number } = {},
-): Promise<{ db: Db; applied: string[]; storage: DbStorage }> {
+): Promise<{ db: Db; applied: Array<string>; storage: DbStorage }> {
   const memory = path === ":memory:";
-  if (!memory) mkdirSync(dirname(path), { recursive: true });
+  if (!memory) {
+    mkdirSync(dirname(path), { recursive: true });
+  }
   const fs = memory ? await describeFs(".") : await describeFs(dirname(path));
   const { journal, exclusive } = chooseJournal(fs, opts.journal);
 
@@ -106,7 +113,9 @@ export async function openDatabase(
   try {
     db.exec(`pragma busy_timeout = ${Math.max(0, Math.trunc(opts.busyTimeoutMs ?? 5000))}`);
     // Must precede the first read: in exclusive mode WAL never touches shared memory.
-    if (exclusive) db.exec("pragma locking_mode = exclusive");
+    if (exclusive) {
+      db.exec("pragma locking_mode = exclusive");
+    }
     const row = db.prepare(`pragma journal_mode = ${journal}`).get() as { journal_mode: string };
     if (!memory && row.journal_mode !== journal) {
       throw new Error(`SQLite refused journal_mode=${journal} (still ${row.journal_mode})`);
@@ -119,10 +128,12 @@ export async function openDatabase(
       db.exec("begin exclusive");
       db.exec("commit");
     }
-  } catch (err) {
+  } catch (error) {
     db.close();
-    if (isBusy(err)) throw new DatabaseLockedError(path);
-    throw err;
+    if (isBusy(error)) {
+      throw new DatabaseLockedError(path);
+    }
+    throw error;
   }
 
   const applied = await migrate(db);
@@ -140,9 +151,9 @@ export function transaction<T>(db: Db, fn: () => T): T {
     const result = fn();
     db.exec("commit");
     return result;
-  } catch (err) {
+  } catch (error) {
     db.exec("rollback");
-    throw err;
+    throw error;
   }
 }
 

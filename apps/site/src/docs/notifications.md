@@ -1,5 +1,4 @@
 ---
-
 title: Notifications
 description: Get a message when updates appear, a download finishes or a job fails, through a webhook, ntfy or Apprise.
 section: Administration

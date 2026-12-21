@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { GitFork, Lock, MemoryStick, Scale } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
-import { taskIcon } from "@/features/discover/facets.tsx";
+import { TaskIcon } from "@/features/discover/facets.tsx";
 import { MemoryInfo, MemoryPanel, useGgufTagger } from "@/features/models/memory.tsx";
 import { RepoView, SideSection } from "@/features/repo/repo-view.tsx";
 import { hubModelQuery } from "@/lib/queries.ts";
@@ -30,13 +30,12 @@ function ModelPage() {
 }
 
 function ModelBadges(d: HubModelDetail) {
-  const TaskIcon = taskIcon(d.pipelineTag);
   const params = formatParams(d.parameters);
   return (
     <>
       {d.pipelineTag ? (
         <Badge>
-          <TaskIcon />
+          <TaskIcon task={d.pipelineTag} />
           {taskLabel(d.pipelineTag)}
         </Badge>
       ) : null}

@@ -9,11 +9,20 @@ import type { AddressInfo } from "node:net";
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
+/** The claims of an ID token: the standard ones plus the configured user's. */
+interface IdTokenClaims extends OidcUser {
+  iss: string;
+  aud: string;
+  iat: number;
+  exp: number;
+  nonce: string;
+}
+
 export interface OidcUser {
   sub: string;
   name?: string;
   email?: string;
-  groups?: string[];
+  groups?: Array<string>;
 }
 
 export class FakeOidc {
@@ -75,7 +84,9 @@ export class FakeOidc {
       }
       if (url.pathname === "/token" && req.method === "POST") {
         let raw = "";
-        for await (const chunk of req) raw += chunk;
+        for await (const chunk of req) {
+          raw += chunk;
+        }
         const form = new URLSearchParams(raw);
         const entry = this.#codes.get(form.get("code") ?? "");
         this.#codes.delete(form.get("code") ?? "");
@@ -117,7 +128,7 @@ export class FakeOidc {
     await new Promise<void>((r) => this.server.close(() => r()));
   }
 
-  #jwt(payload: Record<string, unknown>): string {
+  #jwt(payload: IdTokenClaims): string {
     const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT", kid: this.#kid }));
     const body = b64url(JSON.stringify(payload));
     const sig = sign("sha256", Buffer.from(`${header}.${body}`), this.#keys.privateKey);

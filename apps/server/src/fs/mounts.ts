@@ -28,7 +28,7 @@ export interface MountEntry {
   /** "nas:/volume1/models", "//nas/share", "/dev/sda1" */
   source: string;
   /** Mount and superblock options together ("rw", "hard", "nolock", …). */
-  options: string[];
+  options: Array<string>;
 }
 
 export interface FsInfo {
@@ -73,25 +73,33 @@ const NETWORK_TYPES = new Set([
 
 export function classify(fsType: string): FsKind {
   const t = fsType.toLowerCase();
-  if (NETWORK_TYPES.has(t)) return "network";
-  if (t === "fuse" || t === "fuseblk" || t.startsWith("fuse.")) return "fuse";
+  if (NETWORK_TYPES.has(t)) {
+    return "network";
+  }
+  if (t === "fuse" || t === "fuseblk" || t.startsWith("fuse.")) {
+    return "fuse";
+  }
   return "local";
 }
 
 const unescapeOctal = (s: string) =>
-  s.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8)));
+  s.replaceAll(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8)));
 
 /** Parse Linux `/proc/self/mountinfo`. Later entries shadow earlier ones on the same point. */
-export function parseMountinfo(text: string): MountEntry[] {
-  const out: MountEntry[] = [];
+export function parseMountinfo(text: string): Array<MountEntry> {
+  const out: Array<MountEntry> = [];
   for (const line of text.split("\n")) {
     const sepAt = line.indexOf(" - ");
-    if (sepAt < 0) continue;
+    if (sepAt < 0) {
+      continue;
+    }
     const pre = line.slice(0, sepAt).split(" ");
     const post = line.slice(sepAt + 3).split(" ");
     const mountPoint = pre[4];
     const fsType = post[0];
-    if (!mountPoint || !fsType) continue;
+    if (!mountPoint || !fsType) {
+      continue;
+    }
     out.push({
       mountPoint: unescapeOctal(mountPoint),
       fsType,
@@ -103,11 +111,13 @@ export function parseMountinfo(text: string): MountEntry[] {
 }
 
 /** Parse macOS/BSD `mount` output: "nas:/vol on /Volumes/x (nfs, nodev, soft)". */
-export function parseMountOutput(text: string): MountEntry[] {
-  const out: MountEntry[] = [];
+export function parseMountOutput(text: string): Array<MountEntry> {
+  const out: Array<MountEntry> = [];
   for (const line of text.split("\n")) {
     const m = /^(.*) on (\/.*) \(([^)]*)\)\s*$/.exec(line);
-    if (!m) continue;
+    if (!m) {
+      continue;
+    }
     const [fsType = "", ...options] = m[3]!.split(",").map((s) => s.trim());
     out.push({ source: m[1]!, mountPoint: m[2]!, fsType, options });
   }
@@ -115,12 +125,14 @@ export function parseMountOutput(text: string): MountEntry[] {
 }
 
 const execFileAsync = promisify(execFile);
-let tableCache: { at: number; entries: MountEntry[] | null } | null = null;
+let tableCache: { at: number; entries: Array<MountEntry> | null } | null = null;
 
 /** The current mount table, cached briefly (store listings ask often). */
-async function mountTable(): Promise<MountEntry[] | null> {
-  if (tableCache && Date.now() - tableCache.at < 30_000) return tableCache.entries;
-  let entries: MountEntry[] | null = null;
+async function mountTable(): Promise<Array<MountEntry> | null> {
+  if (tableCache && Date.now() - tableCache.at < 30_000) {
+    return tableCache.entries;
+  }
+  let entries: Array<MountEntry> | null = null;
   try {
     if (process.platform === "linux") {
       entries = parseMountinfo(await readFile("/proc/self/mountinfo", "utf8"));
@@ -141,13 +153,15 @@ async function mountTable(): Promise<MountEntry[] | null> {
  */
 export async function realPathOf(path: string): Promise<string> {
   let head = resolve(path);
-  const tail: string[] = [];
+  const tail: Array<string> = [];
   for (;;) {
     try {
       return join(await realpath(head), ...tail.reverse());
     } catch {
       const parent = dirname(head);
-      if (parent === head) return resolve(path);
+      if (parent === head) {
+        return resolve(path);
+      }
       tail.push(basename(head));
       head = parent;
     }
@@ -155,12 +169,14 @@ export async function realPathOf(path: string): Promise<string> {
 }
 
 /** The mount entry that holds `path` (longest matching mount point wins). */
-export function findMount(entries: MountEntry[], path: string): MountEntry | null {
+export function findMount(entries: Array<MountEntry>, path: string): MountEntry | null {
   let best: MountEntry | null = null;
   for (const e of entries) {
     const mp = e.mountPoint;
     const inside = mp === sep || path === mp || path.startsWith(mp.endsWith(sep) ? mp : mp + sep);
-    if (inside && (!best || mp.length >= best.mountPoint.length)) best = e;
+    if (inside && (!best || mp.length >= best.mountPoint.length)) {
+      best = e;
+    }
   }
   return best;
 }
@@ -204,12 +220,14 @@ export const isShared = (fs: FsInfo) => fs.kind === "network" || fs.kind === "fu
 
 /** "NFS (nas:/volume1/models)", for logs and the UI. */
 export function fsLabel(fs: FsInfo): string {
-  if (!fs.fsType) return "unknown filesystem";
+  if (!fs.fsType) {
+    return "unknown filesystem";
+  }
   return fs.source && fs.kind !== "local" ? `${fs.fsType} (${fs.source})` : fs.fsType;
 }
 
 /** The wire form of `fs`, with the caller's warnings about it. */
-export function toApiFilesystem(fs: FsInfo, warnings: string[]): Filesystem {
+export function toApiFilesystem(fs: FsInfo, warnings: Array<string>): Filesystem {
   return {
     kind: fs.kind,
     type: fs.fsType,

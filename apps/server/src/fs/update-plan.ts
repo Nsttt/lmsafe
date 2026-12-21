@@ -72,18 +72,22 @@ export async function readPlan(dir: string): Promise<UpdatePlan | null> {
   let text: string;
   try {
     text = await readFile(planPath(dir), "utf8");
-  } catch (err) {
+  } catch (error) {
     // Only a missing plan means "no update". EIO or ESTALE on a share must not
     // let a half-finished commit look like none.
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw err;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
   // A plan that exists but can't be parsed is an error, not "no update": treating
   // it as absent could strand a half-finished commit.
   try {
     return UpdatePlan.parse(JSON.parse(text));
-  } catch (err) {
-    throw new Error(`${planPath(dir)} is unreadable (${(err as Error).message})`);
+  } catch (error) {
+    throw new Error(`${planPath(dir)} is unreadable (${(error as Error).message})`, {
+      cause: error,
+    });
   }
 }
 
@@ -103,12 +107,14 @@ export function withPlanLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   const tail = run.catch(() => {});
   locks.set(dir, tail);
   void tail.then(() => {
-    if (locks.get(dir) === tail) locks.delete(dir);
+    if (locks.get(dir) === tail) {
+      locks.delete(dir);
+    }
   });
   return run;
 }
 
-export const fetchFiles = (plan: UpdatePlan): MetaFile[] => {
+export const fetchFiles = (plan: UpdatePlan): Array<MetaFile> => {
   const byPath = new Map(plan.meta.files.map((f) => [f.path, f]));
   return plan.fetch.flatMap((p) => byPath.get(p) ?? []);
 };
@@ -119,7 +125,9 @@ export async function stagedFiles(dir: string, plan: UpdatePlan): Promise<Set<st
   for (const f of fetchFiles(plan)) {
     try {
       const s = await stat(stagedPath(dir, f.path));
-      if (s.isFile() && s.size === f.size) out.add(f.path);
+      if (s.isFile() && s.size === f.size) {
+        out.add(f.path);
+      }
     } catch {
       // not staged yet
     }
@@ -144,7 +152,9 @@ async function partialBytes(dir: string, f: MetaFile): Promise<number> {
     const sc = PartSidecar.parse(
       JSON.parse(await readFile(`${partPath(dir, f.path)}.json`, "utf8")),
     );
-    if (sc.size !== f.size) return 0;
+    if (sc.size !== f.size) {
+      return 0;
+    }
     const covered = sc.ranges.reduce((n, [s, e]) => n + Math.max(0, e - s), 0);
     return Math.min(covered, f.size);
   } catch {
@@ -157,7 +167,9 @@ export async function planProgress(dir: string, plan: UpdatePlan): Promise<PlanP
   const staged = await stagedFiles(dir, plan);
   const files = fetchFiles(plan);
   let stagedBytes = 0;
-  for (const f of files) stagedBytes += staged.has(f.path) ? f.size : await partialBytes(dir, f);
+  for (const f of files) {
+    stagedBytes += staged.has(f.path) ? f.size : await partialBytes(dir, f);
+  }
   return {
     nFiles: files.length,
     totalBytes: files.reduce((n, f) => n + f.size, 0),
@@ -176,9 +188,9 @@ export async function buildPlan(
   current: ArchiveMeta,
   target: ArchiveMeta,
   previous: UpdatePlan | null,
-): Promise<{ plan: UpdatePlan; stale: string[] }> {
+): Promise<{ plan: UpdatePlan; stale: Array<string> }> {
   const before = new Map(current.files.map((f) => [f.path, f]));
-  const fetch: string[] = [];
+  const fetch: Array<string> = [];
   for (const f of target.files) {
     const old = before.get(f.path);
     const same = old && old.rhash === f.rhash && old.size === f.size;
@@ -204,7 +216,9 @@ export async function buildPlan(
       if (a && b && sameContent && a.size === b.size) {
         reusable.add(p);
         const digest = previous.verified[p];
-        if (digest) verified[p] = digest;
+        if (digest) {
+          verified[p] = digest;
+        }
       }
     }
   }
@@ -240,7 +254,9 @@ export async function dropStaged(dir: string, paths: Iterable<string>): Promise<
 
 /** Abandon a plan that hasn't started committing. The live archive is untouched. */
 export async function discardPlan(dir: string, plan: UpdatePlan): Promise<void> {
-  if (plan.state === "committing") throw new Error("a commit in progress can't be discarded");
+  if (plan.state === "committing") {
+    throw new Error("a commit in progress can't be discarded");
+  }
   // Staging first, plan last: a crash in between leaves a plan with gaps (they
   // are fetched again), never staged files that no plan vouches for.
   await dropStaged(dir, plan.fetch);
@@ -255,14 +271,16 @@ export async function discardPlan(dir: string, plan: UpdatePlan): Promise<void> 
  * from theirs up to the archive root is flushed. Needed before anything that
  * vouches for them (a verified digest, the commit journal) is written.
  */
-export async function syncStaged(dir: string, paths: string[]): Promise<void> {
+export async function syncStaged(dir: string, paths: Array<string>): Promise<void> {
   const dirs = new Set<string>();
   for (const rel of paths) {
     for (let d = dirname(stagedPath(dir, rel)); d.startsWith(dir) && d !== dir; d = dirname(d)) {
       dirs.add(d);
     }
   }
-  for (const d of [...dirs].sort((a, b) => b.length - a.length)) await syncDir(d);
+  for (const d of [...dirs].sort((a, b) => b.length - a.length)) {
+    await syncDir(d);
+  }
 }
 
 /** Delete everything in `.lmsafe/staged`. */
@@ -270,17 +288,23 @@ export async function clearStaged(dir: string): Promise<void> {
   await rm(stagedRoot(dir), { recursive: true, force: true });
 }
 
+export interface CommitHooks {
+  beforeMove: ((rel: string) => void) | null;
+}
+
 /** Test seam: runs before each rename of a commit (to simulate a crash part-way). */
-export const commitHooks: { beforeMove: ((rel: string) => void) | null } = { beforeMove: null };
+export const commitHooks: CommitHooks = { beforeMove: null };
 
 /** lstat, or null when the path doesn't exist. Other errors (EIO, ESTALE) propagate. */
 async function lstatOrNull(path: string): Promise<Stats | null> {
   try {
     return await lstat(path);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw err;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -303,7 +327,7 @@ export class CommitConflictError extends Error {
  * kept file (on a case-insensitive store "Weights.bin" can be the very entry
  * of "weights.bin"). Preflight and commit both use this, so they agree.
  */
-function removals(plan: UpdatePlan, live: ArchiveMeta | null): string[] {
+function removals(plan: UpdatePlan, live: ArchiveMeta | null): Array<string> {
   const tracked = new Set(live?.files.map((f) => f.path) ?? []);
   const kept = new Set(plan.meta.files.map((f) => f.path.toLowerCase()));
   return plan.remove.filter((p) => tracked.has(p) && !kept.has(p.toLowerCase()));
@@ -312,7 +336,9 @@ function removals(plan: UpdatePlan, live: ArchiveMeta | null): string[] {
 async function assertCommittable(dir: string, plan: UpdatePlan): Promise<void> {
   // Every path the commit will touch must pass the path guard now, not after the
   // journal is written and some files are already gone.
-  for (const rel of plan.remove) filePath(dir, rel);
+  for (const rel of plan.remove) {
+    filePath(dir, rel);
+  }
   const removing = new Set(removals(plan, await readMeta(dir)));
   for (const f of fetchFiles(plan)) {
     const st = await lstatOrNull(filePath(dir, f.path));
@@ -346,7 +372,7 @@ export interface CommitResult {
    * Files found live without a staged copy: moved by an earlier attempt, most
    * likely, but nothing proves their content, so they must be hashed again.
    */
-  unconfirmed: string[];
+  unconfirmed: Array<string>;
 }
 
 /**
@@ -377,7 +403,9 @@ export async function commitPlan(dir: string, plan: UpdatePlan): Promise<CommitR
   }
   // .lmsafe itself may be new: its entry in the archive root must be durable
   // before any live file goes (on a replay too: the first run may have died first).
-  if (!plan.removed) await syncDir(dir);
+  if (!plan.removed) {
+    await syncDir(dir);
+  }
   // Removed files go first: a new file can take the place of a removed
   // directory, or a new directory the place of a removed file. The phase is
   // journaled, so a replay never deletes again: on a case-insensitive store,
@@ -386,7 +414,9 @@ export async function commitPlan(dir: string, plan: UpdatePlan): Promise<CommitR
     for (const rel of removals(plan, await readMeta(dir))) {
       const abs = filePath(dir, rel);
       const st = await lstatOrNull(abs);
-      if (st && !st.isDirectory()) await rm(abs, { force: true });
+      if (st && !st.isDirectory()) {
+        await rm(abs, { force: true });
+      }
       // Flushed even when already absent: an interrupted run may have unlinked
       // it without the flush, and "removed: true" must only follow durable unlinks.
       await syncDir(dirname(abs));
@@ -395,13 +425,15 @@ export async function commitPlan(dir: string, plan: UpdatePlan): Promise<CommitR
     plan = { ...plan, removed: true };
     await writePlan(dir, plan);
   }
-  const missing: string[] = [];
-  const unconfirmed: string[] = [];
+  const missing: Array<string> = [];
+  const unconfirmed: Array<string> = [];
   const touched = new Set<string>();
   for (const f of fetchFiles(plan)) {
     const from = stagedPath(dir, f.path);
     const to = filePath(dir, f.path);
-    for (let d = dirname(to); d.startsWith(dir) && d !== dir; d = dirname(d)) touched.add(d);
+    for (let d = dirname(to); d.startsWith(dir) && d !== dir; d = dirname(d)) {
+      touched.add(d);
+    }
     commitHooks.beforeMove?.(f.path);
     const st = await lstatOrNull(to);
     if (st?.isDirectory() && (await exists(from))) {
@@ -418,16 +450,23 @@ export async function commitPlan(dir: string, plan: UpdatePlan): Promise<CommitR
     try {
       await mkdir(dirname(to), { recursive: true });
       await rename(from, to);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error;
+      }
       // Already moved by an earlier attempt, unless it is gone altogether.
-      if (await isFilePresent(dir, f.path, f.size)) unconfirmed.push(f.path);
-      else missing.push(f.path);
+      if (await isFilePresent(dir, f.path, f.size)) {
+        unconfirmed.push(f.path);
+      } else {
+        missing.push(f.path);
+      }
     }
   }
   // Every directory entry the swap created or changed is durable before the
   // journal goes, including ones an interrupted attempt never flushed.
-  for (const d of [...touched].sort((a, b) => b.length - a.length)) await syncDir(d);
+  for (const d of [...touched].sort((a, b) => b.length - a.length)) {
+    await syncDir(d);
+  }
   await syncDir(dir);
   const meta: ArchiveMeta = { ...plan.meta, refetch: missing, updatedAt: new Date().toISOString() };
   await writeMeta(dir, meta);

@@ -95,14 +95,18 @@ function scanToastMessage(storeName: string, r: StoreImportResult): string {
   if (r.imported > 0 && r.untracked.length > 0) {
     return `Imported ${archives} and found ${folders} in ${storeName}`;
   }
-  if (r.imported > 0) return `Imported ${archives} from ${storeName}`;
-  if (r.untracked.length > 0) return `Found ${folders} in ${storeName}`;
+  if (r.imported > 0) {
+    return `Imported ${archives} from ${storeName}`;
+  }
+  if (r.untracked.length > 0) {
+    return `Found ${folders} in ${storeName}`;
+  }
   return `No new archives found in ${storeName}`;
 }
 
 function StoreCard({ store }: { store: Store }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [untracked, setUntracked] = useState<UntrackedRepo[]>([]);
+  const [untracked, setUntracked] = useState<Array<UntrackedRepo>>([]);
   const [scanKey, setScanKey] = useState(0);
   const [adopting, setAdopting] = useState(false);
   const importScan = useAction(() => api.stores.importScan(store.id), {
@@ -235,7 +239,7 @@ function StoreCard({ store }: { store: Store }) {
         <FilesystemInfo fs={store.filesystem} />
       ) : (
         <p className="text-xs text-danger">
-          The path didn't answer within a few seconds. If it's a network share, check that it is
+          The path didn’t answer within a few seconds. If it’s a network share, check that it is
           mounted and the NAS is reachable. New downloads into this store are refused until it
           answers.
         </p>

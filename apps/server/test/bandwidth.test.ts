@@ -8,6 +8,7 @@ import { RateLimiter } from "../src/download/rate-limiter.ts";
 import { resolveSchedule } from "../src/download/schedule.ts";
 
 const never = new AbortController().signal;
+const clock = () => Date.now();
 
 describe("RateLimiter", () => {
   beforeEach(() => {
@@ -16,8 +17,6 @@ describe("RateLimiter", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  const clock = () => Date.now();
 
   it("paces takes to the rate after the initial burst", async () => {
     const limiter = new RateLimiter(1000, clock); // burst: 500 bytes
@@ -44,7 +43,7 @@ describe("RateLimiter", () => {
     const limiter = new RateLimiter(1000, clock);
     await limiter.take(500, never); // drain the burst
     await limiter.take(0, never); // tokens exactly 0: still granted
-    const order: string[] = [];
+    const order: Array<string> = [];
     void limiter.take(1000, never).then(() => order.push("a"));
     void limiter.take(10, never).then(() => order.push("b"));
     void limiter.take(10, never).then(() => order.push("c"));

@@ -13,7 +13,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const meta = (sha: string, paths: string[]): ArchiveMeta => ({
+const meta = (sha: string, paths: Array<string>): ArchiveMeta => ({
   version: 1,
   repoId: "org/model",
   revision: "main",

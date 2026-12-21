@@ -1,7 +1,6 @@
 import { bareRepoId, repoType, shortSha } from "@lmsafe/shared";
 import { Check, Copy, Database, ExternalLink } from "lucide-react";
-import type * as React from "react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn, hubUrl } from "@/lib/utils.ts";
 import { Tooltip } from "./ui/misc.tsx";
@@ -42,7 +41,9 @@ export function RepoId({
     ) : (
       id
     );
-  if (!link) return content;
+  if (!link) {
+    return content;
+  }
   return (
     <a
       href={hubUrl(repoId)}
@@ -57,7 +58,9 @@ export function RepoId({
 }
 
 export function Sha({ sha, className }: { sha: string | null | undefined; className?: string }) {
-  if (!sha) return <span className="text-muted-foreground">—</span>;
+  if (!sha) {
+    return <span className="text-muted-foreground">—</span>;
+  }
   return (
     <Tooltip content={<span className="font-mono">{sha}</span>}>
       <span className={cn("num text-xs text-muted-foreground", className)}>{shortSha(sha)}</span>
@@ -94,7 +97,7 @@ export function Stat({
   className,
 }: {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
 }) {
   return (

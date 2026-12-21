@@ -10,8 +10,7 @@ import {
   Inbox,
   RefreshCw,
 } from "lucide-react";
-import type * as React from "react";
-import { useCallback } from "react";
+import { useCallback, type ReactNode } from "react";
 import { RepoId } from "@/components/bits.tsx";
 import { EmptyState, Page, SectionTitle } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -44,8 +43,8 @@ function StatTile({
 }: {
   icon: typeof Activity;
   label: string;
-  value: React.ReactNode;
-  sub?: React.ReactNode;
+  value: ReactNode;
+  sub?: ReactNode;
   accent?: boolean;
 }) {
   return (

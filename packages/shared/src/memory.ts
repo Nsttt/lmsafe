@@ -17,6 +17,7 @@
  * - overhead: a flat share of the weights for activations and runtime buffers.
  */
 import { z } from "zod";
+import { isJsonObject, type JsonObject } from "./json.ts";
 
 /** Context length the KV cache is sized for (or the model's maximum, if smaller). */
 export const DEFAULT_CONTEXT_TOKENS = 8192;
@@ -26,31 +27,31 @@ export const OVERHEAD_RATIO = 0.1;
 export const KV_BYTES_PER_ELEMENT = 2;
 
 /** Bytes per element for each safetensors dtype the Hub reports. */
-const DTYPE_BYTES: Record<string, number> = {
-  F64: 8,
-  I64: 8,
-  U64: 8,
-  F32: 4,
-  I32: 4,
-  U32: 4,
-  F16: 2,
-  BF16: 2,
-  I16: 2,
-  U16: 2,
-  F8_E4M3: 1,
-  F8_E5M2: 1,
-  F8_E8M0: 1,
-  I8: 1,
-  U8: 1,
-  BOOL: 1,
-  F4: 0.5,
-  F6_E2M3: 0.75,
-  F6_E3M2: 0.75,
-};
+const DTYPE_BYTES = new Map([
+  ["F64", 8],
+  ["I64", 8],
+  ["U64", 8],
+  ["F32", 4],
+  ["I32", 4],
+  ["U32", 4],
+  ["F16", 2],
+  ["BF16", 2],
+  ["I16", 2],
+  ["U16", 2],
+  ["F8_E4M3", 1],
+  ["F8_E5M2", 1],
+  ["F8_E8M0", 1],
+  ["I8", 1],
+  ["U8", 1],
+  ["BOOL", 1],
+  ["F4", 0.5],
+  ["F6_E2M3", 0.75],
+  ["F6_E3M2", 0.75],
+]);
 
 /** Bytes one element of a safetensors dtype takes, or null for one we don't know. */
 export function bytesPerDtype(dtype: string): number | null {
-  return DTYPE_BYTES[dtype.toUpperCase()] ?? null;
+  return DTYPE_BYTES.get(dtype.toUpperCase()) ?? null;
 }
 
 // ---------------------------------------------------------------- schemas
@@ -123,10 +124,12 @@ export interface Architecture {
 const posInt = (v: unknown): number | null =>
   typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
 
-function pick(obj: Record<string, unknown>, ...keys: string[]): number | null {
+function pick(obj: JsonObject, ...keys: Array<string>): number | null {
   for (const k of keys) {
     const v = posInt(obj[k]);
-    if (v != null) return v;
+    if (v != null) {
+      return v;
+    }
   }
   return null;
 }
@@ -137,7 +140,7 @@ function pick(obj: Record<string, unknown>, ...keys: string[]): number | null {
  * wrapping a nested language model. Encoder-only models (BERT, XLM-R) have no
  * autoregressive cache, and custom or missing `architectures` prove nothing.
  */
-function isDecoderOnly(root: Record<string, unknown>, nested: boolean): boolean {
+function isDecoderOnly(root: JsonObject, nested: boolean): boolean {
   const names = Array.isArray(root.architectures) ? root.architectures : [];
   return names.some(
     (n) =>
@@ -159,29 +162,41 @@ function isDecoderOnly(root: Record<string, unknown>, nested: boolean): boolean 
  *   expands it to per-head K and V, ~70× larger).
  */
 export function parseArchitecture(config: unknown): Architecture | null {
-  if (!config || typeof config !== "object") return null;
-  const root = config as Record<string, unknown>;
-  const nested = [root.text_config, root.llm_config].find(
-    (c): c is Record<string, unknown> => Boolean(c) && typeof c === "object",
-  );
+  if (!isJsonObject(config)) {
+    return null;
+  }
+  const root = config;
+  const nested = [root.text_config, root.llm_config].find(isJsonObject);
   const c = nested ?? root;
-  if (!isDecoderOnly(root, Boolean(nested))) return null;
+  if (!isDecoderOnly(root, Boolean(nested))) {
+    return null;
+  }
   const maxContextTokens =
     pick(c, "max_position_embeddings", "n_positions", "max_sequence_length", "seq_length") ??
     pick(root, "max_position_embeddings", "n_positions", "max_sequence_length", "seq_length");
   const layers = pick(c, "num_hidden_layers", "n_layer", "num_layers", "n_layers");
-  if (layers == null) return null;
+  if (layers == null) {
+    return null;
+  }
 
-  if (c.is_encoder_decoder === true || root.is_encoder_decoder === true) return null;
-  if (pick(c, "d_kv", "kv_lora_rank") != null) return null;
+  if (c.is_encoder_decoder === true || root.is_encoder_decoder === true) {
+    return null;
+  }
+  if (pick(c, "d_kv", "kv_lora_rank") != null) {
+    return null;
+  }
 
   const heads = pick(c, "num_attention_heads", "n_head", "num_heads");
-  if (heads == null) return null;
+  if (heads == null) {
+    return null;
+  }
   const explicitKv = pick(c, "num_key_value_heads", "num_kv_heads", "n_head_kv");
   let kvHeads: number;
   if (c.new_decoder_architecture === true) {
     // Falcon's grouped layout: only an explicit count says how many.
-    if (explicitKv == null) return null;
+    if (explicitKv == null) {
+      return null;
+    }
     kvHeads = explicitKv;
   } else if (c.multi_query === true) {
     // Multi-query attention (StarCoder, Falcon-7B) shares one K/V head, whatever
@@ -190,14 +205,18 @@ export function parseArchitecture(config: unknown): Architecture | null {
   } else if (c.multi_query_attention === true) {
     // ChatGLM's grouped layout declares its group count separately.
     const groups = pick(c, "multi_query_group_num");
-    if (groups == null) return null;
+    if (groups == null) {
+      return null;
+    }
     kvHeads = groups;
   } else {
     kvHeads = explicitKv ?? heads;
   }
   const hidden = pick(c, "hidden_size", "n_embd", "d_model");
   const headDim = pick(c, "head_dim") ?? (hidden != null ? hidden / heads : null);
-  if (headDim == null || !Number.isFinite(headDim) || headDim <= 0) return null;
+  if (headDim == null || !Number.isFinite(headDim) || headDim <= 0) {
+    return null;
+  }
   return { layers, kvElementsPerTokenLayer: 2 * kvHeads * headDim, maxContextTokens };
 }
 
@@ -234,7 +253,7 @@ export function parseGgufName(path: string): GgufName {
   const base = (key.split("/").pop() ?? key).replace(GGUF_EXT, "");
   // The label usually comes last ("Model-7B-Q4_K_M"); take the last match.
   const matches = [...base.matchAll(QUANT)];
-  const quant = matches.length > 0 ? matches[matches.length - 1]![1]!.toUpperCase() : null;
+  const quant = matches.length > 0 ? matches.at(-1)![1]!.toUpperCase() : null;
   const index = split ? Number(split[1]) : 0;
   const of = split ? Number(split[2]) : 0;
   return {
@@ -247,14 +266,16 @@ export function parseGgufName(path: string): GgufName {
 
 /** Group a repo's .gguf files into variants, joining the parts of split files. */
 export function groupGgufFiles(
-  files: readonly { path: string; size: number }[],
-): Omit<GgufVariant, "estimate">[] {
+  files: ReadonlyArray<{ path: string; size: number }>,
+): Array<Omit<GgufVariant, "estimate">> {
   const groups = new Map<
     string,
-    { name: GgufName; files: { path: string; size: number; index: number }[] }
+    { name: GgufName; files: Array<{ path: string; size: number; index: number }> }
   >();
   for (const f of files) {
-    if (!isGgufPath(f.path)) continue;
+    if (!isGgufPath(f.path)) {
+      continue;
+    }
     const name = parseGgufName(f.path);
     // A malformed part number keeps the file on its own rather than joining a set.
     const key = name.part ? name.key : f.path;
@@ -282,19 +303,23 @@ export function groupGgufFiles(
 
 const TORCH_EXT = /\.(bin|pt|pth)$/i;
 const NOT_WEIGHTS = /^(training_args|optimizer|scheduler|rng_state|scaler)/i;
+const baseName = (path: string) => path.split("/").pop() ?? path;
 
 /**
  * Bytes of the weight files, used when the Hub has no safetensors metadata.
  * Safetensors win when present, so a repo shipping both formats counts once.
  */
-export function weightFileBytes(files: readonly { path: string; size: number }[]): number | null {
-  const base = (p: string) => p.split("/").pop() ?? p;
+export function weightFileBytes(
+  files: ReadonlyArray<{ path: string; size: number }>,
+): number | null {
   const safetensors = files.filter((f) => /\.safetensors$/i.test(f.path));
   const chosen =
     safetensors.length > 0
       ? safetensors
-      : files.filter((f) => TORCH_EXT.test(f.path) && !NOT_WEIGHTS.test(base(f.path)));
-  if (chosen.length === 0) return null;
+      : files.filter((f) => TORCH_EXT.test(f.path) && !NOT_WEIGHTS.test(baseName(f.path)));
+  if (chosen.length === 0) {
+    return null;
+  }
   return chosen.reduce((n, f) => n + f.size, 0);
 }
 
@@ -303,7 +328,7 @@ export function weightFileBytes(files: readonly { path: string; size: number }[]
 export interface MemoryInput {
   /** Hub `safetensors.parameters`: element count per dtype. */
   parametersByDtype: Record<string, number> | null;
-  files: readonly { path: string; size: number }[];
+  files: ReadonlyArray<{ path: string; size: number }>;
   /** From config.json, with where it came from. */
   architecture: (Architecture & { source: "repo" | "base-model"; repoId: string }) | null;
   /** Context length the GGUF metadata declares (Hub `gguf.context_length`). */
@@ -323,14 +348,20 @@ function figure(weightsBytes: number, kv: number | null): MemoryFigure {
 
 function safetensorsWeights(
   params: Record<string, number> | null,
-): { bytes: number; dtypes: string[] } | null {
-  if (!params) return null;
+): { bytes: number; dtypes: Array<string> } | null {
+  if (!params) {
+    return null;
+  }
   const entries = Object.entries(params).filter(([, n]) => n > 0);
-  if (entries.length === 0) return null;
+  if (entries.length === 0) {
+    return null;
+  }
   let bytes = 0;
   for (const [dtype, n] of entries) {
     const per = bytesPerDtype(dtype);
-    if (per == null) return null; // an unknown dtype would make the sum a guess
+    if (per == null) {
+      return null;
+    } // an unknown dtype would make the sum a guess
     bytes += n * per;
   }
   entries.sort((a, b) => b[1] * (bytesPerDtype(b[0]) ?? 0) - a[1] * (bytesPerDtype(a[0]) ?? 0));
@@ -378,15 +409,23 @@ export type MemoryFit = "fits" | "exceeds" | "uncertain";
  * the KV cache is unknown, so the full answer can't be given.
  */
 export function memoryFit(f: MemoryFigure, vramBytes: number): MemoryFit {
-  if (f.weightsBytes + f.overheadBytes > vramBytes) return "exceeds";
-  if (f.totalBytes == null) return "uncertain";
+  if (f.weightsBytes + f.overheadBytes > vramBytes) {
+    return "exceeds";
+  }
+  if (f.totalBytes == null) {
+    return "uncertain";
+  }
   return f.totalBytes <= vramBytes ? "fits" : "exceeds";
 }
 
 /** The variant a .gguf path belongs to, for tagging file rows. */
 export function ggufVariantsByPath(memory: MemoryEstimate | null | undefined) {
   const map = new Map<string, GgufVariant>();
-  for (const v of memory?.gguf ?? []) for (const p of v.paths) map.set(p, v);
+  for (const v of memory?.gguf ?? []) {
+    for (const p of v.paths) {
+      map.set(p, v);
+    }
+  }
   return map;
 }
 

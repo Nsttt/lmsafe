@@ -24,10 +24,10 @@ import { AuthorAvatar } from "@/components/author-avatar.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import { repoPage, repoParams } from "@/lib/repo-links.ts";
 import { cn } from "@/lib/utils.ts";
-import { modalityIcon, taskIcon } from "./facets.tsx";
+import { ModalityIcon, TaskIcon } from "./facets.tsx";
 
 /** Formats worth naming when the Hub has no parameter count for a model. */
-const FORMATS: [RegExp, string][] = [
+const FORMATS: Array<[RegExp, string]> = [
   [/gguf/i, "GGUF"],
   [/(^|[-_/])mlx([-_/]|$)|^mlx-community\//i, "MLX"],
   [/onnx/i, "ONNX"],
@@ -40,7 +40,9 @@ const FORMATS: [RegExp, string][] = [
 /** Parameter count, else the packaging format named by the library or the repo itself. */
 export function sizeOrFormat(model: HubModel): string | null {
   const params = formatParams(model.parameters);
-  if (params) return params;
+  if (params) {
+    return params;
+  }
   const haystack = `${model.libraryName ?? ""} ${model.id}`;
   return FORMATS.find(([re]) => re.test(haystack))?.[1] ?? null;
 }
@@ -113,7 +115,9 @@ export function InSafe({ repoId, archive, job }: { repoId: string; archive?: Arc
       </div>
     );
   }
-  if (!archive) return null;
+  if (!archive) {
+    return null;
+  }
   if (archive.badFiles.length > 0) {
     return (
       <div className="flex items-center gap-2.5">
@@ -287,12 +291,11 @@ export function ModelRow({
   job?: Job;
 }) {
   const size = sizeOrFormat(model);
-  const TaskIcon = taskIcon(model.pipelineTag);
   return (
     <CatalogueEntry repoId={model.id} gated={model.gated} archive={archive} job={job}>
       {model.pipelineTag ? (
         <Meta>
-          <TaskIcon className="size-3.5" aria-hidden />
+          <TaskIcon task={model.pipelineTag} className="size-3.5" aria-hidden />
           {taskLabel(model.pipelineTag)}
         </Meta>
       ) : null}
@@ -320,7 +323,6 @@ export function DatasetRow({
   archive?: Archive;
   job?: Job;
 }) {
-  const KindIcon = modalityIcon(dataset.modalities[0]);
   const kind = dataset.tasks[0]
     ? taskLabel(dataset.tasks[0])
     : dataset.modalities.map(modalityLabel).join(", ") || null;
@@ -328,7 +330,7 @@ export function DatasetRow({
     <CatalogueEntry repoId={dataset.id} gated={dataset.gated} archive={archive} job={job}>
       {kind ? (
         <Meta>
-          <KindIcon className="size-3.5" aria-hidden />
+          <ModalityIcon modality={dataset.modalities[0]} className="size-3.5" aria-hidden />
           {kind}
         </Meta>
       ) : null}

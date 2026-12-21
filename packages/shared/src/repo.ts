@@ -36,7 +36,9 @@ export function toRepoId(type: RepoType, hubId: string): string {
  */
 export function isValidRepoId(repoId: string): boolean {
   const parts = bareRepoId(repoId).split("/");
-  if (parts.length < 1 || parts.length > 2) return false;
+  if (parts.length < 1 || parts.length > 2) {
+    return false;
+  }
   return parts.every((p) => p.length <= 96 && SEGMENT.test(p) && !p.includes(".."));
 }
 
@@ -45,8 +47,12 @@ export function isValidRepoId(repoId: string): boolean {
  * traversal, backslashes and empty segments.
  */
 export function isSafeRepoPath(path: string): boolean {
-  if (!path || path.length > 1024) return false;
-  if (path.startsWith("/") || path.includes("\\") || path.includes("\0")) return false;
+  if (!path || path.length > 1024) {
+    return false;
+  }
+  if (path.startsWith("/") || path.includes("\\") || path.includes("\0")) {
+    return false;
+  }
   return path.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
@@ -100,14 +106,20 @@ export function repoIdFromHubPath(pathname: string): string | null {
   const parts = pathname.split("/").filter(Boolean);
   if (parts[0] === "datasets") {
     const [, owner, name] = parts;
-    if (!owner || !name || REPO_SUBPAGES.has(name)) return null;
+    if (!owner || !name || REPO_SUBPAGES.has(name)) {
+      return null;
+    }
     const id = `${DATASET_PREFIX}${owner}/${name}`;
     return isValidRepoId(id) ? id : null;
   }
   const [first, second] = parts;
-  if (!first || NON_MODEL_ROOTS.has(first)) return null;
+  if (!first || NON_MODEL_ROOTS.has(first)) {
+    return null;
+  }
   // A user/org profile page is "/<name>"; models always live at "/<owner>/<name>".
-  if (!second || REPO_SUBPAGES.has(second)) return null;
+  if (!second || REPO_SUBPAGES.has(second)) {
+    return null;
+  }
   const id = `${first}/${second}`;
   return isValidRepoId(id) ? id : null;
 }

@@ -67,7 +67,7 @@ export function MoveDialog({
               <p className="truncate font-mono text-xs text-muted-foreground">{store.path}</p>
             ) : null}
             {tooBig ? (
-              <p className="text-xs text-danger">That store doesn't have enough free space.</p>
+              <p className="text-xs text-danger">That store doesn’t have enough free space.</p>
             ) : null}
           </div>
         )}

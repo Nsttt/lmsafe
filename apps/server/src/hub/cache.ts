@@ -22,7 +22,9 @@ export class TtlCache<V> {
     value.catch(() => this.#entries.delete(key)); // never cache failures
     while (this.#entries.size > this.#max) {
       const oldest = this.#entries.keys().next().value;
-      if (oldest === undefined) break;
+      if (oldest === undefined) {
+        break;
+      }
       this.#entries.delete(oldest);
     }
     return value;

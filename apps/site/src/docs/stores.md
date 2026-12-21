@@ -1,5 +1,4 @@
 ---
-
 title: Stores and NAS shares
 description: Keep the database local and put the large files on a separate disk or network share.
 section: Managing archives

@@ -1,6 +1,6 @@
 ---
-import { getCollection, render } from "astro:content";
 import type { InferGetStaticPropsType } from "astro";
+import { getCollection, render } from "astro:content";
 import Site from "../../layouts/Site.astro";
 import "../../styles/docs.css";
 
@@ -24,6 +24,7 @@ const { Content, headings } = await render(entry);
 const previous = links[index - 1];
 const next = links[index + 1];
 ---
+
 <Site title={`${title} | LMSafe Docs`} description={description}>
   <div class="wrap manual">
     <nav class="chapters" aria-label="Documentation">
@@ -33,7 +34,9 @@ const next = links[index + 1];
           <section>
             <h2>{section}</h2>
             {pages?.map(({ href, title }) => (
-              <a href={href} aria-current={links[index].href === href ? 'page' : undefined}>{title}</a>
+              <a href={href} aria-current={links[index].href === href ? "page" : undefined}>
+                {title}
+              </a>
             ))}
           </section>
         ))}
@@ -47,28 +50,42 @@ const next = links[index + 1];
         <Content />
       </article>
       <nav class="pager" aria-label="Adjacent pages">
-        {previous && <a rel="prev" href={previous.href}><span>Previous</span>{previous.title}</a>}
-        {next && <a rel="next" href={next.href}><span>Next</span>{next.title}</a>}
+        {previous && (
+          <a rel="prev" href={previous.href}>
+            <span>Previous</span>
+            {previous.title}
+          </a>
+        )}
+        {next && (
+          <a rel="next" href={next.href}>
+            <span>Next</span>
+            {next.title}
+          </a>
+        )}
       </nav>
     </main>
 
     <nav class="outline" aria-label="On this page">
       <h2>On this page</h2>
-      {headings.filter(({ depth }) => depth === 2).map(({ slug, text }) => (
-        <a href={`#${slug}`}>{text}</a>
-      ))}
+      {headings
+        .filter(({ depth }) => depth === 2)
+        .map(({ slug, text }) => (
+          <a href={`#${slug}`}>{text}</a>
+        ))}
     </nav>
   </div>
 
   <script>
     import "../../code-blocks";
 
-    const menu = document.querySelector<HTMLDetailsElement>('.chapters details');
-    const desktop = matchMedia('(min-width: 800px)');
+    const menu = document.querySelector<HTMLDetailsElement>(".chapters details");
+    const desktop = matchMedia("(min-width: 800px)");
     function syncMenu() {
-      if (menu) menu.open = desktop.matches;
+      if (menu) {
+        menu.open = desktop.matches;
+      }
     }
     syncMenu();
-    desktop.addEventListener('change', syncMenu);
+    desktop.addEventListener("change", syncMenu);
   </script>
 </Site>

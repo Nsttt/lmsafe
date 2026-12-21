@@ -30,7 +30,7 @@ export function ManageFiles({ archive }: { archive: Archive }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const bad = useMemo(() => new Set(archive.badFiles), [archive.badFiles]);
 
-  const list = files.data?.files ?? [];
+  const list = useMemo(() => files.data?.files ?? [], [files.data]);
   const visible = useMemo(
     () =>
       list.filter((f) =>
@@ -99,7 +99,7 @@ export function ManageFiles({ archive }: { archive: Archive }) {
         <div className="grid gap-1">
           <CardTitle>Files</CardTitle>
           <CardDescription>
-            Select files to fetch what's missing, or free space by removing what you don't need.
+            Select files to fetch what’s missing, or free space by removing what you don’t need.
           </CardDescription>
         </div>
         <FilterChips

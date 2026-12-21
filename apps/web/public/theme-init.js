@@ -4,7 +4,9 @@
   let pref = "system";
   try {
     pref = localStorage.getItem("lmsafe-theme") || "system";
-  } catch {}
+  } catch {
+    // Storage is blocked (private mode, sandboxed frame): follow the system theme.
+  }
   const dark =
     pref === "dark" ||
     (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);

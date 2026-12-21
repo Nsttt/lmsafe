@@ -9,9 +9,13 @@ let status: LiveStatus = "connecting";
 const listeners = new Set<() => void>();
 
 function setStatus(next: LiveStatus): void {
-  if (next === status) return;
+  if (next === status) {
+    return;
+  }
   status = next;
-  for (const l of listeners) l();
+  for (const l of listeners) {
+    l();
+  }
 }
 
 export function useLiveStatus(): LiveStatus {
@@ -24,7 +28,7 @@ export function useLiveStatus(): LiveStatus {
   );
 }
 
-const KEY_MAP: Record<(typeof INVALIDATE_KEYS)[number], readonly (readonly string[])[]> = {
+const KEY_MAP: Record<(typeof INVALIDATE_KEYS)[number], ReadonlyArray<ReadonlyArray<string>>> = {
   archives: [qk.archives, qk.summary, ["files"]],
   stores: [qk.stores, qk.summary],
   settings: [qk.settings],
@@ -54,7 +58,9 @@ export function useLiveEvents(): void {
     let disposed = false;
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       setStatus("connecting");
       source = new EventSource("/api/events", { withCredentials: true });
 
@@ -69,7 +75,9 @@ export function useLiveEvents(): void {
 
       source.addEventListener("jobs", (e) => {
         const body = parse<JobsEvent>((e as MessageEvent<string>).data);
-        if (body?.jobs) applyJobsSnapshot(queryClient, body.jobs);
+        if (body?.jobs) {
+          applyJobsSnapshot(queryClient, body.jobs);
+        }
       });
 
       source.addEventListener("invalidate", (e) => {

@@ -1,4 +1,4 @@
-import type * as React from "react";
+import type { ReactElement } from "react";
 import Markdown, { type Components, defaultUrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
@@ -27,7 +27,9 @@ const schema: SanitizeSchema = {
 
 function resolveUrl(url: string, base: string): string {
   const safe = defaultUrlTransform(url);
-  if (!safe || safe.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(safe)) return safe;
+  if (!safe || safe.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(safe)) {
+    return safe;
+  }
   try {
     return new URL(safe, base.endsWith("/") ? base : `${base}/`).toString();
   } catch {
@@ -145,7 +147,7 @@ export function MarkdownCard({
   source: string;
   baseUrl: string;
   className?: string;
-}): React.ReactElement {
+}): ReactElement {
   return (
     <div
       className={cn("min-w-0 text-[14.5px] text-foreground [overflow-wrap:anywhere]", className)}

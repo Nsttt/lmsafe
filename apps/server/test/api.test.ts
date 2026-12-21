@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type AdoptResult,
   type Archive,
+  type ArchiveRequest,
   type ArchiveStatus,
   type Bandwidth,
   type FilesResponse,
@@ -76,6 +77,9 @@ function resetDataset() {
 
 let h: Harness;
 
+/** Load the config this harness's home would get with `env` set. */
+const configFor = (env: Record<string, string>) => loadConfig({ LMSAFE_HOME: h.home, ...env });
+
 beforeAll(async () => {
   await hub.start();
 });
@@ -112,7 +116,7 @@ function publishUpdate() {
 }
 
 async function archiveRecord(): Promise<Archive> {
-  return (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives.find(
+  return (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives.find(
     (a) => a.repoId === REPO,
   )!;
 }
@@ -152,9 +156,7 @@ async function startUpdate(): Promise<Job> {
   return r.body.job;
 }
 
-async function archiveAndWait(
-  body: { repoId: string } & Record<string, unknown> = { repoId: REPO },
-) {
+async function archiveAndWait(body: ArchiveRequest = { repoId: REPO }) {
   const r = await h.api<{ job: Job }>("POST", "/api/archives", body);
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   await h.waitFor(settled(body.repoId, "download"));
@@ -208,8 +210,9 @@ describe("auth", () => {
     await h.login();
     const me = await h.api<Me>("GET", "/api/auth/me");
     expect(me.body.user).toMatchObject({ method: "local" });
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < 5; i++) {
       await h.api("POST", "/api/auth/login", { password: "nope" }, { cookie: null });
+    }
     const locked = await h.api(
       "POST",
       "/api/auth/login",
@@ -244,7 +247,7 @@ describe("password sign-in", () => {
       h.api<Me>("POST", "/api/auth/setup", { password: ADMIN }, { cookie: "" }),
       h.api<Me>("POST", "/api/auth/setup", { password: "someone-elses-password" }, { cookie: "" }),
     ]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect([a.status, b.status].sort((x, y) => x - y)).toEqual([200, 409]);
     const winner = a.status === 200 ? ADMIN : "someone-elses-password";
 
     const setup = await h.api<Me>("POST", "/api/auth/setup", { password: ADMIN });
@@ -339,10 +342,10 @@ describe("password sign-in", () => {
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
     await h.login();
     const oldCookie = h.cookie;
-    const rows = h.ctx.db.prepare("select key, value from settings").all() as {
+    const rows = h.ctx.db.prepare("select key, value from settings").all() as Array<{
       key: string;
       value: string;
-    }[];
+    }>;
     const dump = JSON.stringify([rows, h.ctx.db.prepare("select credential from sessions").all()]);
     expect(dump).not.toContain(LOCAL_PASSWORD);
     const fast = createHash("sha256").update(`env:${LOCAL_PASSWORD}`).digest("base64url");
@@ -429,7 +432,7 @@ describe("password sign-in", () => {
     const change = (to: string) =>
       h.api("PUT", "/api/settings/password", { current: ADMIN, password: to }, { cookie: session });
     const [a, b] = await Promise.all([change("first-new-password"), change("second-new-password")]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect([a.status, b.status].sort((x, y) => x - y)).toEqual([200, 409]);
     const winner = a.status === 200 ? "first-new-password" : "second-new-password";
     const loser = a.status === 200 ? "second-new-password" : "first-new-password";
     const login = async (password: string) =>
@@ -464,20 +467,19 @@ describe("password sign-in", () => {
   });
 
   it("accepts the 0.1 variable name and rejects short passwords", async () => {
-    const config = (env: Record<string, string>) => loadConfig({ LMSAFE_HOME: h.home, ...env });
     // 0.1 semantics: the old password name only counts with LMSAFE_LOCAL_LOGIN=true.
     const legacy = { LMSAFE_LOCAL_LOGIN: "true", LMSAFE_LOCAL_PASSWORD: "old-name-still-works" };
-    expect(config(legacy).password).toBe("old-name-still-works");
-    expect(config({ LMSAFE_LOCAL_PASSWORD: "old-name-still-works" }).password).toBeNull();
+    expect(configFor(legacy).password).toBe("old-name-still-works");
+    expect(configFor({ LMSAFE_LOCAL_PASSWORD: "old-name-still-works" }).password).toBeNull();
     // A deployment that had switched it off must not get it back, nor fail on a short one.
-    const off = config({ LMSAFE_LOCAL_LOGIN: "false", LMSAFE_LOCAL_PASSWORD: "short" });
+    const off = configFor({ LMSAFE_LOCAL_LOGIN: "false", LMSAFE_LOCAL_PASSWORD: "short" });
     expect(off.password).toBeNull();
     expect(off.deprecatedEnv.join(" ")).toMatch(/ignored/);
-    expect(() => config({ LMSAFE_PASSWORD: "too-short" })).toThrow(/at least 12/);
+    expect(() => configFor({ LMSAFE_PASSWORD: "too-short" })).toThrow(/at least 12/);
     // 0.1 refused LMSAFE_LOCAL_LOGIN=true without a password; so do we (else setup would open).
-    expect(() => config({ LMSAFE_LOCAL_LOGIN: "true" })).toThrow(/needs a password/);
+    expect(() => configFor({ LMSAFE_LOCAL_LOGIN: "true" })).toThrow(/needs a password/);
     // The example .env leaves OIDC blank; blank values must mean "not configured", not "invalid".
-    const blank = config({
+    const blank = configFor({
       LMSAFE_PUBLIC_URL: "https://models.example.com",
       LMSAFE_OIDC_ISSUER: "",
       LMSAFE_OIDC_CLIENT_ID: "",
@@ -727,7 +729,8 @@ describe("datasets", () => {
     expect((await readFile(join(root, "acme", "corpus", "config.json"))).equals(config)).toBe(true);
     expect(hub.authLeakedToCdn).toBe(false);
 
-    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    const archives = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+      .archives;
     expect(archives.find((a) => a.repoId === DATASET)).toMatchObject({
       complete: true,
       fullSnapshot: true,
@@ -742,7 +745,7 @@ describe("datasets", () => {
     expect(check.body).toMatchObject({ localSha: SHA1, remoteSha: SHA2, updateAvailable: true });
 
     // A store re-scan finds the dataset one level deeper.
-    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    const stores = (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores;
     const imported = await h.api<{ imported: number }>(
       "POST",
       `/api/stores/${stores[0]!.id}/import`,
@@ -756,7 +759,8 @@ describe("archiving", () => {
 
   it("downloads, verifies and reports a full snapshot", async () => {
     await archiveAndWait();
-    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    const archives = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+      .archives;
     expect(archives).toHaveLength(1);
     expect(archives[0]).toMatchObject({
       repoId: REPO,
@@ -1028,7 +1032,7 @@ describe("updates, integrity and file management", () => {
     expect((await readFile(join(modelDir(), "new.bin"))).equals(added)).toBe(true);
     await expect(stat(join(modelDir(), "sub/extra.bin"))).rejects.toThrow();
     expect(hub.cdnBytesSent - sentBefore).toBeLessThan(weights.length); // weights not refetched
-    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    const a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives[0]!;
     expect(a).toMatchObject({ sha: SHA2, updateAvailable: false, complete: true, badFiles: [] });
   });
 
@@ -1059,7 +1063,7 @@ describe("updates, integrity and file management", () => {
     expect(r.status).toBe(507);
     expect(r.body.code).toBe("insufficient_space");
     expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
-    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    const a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives[0]!;
     expect(a).toMatchObject({ sha: SHA1, complete: true, nFiles: 4, pendingUpdate: null });
   });
 
@@ -1169,7 +1173,9 @@ describe("updates, integrity and file management", () => {
     publishUpdate();
     let moves = 0;
     commitHooks.beforeMove = () => {
-      if (++moves === 2) throw new Error("simulated crash");
+      if (++moves === 2) {
+        throw new Error("simulated crash");
+      }
     };
     try {
       const job = await startUpdate();
@@ -1262,7 +1268,7 @@ describe("updates, integrity and file management", () => {
         jobs.filter((j) => j.type === "verify").length >= 2 &&
         jobs.every((j) => !["queued", "running"].includes(j.status)),
     );
-    let a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    let a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives[0]!;
     expect(a.badFiles).toEqual(["model.safetensors"]);
 
     const r = await h.api<{ job: Job }>("POST", "/api/archives/repair", { repoId: REPO });
@@ -1272,7 +1278,7 @@ describe("updates, integrity and file management", () => {
         jobs.filter((j) => j.type === "verify").length >= 3 &&
         jobs.every((j) => !["queued", "running"].includes(j.status)),
     );
-    a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives[0]!;
     expect(a.badFiles).toEqual([]);
     expect((await readFile(target)).equals(weights)).toBe(true);
   });
@@ -1308,7 +1314,8 @@ describe("updates, integrity and file management", () => {
       const moved = join(otherPath, "org", "model", "model.safetensors");
       expect((await readFile(moved)).equals(weights)).toBe(true);
       await expect(stat(modelDir())).rejects.toThrow();
-      const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+      const a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+        .archives[0]!;
       expect(a.storeName).toBe("second");
 
       expect((await h.api("DELETE", `/api/stores/${created.body.store.id}`)).status).toBe(409); // not empty
@@ -1334,15 +1341,15 @@ describe("persistence", () => {
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl, LMSAFE_HOME: home });
     await h.login();
     expect(
-      (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives,
+      (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives,
     ).toHaveLength(0);
-    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    const stores = (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores;
     const imported = await h.api<{ imported: number }>(
       "POST",
       `/api/stores/${stores[0]!.id}/import`,
     );
     expect(imported.body.imported).toBe(1);
-    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    const a = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body.archives[0]!;
     expect(a).toMatchObject({ repoId: REPO, complete: true, nFiles: 4 });
     await h.close();
     await rm(home, { recursive: true, force: true });
@@ -1369,7 +1376,7 @@ describe("persistence", () => {
     hub.faults = {};
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token, LMSAFE_HOME: home });
     await h.login();
-    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    const stores = (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores;
     await h.api("POST", `/api/stores/${stores[0]!.id}/import`);
     await expectOldCommit();
     expect((await archiveRecord()).pendingUpdate).toMatchObject({ sha: SHA2, state: "staging" });
@@ -1439,19 +1446,19 @@ describe("persistence", () => {
   });
 });
 
+async function defaultStore(): Promise<Store> {
+  return (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores[0]!;
+}
+
+async function seedFiles(baseDir: string, files: Record<string, Buffer | string>) {
+  for (const [rel, data] of Object.entries(files)) {
+    const full = join(baseDir, ...rel.split("/"));
+    await mkdir(join(full, ".."), { recursive: true });
+    await writeFile(full, data);
+  }
+}
+
 describe("discover and adopt untracked folders", () => {
-  async function defaultStore(): Promise<Store> {
-    return (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores[0]!;
-  }
-
-  async function seedFiles(baseDir: string, files: Record<string, Buffer | string>) {
-    for (const [rel, data] of Object.entries(files)) {
-      const full = join(baseDir, ...rel.split("/"));
-      await mkdir(join(full, ".."), { recursive: true });
-      await writeFile(full, data);
-    }
-  }
-
   it("discovers untracked models and datasets on rescan and filters out noise and tracked repos", async () => {
     await h.login();
     const store = await defaultStore();
@@ -1517,7 +1524,8 @@ describe("discover and adopt untracked folders", () => {
     const noToken = await createHarness({ HF_ENDPOINT: hub.hubUrl });
     try {
       await noToken.login();
-      const store = (await noToken.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores[0]!;
+      const store = (await noToken.api<{ stores: Array<Store> }>("GET", "/api/stores")).body
+        .stores[0]!;
       await seedFiles(join(store.path, "org", "model"), { "config.json": config });
 
       // Rescan stays local: 200 even with no HF token configured.
@@ -1604,7 +1612,8 @@ describe("discover and adopt untracked folders", () => {
     const modelMeta = JSON.parse(await readFile(join(modelDir(), ".lmsafe.json"), "utf8"));
     expect(modelMeta).toMatchObject({ repoId: REPO, sha: SHA1, fullSnapshot: true });
 
-    const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+    const archives = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+      .archives;
     expect(archives.find((a) => a.repoId === REPO)).toMatchObject({
       complete: true,
       fullSnapshot: true,
@@ -1655,7 +1664,8 @@ describe("discover and adopt untracked folders", () => {
       ]);
 
       await h.waitFor(settled(dotRepo, "verify"));
-      const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+      const archives = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+        .archives;
       expect(archives.find((a) => a.repoId === dotRepo)).toMatchObject({
         complete: true,
         fullSnapshot: true,
@@ -1933,8 +1943,8 @@ describe("discover and adopt untracked folders", () => {
     h.ctx.db.prepare("delete from archives where repo_id = ?").run(REPO);
     await seedFiles(join(secondPath, "acme", "untracked"), { "config.json": config });
 
-    const invalidated: string[][] = [];
-    const onInvalidate = (keys: string[]) => invalidated.push(keys);
+    const invalidated: Array<Array<string>> = [];
+    const onInvalidate = (keys: Array<string>) => invalidated.push(keys);
     h.ctx.events.on("invalidate", onInvalidate);
 
     let receivedSignal: AbortSignal | undefined;
@@ -1958,7 +1968,8 @@ describe("discover and adopt untracked folders", () => {
         invalidated.some((keys) => keys.includes("archives") && keys.includes("stores")),
       );
 
-      const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+      const archives = (await h.api<{ archives: Array<Archive> }>("GET", "/api/archives")).body
+        .archives;
       expect(archives.map((a) => a.repoId)).toContain(REPO);
     } finally {
       importHooks.scanUntracked = null;
@@ -1987,7 +1998,7 @@ describe("discover and adopt untracked folders", () => {
     hub.setRepo(slowRepo, { sha: SHA1, files: { "config.json": config } });
     await seedFiles(join(store.path, "acme", "slow-adopt"), { "config.json": config });
 
-    const scannedDirs: string[] = [];
+    const scannedDirs: Array<string> = [];
     let abortSignal: AbortSignal | undefined;
     importHooks.adoptTimeoutMs = 20;
     importHooks.scanAdopt = (dir, signal) => {

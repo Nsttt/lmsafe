@@ -63,7 +63,7 @@ export interface RunnerDeps {
   limiter?: RateLimiter;
   manager: () => JobManager;
   /** Queue a re-download of `paths` (used by verify's auto-repair). */
-  repair: (repoId: string, paths: string[], opts: { auto: boolean }) => Promise<unknown>;
+  repair: (repoId: string, paths: Array<string>, opts: { auto: boolean }) => Promise<Job>;
 }
 
 const VerifyState = z.object({
@@ -73,13 +73,59 @@ const VerifyState = z.object({
 });
 
 class StagedFileMismatch extends Error {
-  constructor(paths: string[]) {
+  constructor(paths: Array<string>) {
     const list = paths.slice(0, 3).join(", ") + (paths.length > 3 ? ", …" : "");
     super(
       `${paths.length} downloaded file(s) don't match the Hub's hash (${list}); the archive ` +
         "stays at its current commit. Retry to download them again.",
     );
     this.name = "StagedFileMismatch";
+  }
+}
+
+/** Copy a directory file by file; already-copied files are skipped on resume. */
+async function copyTree(src: string, dst: string, job: Job, signal: AbortSignal) {
+  const files = await walkFiles(src);
+  job.totalBytes = files.reduce((n, f) => n + f.size, 0);
+  job.doneBytes = 0;
+  for (const f of files) {
+    signal.throwIfAborted();
+    const out = join(dst, ...f.rel.split("/"));
+    // LMSafe's own files (staged updates with recorded digests, journals) are
+    // always copied: a same-size leftover from an earlier move isn't proof.
+    const internal = f.rel.split("/")[0] === ".lmsafe";
+    try {
+      if (!internal && (await stat(out)).size === f.size) {
+        job.doneBytes += f.size;
+        continue;
+      }
+    } catch {
+      // not copied yet
+    }
+    await mkdir(dirname(out), { recursive: true });
+    const tmp = `${out}.lmsafe-copy`;
+    job.activeFiles.set(f.rel, { done: 0, total: f.size });
+    const counter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        job.doneBytes += chunk.length;
+        const a = job.activeFiles.get(f.rel);
+        if (a) {
+          a.done += chunk.length;
+        }
+        cb(null, chunk);
+      },
+    });
+    await pipeline(
+      createReadStream(join(src, ...f.rel.split("/"))),
+      counter,
+      // flush: fsync before close, so the copy is on the destination's disk
+      // before the source is deleted (a move must never lose the only copy).
+      createWriteStream(tmp, { flush: true }),
+      { signal },
+    );
+    await rename(tmp, out);
+    await syncDir(dirname(out));
+    job.activeFiles.delete(f.rel);
   }
 }
 
@@ -103,7 +149,9 @@ export function createRunners(deps: RunnerDeps): Runners {
     if (job.reason === "update") {
       await finishInterruptedCommit(db, store.id, dir);
       const plan = await readPlan(dir);
-      if (plan) return applyUpdate(job, signal, store.id, dir, plan);
+      if (plan) {
+        return applyUpdate(job, signal, store.id, dir, plan);
+      }
       // No plan: it was committed or discarded; just top up the live archive.
     }
     let meta = await readMeta(dir);
@@ -119,15 +167,18 @@ export function createRunners(deps: RunnerDeps): Runners {
     const todo: ArchiveMeta["files"] = [];
     let done = 0;
     for (const f of m.files) {
-      if (await isFileDone(dir, m, f)) done += f.size;
-      else todo.push(f);
+      if (await isFileDone(dir, m, f)) {
+        done += f.size;
+      } else {
+        todo.push(f);
+      }
     }
     job.doneBytes = done;
     await syncArchiveRow(db, store.id, dir, m);
     events.invalidate("archives");
 
     const sizes = new Map(todo.map((f) => [f.path, f.size]));
-    const transfers: TransferFile[] = todo.map((f) => ({
+    const transfers: Array<TransferFile> = todo.map((f) => ({
       rel: f.path,
       size: f.size,
       identity: f.rhash ?? `${m.sha}:${f.path}:${f.size}`,
@@ -191,7 +242,9 @@ export function createRunners(deps: RunnerDeps): Runners {
     // A file downloaded again must be hashed again.
     if (todo.some((f) => plan.verified[f.path])) {
       const verified = { ...plan.verified };
-      for (const f of todo) delete verified[f.path];
+      for (const f of todo) {
+        delete verified[f.path];
+      }
       plan = { ...plan, verified };
       const next = plan;
       await withPlanLock(dir, () => writePlan(dir, next));
@@ -200,7 +253,9 @@ export function createRunners(deps: RunnerDeps): Runners {
     job.totalBytes = totalSize(plan.meta);
     job.doneBytes = job.totalBytes - todo.reduce((n, f) => n + f.size, 0);
     const live = await readMeta(dir);
-    if (live) await syncArchiveRow(db, storeId, dir, live);
+    if (live) {
+      await syncArchiveRow(db, storeId, dir, live);
+    }
     events.invalidate("archives");
 
     const sizes = new Map(todo.map((f) => [f.path, f.size]));
@@ -235,14 +290,18 @@ export function createRunners(deps: RunnerDeps): Runners {
         },
       );
     } finally {
-      if (live) await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      if (live) {
+        await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      }
       events.invalidate("archives", "stores");
     }
 
     // Nothing goes live unless it matches the hash the Hub published.
-    const bad: string[] = [];
+    const bad: Array<string> = [];
     for (const f of files) {
-      if (!f.rhash || plan.verified[f.path] === f.rhash) continue;
+      if (!f.rhash || plan.verified[f.path] === f.rhash) {
+        continue;
+      }
       signal.throwIfAborted();
       const abs = stagedPath(dir, f.path);
       job.activeFiles.set(f.path, { done: 0, total: f.size });
@@ -250,7 +309,9 @@ export function createRunners(deps: RunnerDeps): Runners {
         signal,
         onBytes: (n) => {
           const a = job.activeFiles.get(f.path);
-          if (a) a.done += n;
+          if (a) {
+            a.done += n;
+          }
         },
       });
       job.activeFiles.delete(f.path);
@@ -265,7 +326,9 @@ export function createRunners(deps: RunnerDeps): Runners {
       }
     }
     if (bad.length) {
-      if (live) await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      if (live) {
+        await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      }
       throw new StagedFileMismatch(bad);
     }
 
@@ -276,11 +339,13 @@ export function createRunners(deps: RunnerDeps): Runners {
     const committed = plan;
     try {
       await withPlanLock(dir, () => commitUpdate(db, storeId, dir, committed));
-    } catch (err) {
+    } catch (error) {
       // The plan says "committing" now; show that, and let a retry or restart finish it.
       const meta = await readMeta(dir);
-      if (meta) await syncArchiveRow(db, storeId, dir, meta).catch(() => {});
-      throw err;
+      if (meta) {
+        await syncArchiveRow(db, storeId, dir, meta).catch(() => {});
+      }
+      throw error;
     } finally {
       events.invalidate("archives", "stores");
     }
@@ -289,7 +354,9 @@ export function createRunners(deps: RunnerDeps): Runners {
   // --------------------------------------------------------------------- move
   async function move(job: Job, signal: AbortSignal): Promise<void> {
     const rec = findArchive(db, job.repoId);
-    if (!rec) throw new Error("archive no longer exists");
+    if (!rec) {
+      throw new Error("archive no longer exists");
+    }
     const dest = stores.require(job.storeId ?? "");
     const srcStore = stores.get(rec.storeId);
     const src = rec.path;
@@ -302,84 +369,54 @@ export function createRunners(deps: RunnerDeps): Runners {
         try {
           await rename(src, target); // same filesystem: instant
           renamed = true;
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EXDEV") {
+            throw error;
+          }
         }
       }
       if (!renamed) {
         await copyTree(src, target, job, signal);
         await rm(src, { recursive: true, force: true });
       }
-      if (srcStore) await pruneEmptyDirs(src, srcStore.path);
+      if (srcStore) {
+        await pruneEmptyDirs(src, srcStore.path);
+      }
     }
 
     const meta = await readMeta(target);
-    if (meta) await syncArchiveRow(db, dest.id, target, meta);
+    if (meta) {
+      await syncArchiveRow(db, dest.id, target, meta);
+    }
     // A paused download of this model now resumes into the new store.
     const manager = deps.manager();
     for (const dl of manager.activeFor(job.repoId, "download")) {
-      if (dl.status === "paused") manager.update(dl, { storeId: dest.id });
+      if (dl.status === "paused") {
+        manager.update(dl, { storeId: dest.id });
+      }
     }
     events.invalidate("archives", "stores");
-  }
-
-  /** Copy a directory file by file; already-copied files are skipped on resume. */
-  async function copyTree(src: string, dst: string, job: Job, signal: AbortSignal) {
-    const files = await walkFiles(src);
-    job.totalBytes = files.reduce((n, f) => n + f.size, 0);
-    job.doneBytes = 0;
-    for (const f of files) {
-      signal.throwIfAborted();
-      const out = join(dst, ...f.rel.split("/"));
-      // LMSafe's own files (staged updates with recorded digests, journals) are
-      // always copied: a same-size leftover from an earlier move isn't proof.
-      const internal = f.rel.split("/")[0] === ".lmsafe";
-      try {
-        if (!internal && (await stat(out)).size === f.size) {
-          job.doneBytes += f.size;
-          continue;
-        }
-      } catch {
-        // not copied yet
-      }
-      await mkdir(dirname(out), { recursive: true });
-      const tmp = `${out}.lmsafe-copy`;
-      job.activeFiles.set(f.rel, { done: 0, total: f.size });
-      const counter = new Transform({
-        transform(chunk: Buffer, _enc, cb) {
-          job.doneBytes += chunk.length;
-          const a = job.activeFiles.get(f.rel);
-          if (a) a.done += chunk.length;
-          cb(null, chunk);
-        },
-      });
-      await pipeline(
-        createReadStream(join(src, ...f.rel.split("/"))),
-        counter,
-        // flush: fsync before close, so the copy is on the destination's disk
-        // before the source is deleted (a move must never lose the only copy).
-        createWriteStream(tmp, { flush: true }),
-        { signal },
-      );
-      await rename(tmp, out);
-      await syncDir(dirname(out));
-      job.activeFiles.delete(f.rel);
-    }
   }
 
   // ------------------------------------------------------------------- verify
   async function verify(job: Job, signal: AbortSignal): Promise<void> {
     const rec = findArchive(db, job.repoId);
-    if (!rec) throw new Error("archive no longer exists");
+    if (!rec) {
+      throw new Error("archive no longer exists");
+    }
     const dir = rec.path;
     const meta = await readMeta(dir);
-    if (!meta) throw new Error("missing .lmsafe.json metadata; re-import the store");
+    if (!meta) {
+      throw new Error("missing .lmsafe.json metadata; re-import the store");
+    }
 
     const statePath = verifyStatePath(dir);
     let state: z.infer<typeof VerifyState> = { sha: meta.sha, ok: [], bad: [] };
     try {
       const saved = VerifyState.parse(JSON.parse(await readFile(statePath, "utf8")));
-      if (saved.sha === meta.sha) state = saved;
+      if (saved.sha === meta.sha) {
+        state = saved;
+      }
     } catch {
       // fresh run
     }
@@ -391,7 +428,11 @@ export function createRunners(deps: RunnerDeps): Runners {
       });
 
     const present: ArchiveMeta["files"] = [];
-    for (const f of meta.files) if (await isFilePresent(dir, f.path, f.size)) present.push(f);
+    for (const f of meta.files) {
+      if (await isFilePresent(dir, f.path, f.size)) {
+        present.push(f);
+      }
+    }
     job.totalBytes = present.reduce((n, f) => n + f.size, 0);
     job.doneBytes = present
       .filter((f) => ok.has(f.path) || bad.has(f.path))
@@ -399,7 +440,9 @@ export function createRunners(deps: RunnerDeps): Runners {
 
     try {
       for (const f of present) {
-        if (ok.has(f.path) || bad.has(f.path)) continue;
+        if (ok.has(f.path) || bad.has(f.path)) {
+          continue;
+        }
         signal.throwIfAborted();
         const abs = filePath(dir, f.path);
         const st = await stat(abs);
@@ -421,7 +464,9 @@ export function createRunners(deps: RunnerDeps): Runners {
             onBytes: (n) => {
               job.doneBytes += n;
               const a = job.activeFiles.get(f.path);
-              if (a) a.done += n;
+              if (a) {
+                a.done += n;
+              }
             },
           });
           job.activeFiles.delete(f.path);
@@ -434,13 +479,16 @@ export function createRunners(deps: RunnerDeps): Runners {
             hash: digest,
           });
         }
-        if (f.rhash == null || digest === f.rhash) ok.add(f.path);
-        else bad.add(f.path);
+        if (f.rhash == null || digest === f.rhash) {
+          ok.add(f.path);
+        } else {
+          bad.add(f.path);
+        }
         await save();
       }
-    } catch (err) {
+    } catch (error) {
       await save().catch(() => {});
-      throw err;
+      throw error;
     }
 
     await rm(statePath, { force: true });
@@ -454,7 +502,9 @@ export function createRunners(deps: RunnerDeps): Runners {
     });
     events.invalidate("archives");
 
-    if (badList.length === 0) return;
+    if (badList.length === 0) {
+      return;
+    }
     const summary = badList.slice(0, 3).join(", ") + (badList.length > 3 ? ", …" : "");
     if (job.autoRepair) {
       const fresh = badList.filter((p) => !attempted.includes(p));

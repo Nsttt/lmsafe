@@ -7,7 +7,9 @@ const labels = new Map([
 for (const code of document.querySelectorAll<HTMLElement>("pre > code")) {
   const label = labels.get(code.className);
   const pre = code.parentElement;
-  if (!label || !pre) continue;
+  if (!label || !pre) {
+    continue;
+  }
   const source = code.textContent.trimEnd();
 
   // Wrap paths between segments and distinguish continuation lines on phones.
@@ -17,14 +19,18 @@ for (const code of document.querySelectorAll<HTMLElement>("pre > code")) {
       const line = document.createElement("span");
       line.className = "ln";
       for (const part of command.split(/(?<=:\/\/)|(?<=[^:/]\/)/)) {
-        if (line.hasChildNodes()) line.append(document.createElement("wbr"));
+        if (line.hasChildNodes()) {
+          line.append(document.createElement("wbr"));
+        }
         line.append(part);
       }
       code.append(line);
     }
   }
 
-  if (!navigator.clipboard) continue;
+  if (!navigator.clipboard) {
+    continue;
+  }
   const header = document.createElement("div");
   header.className = "code-head";
   header.textContent = label;

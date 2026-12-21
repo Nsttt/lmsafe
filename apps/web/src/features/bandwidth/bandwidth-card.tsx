@@ -47,20 +47,22 @@ interface DraftLimit {
 }
 interface DraftWindow {
   key: number;
-  days: number[];
+  days: Array<number>;
   start: string;
   end: string;
   limit: DraftLimit;
 }
 interface Draft {
   defaultLimit: DraftLimit;
-  windows: DraftWindow[];
+  windows: Array<DraftWindow>;
 }
 
 let nextKey = 1;
 
 function toDraftLimit(limit: BandwidthLimit): DraftLimit {
-  if (limit === "unlimited" || limit === "paused") return { mode: limit, amount: "", unit: "MB" };
+  if (limit === "unlimited" || limit === "paused") {
+    return { mode: limit, amount: "", unit: "MB" };
+  }
   // Power-of-two units divide exactly, so an untouched value saves back unchanged.
   const unit: Unit = limit >= UNIT_BYTES.MB ? "MB" : "KB";
   return { mode: "limit", amount: String(limit / UNIT_BYTES[unit]), unit };
@@ -80,13 +82,17 @@ function toDraft(s: BandwidthSchedule): Draft {
 }
 
 function fromDraftLimit(d: DraftLimit): { limit: BandwidthLimit } | { error: string } {
-  if (d.mode !== "limit") return { limit: d.mode };
+  if (d.mode !== "limit") {
+    return { limit: d.mode };
+  }
   const n = Number(d.amount.replace(",", "."));
   if (!d.amount.trim() || !Number.isFinite(n) || n <= 0) {
     return { error: "Enter a speed for each limit." };
   }
   const bytes = Math.round(n * UNIT_BYTES[d.unit]);
-  if (bytes < MIN_BANDWIDTH_LIMIT) return { error: "The slowest limit is 1 KB/s." };
+  if (bytes < MIN_BANDWIDTH_LIMIT) {
+    return { error: "The slowest limit is 1 KB/s." };
+  }
   if (bytes > MAX_BANDWIDTH_LIMIT) {
     return { error: "That limit is too large; choose Unlimited instead." };
   }
@@ -98,13 +104,21 @@ const byNumber = (a: number, b: number) => a - b;
 /** The schedule to save, or the first problem with the draft. */
 function fromDraft(d: Draft): { schedule: BandwidthSchedule } | { error: string } {
   const defaultLimit = fromDraftLimit(d.defaultLimit);
-  if ("error" in defaultLimit) return defaultLimit;
+  if ("error" in defaultLimit) {
+    return defaultLimit;
+  }
   const windows: BandwidthSchedule["windows"] = [];
   for (const w of d.windows) {
-    if (w.days.length === 0) return { error: "Pick at least one day for each window." };
-    if (!w.start || !w.end) return { error: "Set a start and end time for each window." };
+    if (w.days.length === 0) {
+      return { error: "Pick at least one day for each window." };
+    }
+    if (!w.start || !w.end) {
+      return { error: "Set a start and end time for each window." };
+    }
     const limit = fromDraftLimit(w.limit);
-    if ("error" in limit) return limit;
+    if ("error" in limit) {
+      return limit;
+    }
     windows.push({ days: [...w.days].sort(byNumber), start: w.start, end: w.end, ...limit });
   }
   return { schedule: { defaultLimit: defaultLimit.limit, windows } };
@@ -190,7 +204,13 @@ function LimitPicker({
   );
 }
 
-function DayToggles({ days, onChange }: { days: number[]; onChange: (days: number[]) => void }) {
+function DayToggles({
+  days,
+  onChange,
+}: {
+  days: Array<number>;
+  onChange: (days: Array<number>) => void;
+}) {
   return (
     <fieldset className="flex flex-wrap gap-1">
       <legend className="sr-only">Days</legend>
@@ -305,7 +325,9 @@ function ScheduleEditor({ data }: { data: Bandwidth }) {
   // The schedule changed on the server (another tab, an agent): follow it unless mid-edit.
   if (serverKey !== base) {
     setBase(serverKey);
-    if (serialize(draft) === base) setDraft(toDraft(data.schedule));
+    if (serialize(draft) === base) {
+      setDraft(toDraft(data.schedule));
+    }
   }
 
   const result = fromDraft(draft);
@@ -323,12 +345,14 @@ function ScheduleEditor({ data }: { data: Bandwidth }) {
     try {
       const updated = await api.bandwidth.set(schedule);
       queryClient.setQueryData(qk.bandwidth, updated);
-      if (schedule === null) setDraft(toDraft(updated.schedule));
+      if (schedule === null) {
+        setDraft(toDraft(updated.schedule));
+      }
       toast.success(schedule === null ? "Saved schedule removed" : "Bandwidth schedule saved", {
         description: `${describeEffective(updated)}. Running downloads use it now.`,
       });
-    } catch (err) {
-      toast.error("Couldn't save the schedule", { description: errorMessage(err) });
+    } catch (error) {
+      toast.error("Couldn't save the schedule", { description: errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -397,7 +421,9 @@ function ScheduleEditor({ data }: { data: Bandwidth }) {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Times are in the server's time zone, <span className="num">{data.timeZone}</span> (now{" "}
+          Times are in the server’s time zone, <span className="num">
+            {data.timeZone}
+          </span> (now{" "}
           <span className="num">{clock}</span>
           ). An end at or before the start runs past midnight. Where windows overlap, the lowest
           limit applies.

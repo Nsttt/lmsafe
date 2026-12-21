@@ -51,7 +51,7 @@ export class OAuthError extends Error {
 export interface OAuthClient {
   id: string;
   name: string;
-  redirectUris: string[];
+  redirectUris: Array<string>;
   clientUri: string | null;
 }
 
@@ -102,23 +102,35 @@ export function redirectUriProblem(raw: string): string | null {
   } catch {
     return "not an absolute URL";
   }
-  if (url.hash || raw.includes("#")) return "must not contain a fragment";
-  if (url.username || url.password) return "must not contain credentials";
-  if (url.protocol === "https:") return null;
+  if (url.hash || raw.includes("#")) {
+    return "must not contain a fragment";
+  }
+  if (url.username || url.password) {
+    return "must not contain credentials";
+  }
+  if (url.protocol === "https:") {
+    return null;
+  }
   if (url.protocol === "http:") {
     return LOOPBACK.has(url.hostname) ? null : "http is only allowed on localhost";
   }
-  if (BLOCKED_SCHEMES.has(url.protocol)) return `the ${url.protocol} scheme is not allowed`;
+  if (BLOCKED_SCHEMES.has(url.protocol)) {
+    return `the ${url.protocol} scheme is not allowed`;
+  }
   return null;
 }
 
 /** Exact match, except that a loopback redirect may use any port (RFC 8252 §7.3). */
 function redirectMatches(registered: string, requested: string): boolean {
-  if (registered === requested) return true;
+  if (registered === requested) {
+    return true;
+  }
   try {
     const a = new URL(registered);
     const b = new URL(requested);
-    if (a.protocol !== "http:" || !LOOPBACK.has(a.hostname)) return false;
+    if (a.protocol !== "http:" || !LOOPBACK.has(a.hostname)) {
+      return false;
+    }
     a.port = "";
     b.port = "";
     return a.href === b.href;
@@ -130,7 +142,9 @@ function redirectMatches(registered: string, requested: string): boolean {
 /** Where an approval goes, for the consent screen: "localhost:33418", "claude.ai", "cursor://…". */
 function redirectTarget(uri: string): string {
   const url = new URL(uri);
-  if (url.protocol === "https:" || url.protocol === "http:") return url.host;
+  if (url.protocol === "https:" || url.protocol === "http:") {
+    return url.host;
+  }
   return `${url.protocol}//${url.host}`;
 }
 
@@ -139,16 +153,22 @@ function redirectTarget(uri: string): string {
  * trailing slashes. Bounded and linear: the value comes from public requests.
  */
 export function isOurResource(given: string, expected: string): boolean {
-  if (given.length > expected.length + 16) return false;
+  if (given.length > expected.length + 16) {
+    return false;
+  }
   let end = given.length;
-  while (end > 0 && given.charCodeAt(end - 1) === 47 /* "/" */) end--;
+  while (end > 0 && given.charCodeAt(end - 1) === 47 /* "/" */) {
+    end--;
+  }
   return given.slice(0, end) === expected;
 }
 
 const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 
 function pkceMatches(verifier: string, challenge: string): boolean {
-  if (!VERIFIER.test(verifier)) return false;
+  if (!VERIFIER.test(verifier)) {
+    return false;
+  }
   const computed = Buffer.from(createHash("sha256").update(verifier).digest("base64url"));
   const expected = Buffer.from(challenge);
   return computed.length === expected.length && timingSafeEqual(computed, expected);
@@ -168,7 +188,9 @@ class WindowLimiter {
   hit(key: string): void {
     const now = Date.now();
     for (const [k, w] of this.#windows) {
-      if (now - w.since > RATE_WINDOW_MS) this.#windows.delete(k);
+      if (now - w.since > RATE_WINDOW_MS) {
+        this.#windows.delete(k);
+      }
     }
     const window = this.#windows.get(key) ?? { count: 0, since: now };
     if (window.count >= this.#limit) {
@@ -194,6 +216,12 @@ export interface AuthorizeParams {
   resource?: string;
 }
 
+/** A client whose redirect URI checked out, so errors may now go back to it. */
+export interface ResolvedClient {
+  client: OAuthClient;
+  redirectUri: string;
+}
+
 export class OAuthServer {
   readonly #db: Db;
   readonly #pending = new Map<string, PendingRequest>();
@@ -214,12 +242,14 @@ export class OAuthServer {
    * never touched.
    */
   register(
-    meta: { name: string; redirectUris: string[]; clientUri: string | null },
+    meta: { name: string; redirectUris: Array<string>; clientUri: string | null },
     from: string,
   ): OAuthClient {
     for (const uri of meta.redirectUris) {
       const problem = redirectUriProblem(uri);
-      if (problem) throw new OAuthError("invalid_redirect_uri", `${uri}: ${problem}`);
+      if (problem) {
+        throw new OAuthError("invalid_redirect_uri", `${uri}: ${problem}`);
+      }
     }
     this.#registrations.hit(from);
     const { count } = countOauthClients.runSync(this.#db);
@@ -241,9 +271,13 @@ export class OAuthServer {
   }
 
   client(id: string | undefined): OAuthClient | null {
-    if (!id || id.length > 100) return null;
+    if (!id || id.length > 100) {
+      return null;
+    }
     const row = getOauthClient.runSync(this.#db, { id });
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
     const uris: unknown = JSON.parse(row.redirectUris);
     return {
       id: row.id,
@@ -265,9 +299,11 @@ export class OAuthServer {
    * Check the client and redirect URI. Until both are known good, errors must be
    * shown to the user, never sent to the redirect URI (RFC 6749 §4.1.2.1).
    */
-  resolveClient(params: AuthorizeParams): { client: OAuthClient; redirectUri: string } {
+  resolveClient(params: AuthorizeParams): ResolvedClient {
     const client = this.client(params.client_id);
-    if (!client) throw new OAuthError("invalid_client", "This app isn't registered with LMSafe.");
+    if (!client) {
+      throw new OAuthError("invalid_client", "This app isn't registered with LMSafe.");
+    }
     const redirectUri = params.redirect_uri;
     if (!redirectUri || !client.redirectUris.some((r) => redirectMatches(r, redirectUri))) {
       throw new OAuthError("invalid_request", "The app sent an unregistered redirect address.");
@@ -297,15 +333,19 @@ export class OAuthServer {
       throw new OAuthError("invalid_target", `The only resource here is ${resource}`);
     }
     const scopes = params.scope?.split(" ").filter(Boolean) ?? [];
-    const unknown = scopes.filter((s) => !(SCOPES as readonly string[]).includes(s));
-    if (unknown.length) throw new OAuthError("invalid_scope", `Unknown scope: ${unknown[0]}`);
+    const unknown = scopes.filter((s) => !(SCOPES as ReadonlyArray<string>).includes(s));
+    if (unknown.length) {
+      throw new OAuthError("invalid_scope", `Unknown scope: ${unknown[0]}`);
+    }
 
     this.#authorizations.hit(from);
     this.#sweep();
     // A client only ever displaces its own requests, never one another app's
     // user is about to approve.
     const own = [...this.#pending.values()].filter((p) => p.client.id === client.id);
-    if (own.length >= PENDING_PER_CLIENT && own[0]) this.#pending.delete(own[0].id);
+    if (own.length >= PENDING_PER_CLIENT && own[0]) {
+      this.#pending.delete(own[0].id);
+    }
     if (this.#pending.size >= MAX_PENDING) {
       throw new OAuthError(
         "temporarily_unavailable",
@@ -329,7 +369,9 @@ export class OAuthServer {
   /** A pending request, for the consent screen. */
   request(id: string): OAuthRequest | null {
     const p = this.#pending.get(id);
-    if (!p || p.expires <= Date.now()) return null;
+    if (!p || p.expires <= Date.now()) {
+      return null;
+    }
     return {
       id,
       clientName: p.client.name,
@@ -350,7 +392,9 @@ export class OAuthServer {
   ): string | null {
     const p = this.#pending.get(id);
     this.#pending.delete(id);
-    if (!p || p.expires <= Date.now()) return null;
+    if (!p || p.expires <= Date.now()) {
+      return null;
+    }
     const url = new URL(p.redirectUri);
     if (decision.approve) {
       this.#sweep();
@@ -369,7 +413,9 @@ export class OAuthServer {
       url.searchParams.set("error", "access_denied");
       url.searchParams.set("error_description", "The request was denied in LMSafe");
     }
-    if (p.state !== null) url.searchParams.set("state", p.state);
+    if (p.state !== null) {
+      url.searchParams.set("state", p.state);
+    }
     url.searchParams.set("iss", p.issuer); // RFC 9207
     return url.href;
   }
@@ -406,7 +452,15 @@ export class OAuthServer {
 
   #sweep(): void {
     const now = Date.now();
-    for (const [id, p] of this.#pending) if (p.expires <= now) this.#pending.delete(id);
-    for (const [c, v] of this.#codes) if (v.expires <= now) this.#codes.delete(c);
+    for (const [id, p] of this.#pending) {
+      if (p.expires <= now) {
+        this.#pending.delete(id);
+      }
+    }
+    for (const [c, v] of this.#codes) {
+      if (v.expires <= now) {
+        this.#codes.delete(c);
+      }
+    }
   }
 }

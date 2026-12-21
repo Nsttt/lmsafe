@@ -10,6 +10,7 @@ const mobile = await getImage({
   sizes: "calc(100vw - 32px)",
 });
 ---
+
 <Site
   title="LMSafe | Self-hosted archives for Hugging Face models and datasets"
   description="Keep Hugging Face models and datasets on your own disks. LMSafe verifies every file, resumes interrupted downloads and checks for upstream changes."
@@ -19,12 +20,20 @@ const mobile = await getImage({
       <h1>Keep your own copy of Hugging Face models and datasets.</h1>
       <div>
         <p class="lede">
-          Save a whole repository or just the files you need. LMSafe runs on your server,
-          verifies each download and checks for updates.
+          Save a whole repository or just the files you need. LMSafe runs on your server, verifies
+          each download and checks for updates.
         </p>
         <a class="docs-link" href="/docs/">
           Read the docs
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
             <path d="M2 10h15m-6-6 6 6-6 6" />
           </svg>
         </a>
@@ -32,10 +41,20 @@ const mobile = await getImage({
     </div>
 
     <picture class="discover">
-      <source media="(max-width: 639px)" srcset={mobile.srcSet.attribute} sizes="calc(100vw - 32px)"
-        width={phoneTop.width} height={phoneTop.height} />
-      <Image src={discover} widths={[720, 1440, 2160, 2880]} sizes="(min-width: 1304px) 1240px, calc(100vw - 32px)" priority
-        alt="LMSafe’s Discover page showing archived SmolLM2 models and a download in progress" />
+      <source
+        media="(max-width: 639px)"
+        srcset={mobile.srcSet.attribute}
+        sizes="calc(100vw - 32px)"
+        width={phoneTop.width}
+        height={phoneTop.height}
+      />
+      <Image
+        src={discover}
+        widths={[720, 1440, 2160, 2880]}
+        sizes="(min-width: 1304px) 1240px, calc(100vw - 32px)"
+        priority
+        alt="LMSafe’s Discover page showing archived SmolLM2 models and a download in progress"
+      />
     </picture>
   </main>
 </Site>

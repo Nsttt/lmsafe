@@ -1,5 +1,4 @@
 ---
-
 title: Configuration
 description: Set environment variables in the .env file beside compose.yaml, then run docker compose up -d to apply changes.
 section: Reference

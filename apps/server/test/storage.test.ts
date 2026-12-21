@@ -33,12 +33,18 @@ const MOUNTINFO = [
   "40 22 0:45 / /mnt/nas rw,relatime shared:20 - nfs4 nas.lan:/volume1/models rw,vers=4.1,hard,proto=tcp,local_lock=none,addr=192.0.2.5",
   "41 22 0:46 / /mnt/old rw,relatime - nfs nas.lan:/volume2 rw,vers=3,soft,nolock,proto=tcp",
   "42 22 0:47 / /mnt/smb rw,relatime - cifs //nas/share rw,vers=3.1.1,nobrl,uid=1000",
-  "43 22 0:48 / /mnt/My\\040Drive rw,nosuid - fuse.rclone gdrive: rw,user_id=1000",
+  String.raw`43 22 0:48 / /mnt/My\040Drive rw,nosuid - fuse.rclone gdrive: rw,user_id=1000`,
   "44 40 0:49 / /mnt/nas/ro rw - ext4 /dev/sdb1 ro",
 ].join("\n");
 
+const fsError = (code: string, syscall = "open") =>
+  Object.assign(new Error(`${code}: boom`), { code, syscall, path: "/models/a.bin" });
+
+const signInMarker = (db: DatabaseSync) =>
+  db.prepare("select value from settings where key = 'sign_in_configured'").get();
+
 const local = describeMount({ mountPoint: "/", fsType: "ext4", source: "/dev/sda1", options: [] });
-const nfs = (options: string[] = ["hard"]): FsInfo =>
+const nfs = (options: Array<string> = ["hard"]): FsInfo =>
   describeMount({ mountPoint: "/mnt/nas", fsType: "nfs4", source: "nas:/v", options });
 
 describe("mount detection", () => {
@@ -160,13 +166,11 @@ describe("store filesystems", () => {
   });
 
   it("explains filesystem errors in operator terms", () => {
-    const err = (code: string, syscall = "open") =>
-      Object.assign(new Error(`${code}: boom`), { code, syscall, path: "/models/a.bin" });
-    expect(describeError(err("EACCES"))).toMatch(/runs as uid \d+, gid \d+/);
-    expect(describeError(err("EFBIG"))).toMatch(/FAT32/);
-    expect(describeError(err("EINVAL"))).toMatch(/SMB and exFAT/);
-    expect(describeError(err("ESTALE"))).toMatch(/Stale NFS file handle/);
-    expect(describeError(err("EINVAL", "read"))).toBe("EINVAL: boom");
+    expect(describeError(fsError("EACCES"))).toMatch(/runs as uid \d+, gid \d+/);
+    expect(describeError(fsError("EFBIG"))).toMatch(/FAT32/);
+    expect(describeError(fsError("EINVAL"))).toMatch(/SMB and exFAT/);
+    expect(describeError(fsError("ESTALE"))).toMatch(/Stale NFS file handle/);
+    expect(describeError(fsError("EINVAL", "read"))).toBe("EINVAL: boom");
     // Not a filesystem error: left alone.
     expect(describeError(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))).toBe(
       "socket hang up",
@@ -180,7 +184,7 @@ describe("store filesystems", () => {
 
   it("never stacks probes on a share that stopped answering", async () => {
     let started = 0;
-    let release: (v: string) => void = () => {};
+    let release: ((v: string) => void) | undefined;
     const hang = () => {
       started++;
       return new Promise<string>((r) => {
@@ -191,7 +195,7 @@ describe("store filesystems", () => {
     expect(await withTimeout(shared("space:/mnt/nas", hang), 10)).toBe(TIMED_OUT);
     expect(await withTimeout(shared("space:/mnt/nas", hang), 10)).toBe(TIMED_OUT);
     expect(started).toBe(1);
-    release("back");
+    release?.("back");
     expect(await shared("space:/mnt/nas", hang)).toBe("back");
     // Once it settles, the next listing probes afresh.
     const next = shared("space:/mnt/nas", async () => "fresh");
@@ -293,7 +297,7 @@ describe("store filesystems", () => {
         journal: shared ? "delete" : "wal",
         exclusive: shared,
       });
-      const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+      const stores = (await h.api<{ stores: Array<Store> }>("GET", "/api/stores")).body.stores;
       expect(stores[0]).toMatchObject({ reachable: true, writable: true });
       expect(stores[0]?.filesystem.kind).toBeTypeOf("string");
     } finally {
@@ -309,10 +313,10 @@ describe("migrations", () => {
     const mark = files.find((f) => f.includes("mark_upgraded_installs"));
     expect(mark).toBeDefined();
     const run = async (db: DatabaseSync, upTo: (f: string) => boolean) => {
-      for (const f of files.filter(upTo)) db.exec(await readFile(join(dir, f), "utf8"));
+      for (const f of files.filter(upTo)) {
+        db.exec(await readFile(join(dir, f), "utf8"));
+      }
     };
-    const marker = (db: DatabaseSync) =>
-      db.prepare("select value from settings where key = 'sign_in_configured'").get();
 
     // An install from 0.1: migrated up to before the marker, with its default store.
     const upgraded = new DatabaseSync(":memory:");
@@ -321,11 +325,11 @@ describe("migrations", () => {
       .prepare("insert into stores (id, name, path, is_default, created_at) values (?, ?, ?, 1, ?)")
       .run("s1", "default", "/data/archives", new Date().toISOString());
     await run(upgraded, (f) => f >= mark!);
-    expect(marker(upgraded)).toEqual({ value: "upgraded" });
+    expect(signInMarker(upgraded)).toEqual({ value: "upgraded" });
 
     // A brand-new database: every migration runs before any store exists.
     const fresh = new DatabaseSync(":memory:");
     await run(fresh, () => true);
-    expect(marker(fresh)).toBeUndefined();
+    expect(signInMarker(fresh)).toBeUndefined();
   });
 });
