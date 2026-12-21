@@ -309,6 +309,9 @@ describe("test notification", () => {
     expect(hf.status).toBe(400);
     expect(hf.body.error).toMatch(/Hugging Face token/);
     expect((await put({ url: `${receiver.url}/?t=${hub.token}` })).status).toBe(400);
+    // Split by a tab, which the URL parser drops before sending.
+    const split = `${hub.token.slice(0, 5)}\t${hub.token.slice(5)}`;
+    expect((await put({ url: `${receiver.url}/?t=${split}` })).status).toBe(400);
     // Percent-encoded, as a receiver would decode it.
     const encoded = [...hub.token].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
     expect((await put({ url: `${receiver.url}/?t=${encoded}` })).status).toBe(400);
@@ -650,9 +653,22 @@ describe("redaction", () => {
       }),
       new Error("x"),
     );
+    // A token that starts its own line: JSON's "\n" escape must not shield it.
+    h.ctx.notifier.jobFailed(
+      Object.assign(Object.create(null), {
+        id: "y",
+        type: "move",
+        reason: null,
+        repoId: REPO,
+        error: "first line\nlmsafe_abcdefghijklmnop0123",
+      }),
+      new Error("y"),
+    );
     await h.ctx.notifier.idle();
     const payloads = receiver.payloads();
-    expect(payloads).toHaveLength(2);
+    expect(payloads).toHaveLength(3);
+    expect(receiver.requests[2]!.body).not.toContain("lmsafe_abcdefghijklmnop0123");
+    expect(payloads[2]!.message).toBe("first line\n[redacted]");
     expect(payloads[0]!.data.error).toMatch(/lmsafe\.json/);
     expect(payloads[1]!.message).toBe(
       "request failed: Authorization: Bearer [redacted] and [redacted]",

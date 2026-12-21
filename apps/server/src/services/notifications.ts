@@ -152,7 +152,10 @@ export class NotificationService {
 
   update(req: NotificationSettingsRequest): NotificationSettings {
     const prev = this.#config();
-    const url = req.url === undefined ? prev.url : req.url;
+    // Stored as the URL parser sees it (tabs and line breaks dropped), so the credential
+    // check below looks at exactly what would be sent.
+    const raw = req.url === undefined ? prev.url : req.url;
+    const url = raw ? normalizeUrl(raw) : null;
     if (url && hasUserinfo(url)) {
       throw new AppError(400, "Put credentials in an Authorization header, not in the URL");
     }
@@ -382,11 +385,12 @@ export class NotificationService {
   async #send(cfg: StoredConfig, payload: NotificationPayload): Promise<number> {
     if (!cfg.url) throw new DeliveryError("no URL configured", false);
     // Checked again at send time: the Hub token may have changed since the settings were saved.
-    const outgoing = [cfg.url, ...cfg.headers.flatMap((h) => [h.name, h.value])];
+    const target = normalizeUrl(cfg.url);
+    const outgoing = [cfg.url, target, ...cfg.headers.flatMap((h) => [h.name, h.value])];
     if (outgoing.some((v) => this.#hasCredential(v))) {
       throw new DeliveryError("the URL or a header contains an LMSafe or Hub credential", false);
     }
-    const { url, body } = buildRequest(cfg.transport, cfg.url, payload);
+    const { url, body } = buildRequest(cfg.transport, target, payload);
     const headers = new Headers();
     for (const h of cfg.headers) headers.set(h.name, h.value);
     headers.set("content-type", "application/json");
@@ -441,7 +445,9 @@ export class NotificationService {
       timestamp: nowIso(),
       ...content,
     };
-    return JSON.parse(this.#redact(JSON.stringify(payload))) as NotificationPayload;
+    // Redact each string before serializing: JSON escapes (\n, \") would otherwise sit
+    // right against a token and hide it from the patterns.
+    return this.#redactDeep(payload) as NotificationPayload;
   }
 
   /** Whether `value` carries a credential: as written, percent-decoded or inside Basic auth. */
@@ -458,6 +464,17 @@ export class NotificationService {
     return [value, decoded, unwrapped].some((v) => this.#redact(v) !== v);
   }
 
+  #redactDeep(value: unknown): unknown {
+    if (typeof value === "string") return this.#redact(value);
+    if (Array.isArray(value)) return value.map((v) => this.#redactDeep(v));
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [this.#redact(k), this.#redactDeep(v)]),
+      );
+    }
+    return value;
+  }
+
   /** Strip anything that looks like a credential from outgoing text. */
   #redact(text: string): string {
     let out = text;
@@ -465,8 +482,8 @@ export class NotificationService {
       if (secret && secret.length >= 8) out = out.split(secret).join("[redacted]");
     }
     return out
-      .replace(/\bhf_[A-Za-z0-9]{10,}/g, "[redacted]")
-      .replace(/\blmsafe_[A-Za-z0-9_-]{10,}/g, "[redacted]");
+      .replace(/hf_[A-Za-z0-9]{10,}/g, "[redacted]")
+      .replace(/lmsafe_[A-Za-z0-9_-]{10,}/g, "[redacted]");
   }
 
   #link(path: string): string | null {
@@ -482,6 +499,15 @@ export class NotificationService {
   async close(): Promise<void> {
     this.#closing.abort();
     await this.idle();
+  }
+}
+
+/** The URL as fetch will send it; unparsable input is left for validation to reject. */
+function normalizeUrl(raw: string): string {
+  try {
+    return new URL(raw).href;
+  } catch {
+    return raw;
   }
 }
 
