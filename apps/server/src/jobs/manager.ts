@@ -50,6 +50,8 @@ export interface ManagerOptions {
    * drop an update's staged files). Errors are logged, never fatal.
    */
   onCancelled?: (job: Job) => void | Promise<void>;
+  /** Called after a job ends in `error`, with what it threw. Must not throw or block. */
+  onFailed?: (job: Job, err: unknown) => void;
 }
 
 type Lane = "transfer" | "verify";
@@ -385,6 +387,7 @@ export class JobManager {
     const runner = this.#o.runners[job.type];
     job.running = (async () => {
       let ok = false;
+      let failure: unknown = null;
       try {
         await runner(job, controller.signal);
         ok = !controller.signal.aborted;
@@ -396,6 +399,7 @@ export class JobManager {
           if (job.status === "cancelled") job.finishedAt = nowIso();
         } else {
           job.status = "error";
+          failure = err;
           job.error = describeError(err);
           job.finishedAt = nowIso();
           this.#o.log.warn({ job: job.id, repo: job.repoId, err: job.error }, "job failed");
@@ -413,6 +417,13 @@ export class JobManager {
       job.activeFiles.clear();
       if (job.status === "cancelled") await this.#runCancelled(job);
       this.#persist(job);
+      if (job.status === "error" && this.#o.onFailed) {
+        try {
+          this.#o.onFailed(job, failure);
+        } catch (err) {
+          this.#o.log.error({ err, job: job.id }, "job failure hook failed");
+        }
+      }
       if (ok && this.#o.onDone && !this.#shuttingDown) {
         try {
           await this.#o.onDone(job);

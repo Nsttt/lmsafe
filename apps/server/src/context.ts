@@ -23,6 +23,7 @@ import { HubClient } from "./hub/client.ts";
 import { JobManager } from "./jobs/manager.ts";
 import { createRunners } from "./jobs/runners.ts";
 import { ArchiveService } from "./services/archives.ts";
+import { NotificationService } from "./services/notifications.ts";
 import { SettingsService } from "./services/settings.ts";
 import { StoreService } from "./services/stores.ts";
 import { VERSION } from "./version.ts";
@@ -39,6 +40,8 @@ export interface AppContext {
   stores: StoreService;
   archives: ArchiveService;
   manager: JobManager;
+  /** Outgoing notifications (webhook, ntfy, Apprise). Fire-and-forget. */
+  notifier: NotificationService;
   sessions: SessionStore;
   /** Access to the MCP endpoint: Settings tokens and OAuth grants. */
   tokens: ApiTokenService;
@@ -99,6 +102,13 @@ export async function createContext(
   });
   const stores = new StoreService(db);
   await stores.ensureDefault(config.archiveDir);
+  const notifier = new NotificationService({
+    settings,
+    log,
+    publicUrl: config.publicUrl,
+    secrets: () => [settings.hfToken(), config.hf.envToken],
+    storeName: (id) => stores.get(id)?.name ?? null,
+  });
 
   // The manager, runners and archive service reference each other; resolve lazily.
   let manager: JobManager | null = null;
@@ -124,8 +134,12 @@ export async function createContext(
     maxActive: config.engine.maxActive,
     maxVerify: config.engine.maxVerify,
     runners,
-    onDone: (job) => archives.onJobDone(job),
+    onDone: (job) => {
+      notifier.jobDone(job);
+      return archives.onJobDone(job);
+    },
     onCancelled: (job) => archives.onJobCancelled(job),
+    onFailed: (job, err) => notifier.jobFailed(job, err),
   });
   const jobManager = manager;
   // Finish update commits a crash cut short. In the background: a slow or dead
@@ -145,6 +159,7 @@ export async function createContext(
     stores,
     archives,
     manager: jobManager,
+    notifier,
     sessions,
     tokens: new ApiTokenService(db),
     oauth: new OAuthServer(db),
@@ -162,6 +177,7 @@ export async function createContext(
     async close() {
       await withTimeout(recovering, 10_000);
       await jobManager.shutdown();
+      await notifier.close();
       events.close();
       db.close();
     },
@@ -195,12 +211,7 @@ export function startMaintenance(ctx: AppContext): () => void {
   timers.push(setInterval(recover, 5 * 60_000));
 
   if (updateCheckHours > 0) {
-    const check = () => {
-      ctx.archives
-        .checkAll()
-        .then((r) => ctx.log.info(r, "scheduled update check finished"))
-        .catch((err: Error) => ctx.log.warn({ err: err.message }, "scheduled update check failed"));
-    };
+    const check = () => void scheduledUpdateCheck(ctx);
     // First check a few minutes after boot, then on the interval.
     timers.push(setTimeout(check, 5 * 60_000));
     timers.push(setInterval(check, updateCheckHours * 3_600_000));
@@ -209,4 +220,18 @@ export function startMaintenance(ctx: AppContext): () => void {
   return () => {
     for (const t of timers) clearInterval(t);
   };
+}
+
+/**
+ * The periodic update check: one notification per run when it finds new revisions.
+ * Never rejects; the notification is queued, not awaited.
+ */
+export async function scheduledUpdateCheck(ctx: AppContext): Promise<void> {
+  try {
+    const r = await ctx.archives.checkAll();
+    ctx.log.info({ checked: r.checked, updates: r.updates }, "scheduled update check finished");
+    ctx.notifier.updatesAvailable(r);
+  } catch (err) {
+    ctx.log.warn({ err: (err as Error).message }, "scheduled update check failed");
+  }
 }

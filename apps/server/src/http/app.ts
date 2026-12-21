@@ -22,6 +22,7 @@ import {
   LoginRequest,
   type Me,
   MoveRequest,
+  NotificationSettingsRequest,
   PasswordChangeRequest,
   PasswordSetupRequest,
   RepairRequest,
@@ -510,7 +511,10 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/api/archives/check", async (req) =>
     archives.checkUpdate(parse(RepoRequest, req.body).repoId),
   );
-  app.post("/api/archives/check-all", async () => archives.checkAll());
+  app.post("/api/archives/check-all", async () => {
+    const { checked, updates } = await archives.checkAll();
+    return { checked, updates };
+  });
   app.get("/api/archives/diff", async (req) => archives.diff(parse(RepoQuery, req.query).repoId));
   app.post("/api/archives/update", async (req) => {
     const { repoId, mode } = parse(UpdateRequest, req.body);
@@ -615,6 +619,18 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.put("/api/settings/hf-token", async (req) =>
     updateHfToken(ctx, parse(HfTokenRequest, req.body).token),
   );
+
+  // Notifications: kept off MCP on purpose (an agent must not redirect where LMSafe posts).
+  app.get("/api/settings/notifications", async () => ctx.notifier.view());
+  app.put("/api/settings/notifications", async (req) => {
+    const view = ctx.notifier.update(parse(NotificationSettingsRequest, req.body));
+    req.log.info(
+      { enabled: view.enabled, transport: view.transport },
+      "notification settings saved",
+    );
+    return view;
+  });
+  app.post("/api/settings/notifications/test", async () => ctx.notifier.test());
 
   app.put("/api/settings/password", async (req, reply) => {
     const { current, password } = parse(PasswordChangeRequest, req.body);

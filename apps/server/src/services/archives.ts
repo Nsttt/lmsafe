@@ -77,6 +77,8 @@ const unique = (xs: Iterable<string>) => [...new Set(xs)];
 /** How long startup recovery waits on one archive before moving on. */
 const RECOVERY_MS = 60_000;
 
+export type AvailableUpdate = UpdateCheck & { isNew: boolean };
+
 export class ArchiveService {
   readonly #d: ArchiveServiceDeps;
   #checkingAll = false;
@@ -358,17 +360,24 @@ export class ArchiveService {
     return { repoId: rec.repoId, localSha: rec.sha, remoteSha, updateAvailable };
   }
 
-  async checkAll(): Promise<{ checked: number; updates: number }> {
+  /**
+   * Check every archive. `available` lists each one with an update; `isNew` marks those that
+   * weren't already flagged with the same upstream revision before this check.
+   */
+  async checkAll(): Promise<{ checked: number; updates: number; available: AvailableUpdate[] }> {
     if (this.#checkingAll) throw new AppError(409, "An update check is already running");
     this.#checkingAll = true;
     let checked = 0;
-    let updates = 0;
+    const available: AvailableUpdate[] = [];
     try {
       for (const rec of allArchives(this.#d.db)) {
         try {
           const r = await this.checkUpdate(rec.repoId);
           checked++;
-          if (r.updateAvailable) updates++;
+          if (r.updateAvailable) {
+            const known = rec.updateAvailable && rec.remoteSha === r.remoteSha;
+            available.push({ ...r, isNew: !known });
+          }
         } catch (err) {
           this.#d.log.warn(
             { repo: rec.repoId, err: (err as Error).message },
@@ -379,7 +388,7 @@ export class ArchiveService {
     } finally {
       this.#checkingAll = false;
     }
-    return { checked, updates };
+    return { checked, updates: available.length, available };
   }
 
   /** What an update would change. Compares hashes from the Hub, so nothing is re-hashed. */

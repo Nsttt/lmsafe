@@ -11,6 +11,21 @@ import { newId, nowIso } from "../db/index.ts";
 import type { Row as JobRow } from "../db/queries/get_job.sql";
 import type { Params as UpsertJobParams } from "../db/queries/upsert_job.sql";
 
+/**
+ * A verification that found files whose hashes don't match. `repairing` counts the files
+ * auto-repair queued for a re-download (0 when it already tried them, or wasn't asked to).
+ */
+export class VerificationFailedError extends Error {
+  readonly badFiles: string[];
+  readonly repairing: number;
+  constructor(message: string, badFiles: string[], repairing: number) {
+    super(message);
+    this.name = "VerificationFailedError";
+    this.badFiles = badFiles;
+    this.repairing = repairing;
+  }
+}
+
 /** Why a running job was asked to stop; decides the status it lands in. */
 export type StopIntent = "pause" | "preempt" | "cancel" | "shutdown";
 

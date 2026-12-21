@@ -5,6 +5,7 @@ import getSetting from "../db/queries/get_setting.sql";
 import setSetting from "../db/queries/set_setting.sql";
 
 const HF_TOKEN_KEY = "hf_token";
+const NOTIFICATIONS_KEY = "notifications";
 
 export function maskToken(token: string): string {
   return token.length <= 10 ? "••••" : `${token.slice(0, 3)}…${token.slice(-4)}`;
@@ -32,5 +33,14 @@ export class SettingsService {
   setHfToken(token: string | null): void {
     if (token) setSetting.runSync(this.#db, { key: HF_TOKEN_KEY, value: token });
     else deleteSetting.runSync(this.#db, { key: HF_TOKEN_KEY });
+  }
+
+  /** The stored notification config as JSON (parsed and validated by the notifier). */
+  notificationsJson(): string | null {
+    return getSetting.runSync(this.#db, { key: NOTIFICATIONS_KEY })?.value ?? null;
+  }
+
+  setNotificationsJson(json: string): void {
+    setSetting.runSync(this.#db, { key: NOTIFICATIONS_KEY, value: json });
   }
 }
