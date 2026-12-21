@@ -862,6 +862,29 @@ describe("bandwidth", () => {
     await h.waitFor(settled(REPO, "verify"));
     expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights)).toBe(true);
   });
+
+  it("caps an update's staged download too", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    await h.api("PUT", "/api/bandwidth", { schedule: { defaultLimit: 256 * KB, windows: [] } });
+    const job = await startUpdate();
+    await h.waitFor((jobs) => (jobs.find((j) => j.id === job.id)?.doneBytes ?? 0) > 0, 5000);
+    const b0 = h.ctx.manager.find(job.id)!.doneBytes;
+    const t0 = performance.now();
+    await new Promise((r) => setTimeout(r, 1500));
+    const staging = h.ctx.manager.find(job.id)!;
+    const rate = (staging.doneBytes - b0) / ((performance.now() - t0) / 1000);
+    expect(staging.status).toBe("running");
+    // 256 KB/s, plus burst and per-connection overdraft (4 connections × 64 KB buffers).
+    expect(rate).toBeLessThan(256 * KB * 1.8);
+    expect(staging.doneBytes).toBeLessThan(weights2.length / 2);
+    await expectOldCommit(); // still staging: the live archive is untouched
+
+    await h.api("PUT", "/api/bandwidth", { schedule: null });
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "done", 10_000);
+    expect(h.ctx.manager.find(job.id)?.retries).toBe(0);
+    await expectNewCommit();
+  });
 });
 
 describe("updates, integrity and file management", () => {
