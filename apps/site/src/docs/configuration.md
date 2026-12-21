@@ -34,5 +34,12 @@ The [example environment file](https://github.com/Nsttt/lmsafe/blob/main/.env.ex
 - `LMSAFE_CONNECTIONS` defaults to 8 parallel connections per download.
 - `LMSAFE_CHUNK_MB` defaults to 32 MB per range.
 - `LMSAFE_STALL_SECS` defaults to 60 seconds without data before a retry.
+- `LMSAFE_BANDWIDTH_LIMIT` caps download speed for all running downloads together, in binary units per second (`500K`, `20MB`, `1.5G`). Unset or `unlimited` means no cap. A schedule saved in **Settings → Bandwidth** replaces it.
 - `LMSAFE_UPDATE_CHECK_HOURS` defaults to 12 hours. Set it to `0` to disable automatic checks.
 - `LMSAFE_JOB_HISTORY_DAYS` defaults to 30 days of finished jobs.
+
+## Bandwidth schedule
+
+**Settings → Bandwidth** sets one speed cap that every running download shares, across all of its connections. A default applies at all times, and weekly windows override it on chosen days and hours. A window's limit can be a speed, unlimited, or paused. While downloads are paused they keep their place and pick up where they left off when the window ends. Changes apply to downloads already running, with no restart. Moves between stores are local disk copies and are never throttled.
+
+Windows use the server's local time zone, and the Settings page shows which zone that is. Docker containers default to UTC, so set `TZ` (for example `TZ=Europe/Madrid`) to schedule in your own time. A window whose end is at or before its start runs past midnight, and a window from `00:00` to `00:00` covers the whole day. When windows overlap, the lowest limit wins.

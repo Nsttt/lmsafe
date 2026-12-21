@@ -198,6 +198,7 @@ All configuration is environment variables. `.env.example` documents every one; 
 | `HF_ENDPOINT`                                                              | `https://huggingface.co`        | Hub endpoint, for mirrors.                                                                          |
 | `LMSAFE_MAX_ACTIVE` / `LMSAFE_MAX_VERIFY`                                  | `1` / `1`                       | Concurrent transfer and verify jobs.                                                                |
 | `LMSAFE_CONNECTIONS` / `LMSAFE_CHUNK_MB`                                   | `8` / `32`                      | Parallel connections per download, and range chunk size.                                            |
+| `LMSAFE_BANDWIDTH_LIMIT`                                                   | unlimited                       | Download speed cap for all jobs together (`500K`, `20MB`). Settings → Bandwidth wins.               |
 | `LMSAFE_UPDATE_CHECK_HOURS`                                                | `12`                            | Automatic update checks (`0` disables).                                                             |
 
 ## Storage: local disks, NAS shares and FUSE
