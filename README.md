@@ -79,7 +79,8 @@ for updates and follow the jobs, with the same rules as the web app. See
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
 on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
 and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
-files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt.
+files: point a fresh install at a store, press _Rescan_, and the catalog is rebuilt. Rescan also
+lists existing untracked Hugging Face folders so you can adopt them without re-downloading.
 
 ## Run it
 
@@ -290,7 +291,7 @@ revoked there. Clients may insist on https for sign-in outside `localhost`, so s
 | Archives              | `list_archives`, `get_archive_status`, `archive_repo`, `add_files`, `remove_files`, `move_archive`, `delete_archive`  |
 | Updates and integrity | `check_updates`, `get_update_diff`, `apply_update`, `verify_archive`, `repair_archive`                                |
 | Jobs                  | `list_jobs`, `get_job`, `control_job` (pause, resume, run now, cancel, retry), `set_job_files`, `clear_finished_jobs` |
-| Stores                | `list_stores`, `create_store`, `rescan_store`, `set_default_store`, `remove_store`                                    |
+| Stores                | `list_stores`, `create_store`, `rescan_store`, `adopt_store_folders`, `set_default_store`, `remove_store`             |
 | Settings              | `get_summary`, `get_settings`, `set_hf_token`                                                                         |
 
 Read-only access gets only the tools that look. The admin password and MCP access itself are

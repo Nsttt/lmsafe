@@ -98,12 +98,21 @@ const RECOVERY_MS = 60_000;
 const STORE_PROBE_MS = 5_000;
 /** Maximum time spent scanning a store for untracked folders during rescan. */
 const UNTRACKED_SCAN_MS = 10_000;
+/** Maximum time spent walking a single candidate folder during adoption. */
+const ADOPT_SCAN_MS = 30_000;
 
-/** Test seam for store rescan untracked discovery timing. */
+/** Test seams for store rescan and adoption scan timing. */
 export const importHooks: {
   scanUntracked: typeof findUntrackedDirs | null;
   untrackedTimeoutMs: number | null;
-} = { scanUntracked: null, untrackedTimeoutMs: null };
+  scanAdopt: typeof scanAdoptDir | null;
+  adoptTimeoutMs: number | null;
+} = {
+  scanUntracked: null,
+  untrackedTimeoutMs: null,
+  scanAdopt: null,
+  adoptTimeoutMs: null,
+};
 
 export type AvailableUpdate = UpdateCheck & { isNew: boolean };
 
@@ -1015,15 +1024,32 @@ export class ArchiveService {
     if (!realDir.startsWith(storePrefix)) {
       throw new UnsafePathError(`folder escapes store: ${repoId}`);
     }
+    // Refuse symlinked repo or parent folders even when they target another path
+    // inside the same store, matching `findUntrackedDirs` and file-level symlink rules.
+    let segPath = store.path;
+    for (const seg of repoId.split("/")) {
+      segPath = join(segPath, seg);
+      const segStat = await withTimeout(lstat(segPath), STORE_PROBE_MS);
+      if (segStat === TIMED_OUT) {
+        throw new AppError(
+          503,
+          `Store "${store.name}" is not responding (${store.path})`,
+          "store_unreachable",
+        );
+      }
+      if (segStat.isSymbolicLink()) {
+        throw new AppError(
+          400,
+          `Folder ${repoId} is a symlink and cannot be adopted; copy real files into the store first`,
+        );
+      }
+    }
     if (await exists(join(dir, META_NAME))) {
       throw await this.#existingMetaError(store, dir, repoId);
     }
 
-    const local = await scanAdoptDir(dir);
-    if (local.files.size === 0 && local.symlinks.size === 0) {
-      throw new AppError(400, `Folder ${repoId} contains no files`);
-    }
-
+    // Validate the repo on the Hub before walking the directory so an unrelated or
+    // non-canonical folder fails fast without traversing a potentially huge NAS tree.
     const info = await this.#d.hub.repoInfo(repoId, revision);
     if (modelDir(store.path, info.id) !== dir) {
       throw new AppError(
@@ -1033,6 +1059,22 @@ export class ArchiveService {
     }
     if (findArchive(this.#d.db, info.id)) {
       throw new AppError(409, `${info.id} is already archived`);
+    }
+
+    const scanAbort = new AbortController();
+    const scanFn = importHooks.scanAdopt ?? scanAdoptDir;
+    const adoptTimeoutMs = importHooks.adoptTimeoutMs ?? ADOPT_SCAN_MS;
+    const local = await withTimeout(scanFn(dir, scanAbort.signal), adoptTimeoutMs);
+    if (local === TIMED_OUT) {
+      scanAbort.abort();
+      throw new AppError(
+        503,
+        `Timed out scanning folder ${repoId} in store "${store.name}"`,
+        "store_unreachable",
+      );
+    }
+    if (local.files.size === 0 && local.symlinks.size === 0) {
+      throw new AppError(400, `Folder ${repoId} contains no files`);
     }
 
     const matchedPaths: string[] = [];
@@ -1103,7 +1145,10 @@ export class ArchiveService {
  * `.cache`), LMSafe internals, and NAS noise, and records any symlinks without
  * following them so symlinked files or directories are refused cleanly.
  */
-async function scanAdoptDir(dir: string): Promise<{
+async function scanAdoptDir(
+  dir: string,
+  signal?: AbortSignal,
+): Promise<{
   files: Map<string, number>;
   symlinks: Set<string>;
 }> {
@@ -1111,6 +1156,7 @@ async function scanAdoptDir(dir: string): Promise<{
   const symlinks = new Set<string>();
 
   async function visit(abs: string, rel: string): Promise<void> {
+    if (signal?.aborted) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = await readdir(abs, { withFileTypes: true });
@@ -1118,6 +1164,7 @@ async function scanAdoptDir(dir: string): Promise<{
       return;
     }
     for (const e of entries) {
+      if (signal?.aborted) return;
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (isFilesystemNoise(e.name) || isInternalName(e.name, childRel)) continue;
       const childAbs = join(abs, e.name);

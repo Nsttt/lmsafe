@@ -224,7 +224,7 @@ async function inspectDirEntries(dir: string, signal?: AbortSignal): Promise<Dir
     }
     if (e.name.startsWith(".") || isFilesystemNoise(e.name)) continue;
     if (e.isDirectory()) dirs.push(e.name);
-    else if (e.isFile() && !isIgnoredUntrackedEntry(e.name, e.name)) hasDirectFile = true;
+    else if (e.isFile()) hasDirectFile = true;
   }
   return { dirs, hasMeta, hasDirectFile };
 }
