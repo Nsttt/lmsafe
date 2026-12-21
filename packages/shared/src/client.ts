@@ -146,6 +146,9 @@ export function createApiClient(options: ClientOptions = {}) {
       diff: (repoId: string) => get<UpdateDiff>("/api/archives/diff", { repoId }),
       update: (repoId: string, mode: "changed" | "all") =>
         post<{ job: Job }>("/api/archives/update", { repoId, mode }),
+      /** Drop an uncommitted update's staged files; the archive stays at its commit. */
+      discardUpdate: (repoId: string) =>
+        request<{ archive: Archive }>("DELETE", "/api/archives/update", { query: { repoId } }),
       verify: (repoId: string) => post<{ job: Job }>("/api/archives/verify", { repoId }),
       repair: (repoId: string, paths?: string[]) =>
         post<{ job: Job }>("/api/archives/repair", { repoId, paths }),

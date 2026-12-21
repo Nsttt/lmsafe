@@ -516,6 +516,9 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     const { repoId, mode } = parse(UpdateRequest, req.body);
     return jobResult(await archives.update(repoId, mode));
   });
+  app.delete("/api/archives/update", async (req) => ({
+    archive: await archives.discardUpdate(parse(RepoQuery, req.query).repoId),
+  }));
   app.post("/api/archives/verify", async (req) =>
     jobResult(archives.verify(parse(RepoRequest, req.body).repoId)),
   );

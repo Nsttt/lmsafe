@@ -23,6 +23,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { hashPassword } from "../src/auth/password.ts";
 import { loadConfig } from "../src/config.ts";
 import setSetting from "../src/db/queries/set_setting.sql";
+import { commitHooks } from "../src/fs/update-plan.ts";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { FakeOidc } from "./fake-oidc.ts";
 import { createHarness, type Harness, LOCAL_PASSWORD, settled } from "./harness.ts";
@@ -88,6 +89,64 @@ afterEach(async () => {
 });
 
 const modelDir = () => join(h.home, "archives", "org", "model");
+const planFile = () => join(modelDir(), ".lmsafe", "update.json");
+const stagedDir = () => join(modelDir(), ".lmsafe", "staged");
+const exists = (p: string) =>
+  stat(p).then(
+    () => true,
+    () => false,
+  );
+
+/** SHA2: new weights and config, sub/extra.bin gone upstream. */
+const weights2 = bytes(3 * 1024 * 1024 + 99, 12);
+const config2 = Buffer.from('{"model_type":"test","v":2}');
+function publishUpdate() {
+  hub.setRepo(REPO, {
+    sha: SHA2,
+    files: { "model.safetensors": weights2, "config.json": config2, "README.md": card },
+  });
+}
+
+async function archiveRecord(): Promise<Archive> {
+  return (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives.find(
+    (a) => a.repoId === REPO,
+  )!;
+}
+
+/** The archive is exactly the SHA1 snapshot: every old file, old meta, nothing pending. */
+async function expectOldCommit() {
+  expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights)).toBe(true);
+  expect((await readFile(join(modelDir(), "config.json"))).equals(config)).toBe(true);
+  expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
+  const meta = JSON.parse(await readFile(join(modelDir(), ".lmsafe.json"), "utf8"));
+  expect(meta.sha).toBe(SHA1);
+  expect(await archiveRecord()).toMatchObject({ sha: SHA1, complete: true, nFiles: 4 });
+}
+
+async function expectNewCommit() {
+  expect((await readFile(join(modelDir(), "model.safetensors"))).equals(weights2)).toBe(true);
+  expect((await readFile(join(modelDir(), "config.json"))).equals(config2)).toBe(true);
+  expect(await exists(join(modelDir(), "sub/extra.bin"))).toBe(false);
+  expect(await exists(planFile())).toBe(false);
+  expect(await exists(stagedDir())).toBe(false);
+  const meta = JSON.parse(await readFile(join(modelDir(), ".lmsafe.json"), "utf8"));
+  expect(meta.sha).toBe(SHA2);
+  expect(await archiveRecord()).toMatchObject({
+    sha: SHA2,
+    complete: true,
+    nFiles: 3,
+    pendingUpdate: null,
+  });
+}
+
+async function startUpdate(): Promise<Job> {
+  const r = await h.api<{ job: Job }>("POST", "/api/archives/update", {
+    repoId: REPO,
+    mode: "all",
+  });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  return r.body.job;
+}
 
 async function archiveAndWait(
   body: { repoId: string } & Record<string, unknown> = { repoId: REPO },
@@ -776,7 +835,193 @@ describe("updates, integrity and file management", () => {
     expect(r.body.code).toBe("insufficient_space");
     expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
     const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
-    expect(a).toMatchObject({ sha: SHA1, complete: true, nFiles: 4 });
+    expect(a).toMatchObject({ sha: SHA1, complete: true, nFiles: 4, pendingUpdate: null });
+  });
+
+  it("keeps the old commit live, removed files included, until the update commits", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const sent = hub.cdnBytesSent;
+    const job = await startUpdate();
+    await h.waitFor(() => hub.cdnBytesSent - sent > 500_000);
+
+    await expectOldCommit();
+    expect((await archiveRecord()).pendingUpdate).toMatchObject({
+      sha: SHA2,
+      state: "staging",
+      nFiles: 2,
+      totalBytes: weights2.length + config2.length,
+      nRemoved: 1,
+    });
+    const status = (await h.api<ArchiveStatus>("GET", `/api/archives/status?repoId=${REPO}`)).body;
+    expect(status).toMatchObject({ sha: SHA1, pendingUpdate: { sha: SHA2 } });
+
+    hub.faults = {};
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "done");
+    await expectNewCommit();
+    await h.waitFor(
+      (jobs) => jobs.filter((j) => j.repoId === REPO && j.type === "verify").length >= 2,
+    );
+    await h.waitFor(settled(REPO, "verify"));
+    expect((await archiveRecord()).badFiles).toEqual([]);
+  });
+
+  it("commits an update where a directory becomes a file", async () => {
+    await archiveAndWait();
+    const sub = bytes(4000, 3);
+    hub.setRepo(REPO, {
+      sha: SHA2,
+      files: { "model.safetensors": weights, "config.json": config, "README.md": card, sub },
+    });
+    const job = await startUpdate();
+    const jobs = await h.waitFor((js) =>
+      ["done", "error"].includes(js.find((j) => j.id === job.id)?.status ?? ""),
+    );
+    expect(jobs.find((j) => j.id === job.id)?.error ?? null).toBeNull();
+    expect((await readFile(join(modelDir(), "sub"))).equals(sub)).toBe(true);
+    expect(await archiveRecord()).toMatchObject({ sha: SHA2, complete: true, pendingUpdate: null });
+  });
+
+  it("refuses to commit over files it doesn't manage, before deleting anything", async () => {
+    await archiveAndWait();
+    await writeFile(join(modelDir(), "sub", "notes.txt"), "mine");
+    hub.setRepo(REPO, {
+      sha: SHA2,
+      files: { "model.safetensors": weights, "config.json": config, "README.md": card, sub: extra },
+    });
+    const job = await startUpdate();
+    const jobs = await h.waitFor((js) => js.find((j) => j.id === job.id)?.status === "error");
+    expect(jobs.find((j) => j.id === job.id)?.error).toMatch(/sub\/notes\.txt/);
+    expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
+    expect(JSON.parse(await readFile(planFile(), "utf8")).state).toBe("staging");
+    expect(await archiveRecord()).toMatchObject({ sha: SHA1, complete: true });
+  });
+
+  it("rolls a cancelled update back to the old commit", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const sent = hub.cdnBytesSent;
+    const job = await startUpdate();
+    await h.waitFor(() => hub.cdnBytesSent - sent > 500_000);
+
+    const r = await h.api<{ job: Job }>("POST", `/api/jobs/${job.id}/cancel`);
+    expect(r.body.job.status).toBe("cancelled");
+    await expectOldCommit();
+    expect(await exists(planFile())).toBe(false);
+    expect(await exists(stagedDir())).toBe(false);
+    expect(await exists(join(modelDir(), ".lmsafe", "parts", "model.safetensors.part"))).toBe(
+      false,
+    );
+    expect((await archiveRecord()).pendingUpdate).toBeNull();
+  });
+
+  it("resumes a paused update without refetching what it staged", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const sent = hub.cdnBytesSent;
+    const job = await startUpdate();
+    await h.waitFor(() => hub.cdnBytesSent - sent > 1_000_000);
+    await h.api("POST", `/api/jobs/${job.id}/pause`);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+    await expectOldCommit();
+    // Partial progress counts, not only files that are already complete.
+    expect((await archiveRecord()).pendingUpdate?.stagedBytes).toBeGreaterThan(500_000);
+
+    hub.faults = {};
+    const resumedAt = hub.cdnBytesSent;
+    expect((await h.api("POST", `/api/jobs/${job.id}/resume`)).status).toBe(200);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "done");
+    await expectNewCommit();
+    expect(resumedAt - sent).toBeGreaterThan(1_000_000);
+    expect(hub.cdnBytesSent - resumedAt).toBeLessThan(weights2.length - 900_000);
+  });
+
+  it("finishes a commit interrupted by a crash when the server restarts", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    let moves = 0;
+    commitHooks.beforeMove = () => {
+      if (++moves === 2) throw new Error("simulated crash");
+    };
+    try {
+      const job = await startUpdate();
+      await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "error");
+    } finally {
+      commitHooks.beforeMove = null;
+    }
+    // Half-swapped: the journal says "committing" and recovery must go forward.
+    const plan = JSON.parse(await readFile(planFile(), "utf8"));
+    expect(plan.state).toBe("committing");
+    expect((await archiveRecord()).pendingUpdate).toMatchObject({ state: "committing" });
+
+    const home = h.home;
+    await h.app.close();
+    await h.ctx.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token, LMSAFE_HOME: home });
+    await h.login();
+    const start = Date.now();
+    while ((await exists(planFile())) && Date.now() - start < 5000) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await expectNewCommit();
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token });
+  });
+
+  it("never commits a staged file that fails the Hub's hash, and can discard it", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    const spy = h.ctx.hub.repoInfo.bind(h.ctx.hub);
+    h.ctx.hub.repoInfo = async (id, rev) => {
+      const info = await spy(id, rev);
+      return info.sha === SHA2
+        ? {
+            ...info,
+            files: info.files.map((f) =>
+              f.path === "config.json" ? { ...f, rhash: "0".repeat(40) } : f,
+            ),
+          }
+        : info;
+    };
+    const job = await startUpdate();
+    const jobs = await h.waitFor((js) => js.find((j) => j.id === job.id)?.status === "error");
+    expect(jobs.find((j) => j.id === job.id)?.error).toMatch(/config\.json/);
+    await expectOldCommit();
+    expect((await archiveRecord()).pendingUpdate).toMatchObject({ sha: SHA2, state: "staging" });
+
+    // The other staged file is kept for a retry; discarding drops everything.
+    expect(await exists(join(stagedDir(), "model.safetensors"))).toBe(true);
+    const d = await h.api<{ archive: Archive }>("DELETE", `/api/archives/update?repoId=${REPO}`);
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    expect(d.body.archive.pendingUpdate).toBeNull();
+    expect(await exists(planFile())).toBe(false);
+    expect(await exists(stagedDir())).toBe(false);
+    await expectOldCommit();
+  });
+
+  it("refuses other changes while an update is staged", async () => {
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const job = await startUpdate();
+    await h.api("POST", `/api/jobs/${job.id}/pause`);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+    const r = await h.api<{ code: string }>("DELETE", "/api/archives/files", {
+      repoId: REPO,
+      paths: ["README.md"],
+    });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("update_pending");
+    expect(
+      (await h.api("POST", "/api/archives/repair", { repoId: REPO, paths: ["README.md"] })).status,
+    ).toBe(409);
+    expect((await h.api("DELETE", `/api/archives/update?repoId=${REPO}`)).status).toBe(409);
+    await h.api("POST", `/api/jobs/${job.id}/cancel`);
+    await expectOldCommit();
   });
 
   it("finds corrupted files and repairs them", async () => {
@@ -877,6 +1122,75 @@ describe("persistence", () => {
     await h.close();
     await rm(home, { recursive: true, force: true });
     h = await createHarness({ HF_ENDPOINT: hub.hubUrl }); // for afterEach
+  });
+
+  it("imports a store with an update in progress at its committed commit", async () => {
+    await h.login();
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const sent = hub.cdnBytesSent;
+    const job = await startUpdate();
+    await h.waitFor(() => hub.cdnBytesSent - sent > 500_000);
+    await h.api("POST", `/api/jobs/${job.id}/pause`);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === job.id)?.status === "paused", 3000);
+
+    const home = h.home;
+    await h.app.close();
+    await h.ctx.close();
+    for (const f of ["lmsafe.db", "lmsafe.db-wal", "lmsafe.db-shm"]) {
+      await rm(join(home, f), { force: true });
+    }
+    hub.faults = {};
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token, LMSAFE_HOME: home });
+    await h.login();
+    const stores = (await h.api<{ stores: Store[] }>("GET", "/api/stores")).body.stores;
+    await h.api("POST", `/api/stores/${stores[0]!.id}/import`);
+    await expectOldCommit();
+    expect((await archiveRecord()).pendingUpdate).toMatchObject({ sha: SHA2, state: "staging" });
+
+    // Updating again picks the staged work back up.
+    const resumedAt = hub.cdnBytesSent;
+    const again = await startUpdate();
+    await h.waitFor((jobs) => jobs.find((j) => j.id === again.id)?.status === "done");
+    await expectNewCommit();
+    expect(hub.cdnBytesSent - resumedAt).toBeLessThan(weights2.length);
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl });
+  });
+
+  it("clears a pending update whose plan vanished while the server was down", async () => {
+    // Like a crash right after a commit removed its journal, before the catalog caught up.
+    await h.login();
+    await archiveAndWait();
+    publishUpdate();
+    hub.faults = { chunkDelayMs: 15 };
+    const again = await startUpdate();
+    await h.api("POST", `/api/jobs/${again.id}/pause`);
+    await h.waitFor((jobs) => jobs.find((j) => j.id === again.id)?.status === "paused", 3000);
+    expect((await archiveRecord()).pendingUpdate).not.toBeNull();
+
+    const home = h.home;
+    await h.app.close();
+    await h.ctx.close();
+    await rm(planFile(), { force: true });
+    hub.faults = {};
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl, HF_TOKEN: hub.token, LMSAFE_HOME: home });
+    await h.login();
+    await h.waitFor((jobs) =>
+      jobs.some(
+        (j) =>
+          j.repoId === REPO &&
+          j.type === "verify" &&
+          j.status === "done" &&
+          j.createdAt > again.createdAt,
+      ),
+    );
+    expect(await archiveRecord()).toMatchObject({ sha: SHA1, complete: true, pendingUpdate: null });
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl });
   });
 
   it("re-queues a download interrupted by a restart and resumes it", async () => {

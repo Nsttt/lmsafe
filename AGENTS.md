@@ -26,7 +26,9 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
   there or its embedded migrations are lost.
 - **Downloads:** never send the Hub token to non-Hub origins; never place partial data at a final
   path (stage in `.lmsafe/parts`, rename when complete). `.lmsafe.json` is the source of truth; the
-  `archives` table is a cache rebuilt by store import.
+  `archives` table is a cache rebuilt by store import. Updates never touch live files before commit:
+  they stage in `.lmsafe/staged` behind `.lmsafe/update.json`, and `commitPlan` (`fs/update-plan.ts`)
+  journals then rolls forward; keep its steps idempotent.
 - **Filesystems:** stores and the database may sit on NFS/SMB/FUSE. Renames into place follow an
   fsync (`atomicWrite`, `syncDir`); store probes go through `withTimeout` (a dead hard mount blocks
   forever); filesystem errors reach users via `describeError`. Never assume WAL: `db/index.ts` picks

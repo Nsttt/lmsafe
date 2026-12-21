@@ -47,7 +47,9 @@ create table archives (
   repair_attempted text not null default '[]' check (json_valid(repair_attempted)),
   verified_at text,
   pipeline_tag text,
-  library_name text
+  library_name text,
+  -- JSON summary of an uncommitted update (.lmsafe/update.json), or null
+  pending_update text check (pending_update is null or json_valid(pending_update))
 ) strict;
 
 create index archives_store on archives (store_id);

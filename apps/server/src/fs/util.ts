@@ -221,6 +221,28 @@ export async function walkFiles(
   return out;
 }
 
+/**
+ * Remove a tree of empty directories, deepest first. Only `rmdir`, which fails
+ * on a non-empty directory, so a file that appears meanwhile is never deleted.
+ */
+export async function removeEmptyTree(dir: string): Promise<void> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) await removeEmptyTree(join(dir, e.name));
+  }
+  await rmdir(dir);
+}
+
+/** Remove `dirs` in order while they are empty; stop at the first that isn't. */
+export async function removeEmptyDirs(dirs: string[]): Promise<void> {
+  for (const d of dirs) {
+    try {
+      await rmdir(d);
+    } catch {
+      return; // not empty (or gone): stop
+    }
+  }
+}
+
 /** Remove empty parent directories of `path` up to (not including) `stopAt`. */
 export async function pruneEmptyDirs(path: string, stopAt: string): Promise<void> {
   let dir = dirname(path);

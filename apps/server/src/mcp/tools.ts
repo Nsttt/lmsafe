@@ -585,7 +585,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
         case "run-now":
           return job(manager.runNow(jobId));
         case "cancel":
-          return job(manager.cancel(jobId));
+          return job(await manager.cancel(jobId));
         default:
           if (!ctx.settings.hfToken()) {
             throw new AppError(428, "No Hugging Face token is configured; connect one first.");

@@ -7,7 +7,9 @@
  *   <store>/<owner>/<name>/.lmsafe/       internal staging (partial downloads, verify state)
  *
  * Partial downloads live under `.lmsafe/parts/` and are renamed into place only
- * when complete, so the model directory never contains a truncated file.
+ * when complete, so the model directory never contains a truncated file. An
+ * update parks its files in `.lmsafe/staged/` behind a plan (`.lmsafe/update.json`)
+ * and swaps them in together at commit (see update-plan.ts).
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -59,7 +61,9 @@ export function modelDir(storePath: string, repoId: string): string {
 
 /** Absolute path of a repo file inside a model dir, refusing traversal. */
 export function filePath(dir: string, rel: string): string {
-  if (!isSafeRepoPath(rel) || rel === META_NAME || rel.split("/")[0] === INTERNAL_DIR) {
+  // Case-insensitively: on SMB or macOS stores ".LMSAFE/update.json" is our journal.
+  const lower = rel.toLowerCase();
+  if (!isSafeRepoPath(rel) || lower === META_NAME || lower.split("/")[0] === INTERNAL_DIR) {
     throw new UnsafePathError(`unsafe file path: ${rel}`);
   }
   const root = resolve(dir);
