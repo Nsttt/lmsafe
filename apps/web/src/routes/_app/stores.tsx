@@ -16,6 +16,7 @@ import {
   TriangleExclamationPoint,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { CopyButton } from "@/components/bits.tsx";
 import { FilesystemInfo } from "@/components/filesystem.tsx";
 import { EmptyState, ErrorState, Page, PageHeader } from "@/components/page.tsx";
@@ -105,12 +106,25 @@ function StoreCard({ store }: { store: Store }) {
   const [scanKey, setScanKey] = useState(0);
   const [adopting, setAdopting] = useState(false);
   const importScan = useAction(() => api.stores.importScan(store.id), {
-    success: (r) => scanToastMessage(store.name, r),
     failure: "Couldn't scan store",
     invalidate: [qk.stores, qk.archives],
     onSuccess: (r) => {
       setUntracked(r.untracked);
       setScanKey((k) => k + 1);
+      if (r.untrackedTimedOut) {
+        const archives = `${r.imported} archive${r.imported === 1 ? "" : "s"}`;
+        toast.warning(
+          r.imported > 0
+            ? `Imported ${archives} from ${store.name}, but scanning for untracked folders timed out`
+            : `Scanning ${store.name} for untracked folders timed out`,
+          {
+            description:
+              "Tracked archives were rescanned, but the store was too large or slow to finish listing untracked folders.",
+          },
+        );
+      } else {
+        toast.success(scanToastMessage(store.name, r));
+      }
     },
   });
   const makeDefault = useAction(() => api.stores.makeDefault(store.id), {

@@ -27,6 +27,7 @@ import { hashPassword } from "../src/auth/password.ts";
 import { loadConfig } from "../src/config.ts";
 import setSetting from "../src/db/queries/set_setting.sql";
 import { commitHooks } from "../src/fs/update-plan.ts";
+import { importHooks } from "../src/services/archives.ts";
 import { bytes, FakeHub } from "./fake-hub.ts";
 import { FakeOidc } from "./fake-oidc.ts";
 import { createHarness, type Harness, LOCAL_PASSWORD, settled } from "./harness.ts";
@@ -1488,6 +1489,7 @@ describe("discover and adopt untracked folders", () => {
     expect(res.body).toEqual({
       imported: 0,
       skipped: 0,
+      untrackedTimedOut: false,
       untracked: [
         {
           repoId: "acme/untracked-model",
@@ -1917,6 +1919,51 @@ describe("discover and adopt untracked folders", () => {
       hub.repos.delete(symlinkRepo);
       hub.repos.delete(staleRepo);
       await rm(blobCache, { recursive: true, force: true });
+    }
+  });
+
+  it("still imports tracked archives and invalidates events when the untracked scan times out", async () => {
+    await h.login();
+    // Archive REPO into a second store, then remove its DB row so rescan has a tracked archive to import.
+    const secondPath = join(h.home, "slow-store");
+    const second = (
+      await h.api<{ store: Store }>("POST", "/api/stores", { name: "slow", path: secondPath })
+    ).body.store;
+    await archiveAndWait({ repoId: REPO, storeId: second.id });
+    h.ctx.db.prepare("delete from archives where repo_id = ?").run(REPO);
+    await seedFiles(join(secondPath, "acme", "untracked"), { "config.json": config });
+
+    const invalidated: string[][] = [];
+    const onInvalidate = (keys: string[]) => invalidated.push(keys);
+    h.ctx.events.on("invalidate", onInvalidate);
+
+    let receivedSignal: AbortSignal | undefined;
+    importHooks.untrackedTimeoutMs = 20;
+    importHooks.scanUntracked = (_path, opts) => {
+      receivedSignal = opts?.signal;
+      return new Promise(() => {}); // hangs until withTimeout fires
+    };
+
+    try {
+      const res = await h.api<StoreImportResult>("POST", `/api/stores/${second.id}/import`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        imported: 1,
+        skipped: 0,
+        untracked: [],
+        untrackedTimedOut: true,
+      });
+      expect(receivedSignal?.aborted).toBe(true);
+      await h.waitFor(() =>
+        invalidated.some((keys) => keys.includes("archives") && keys.includes("stores")),
+      );
+
+      const archives = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives;
+      expect(archives.map((a) => a.repoId)).toContain(REPO);
+    } finally {
+      importHooks.scanUntracked = null;
+      importHooks.untrackedTimeoutMs = null;
+      h.ctx.events.off("invalidate", onInvalidate);
     }
   });
 });
