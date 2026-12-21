@@ -103,6 +103,7 @@ function StoreCard({ store }: { store: Store }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [untracked, setUntracked] = useState<UntrackedRepo[]>([]);
   const [scanKey, setScanKey] = useState(0);
+  const [adopting, setAdopting] = useState(false);
   const importScan = useAction(() => api.stores.importScan(store.id), {
     success: (r) => scanToastMessage(store.name, r),
     failure: "Couldn't scan store",
@@ -173,7 +174,10 @@ function StoreCard({ store }: { store: Store }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuItem disabled={importScan.isPending} onSelect={() => importScan.mutate()}>
+            <DropdownMenuItem
+              disabled={importScan.isPending || adopting}
+              onSelect={() => importScan.mutate()}
+            >
               <FolderSearch />
               Rescan for archives
             </DropdownMenuItem>
@@ -231,6 +235,7 @@ function StoreCard({ store }: { store: Store }) {
           writable={store.reachable && store.writable}
           folders={untracked}
           onChange={setUntracked}
+          onPendingChange={setAdopting}
         />
       ) : null}
 

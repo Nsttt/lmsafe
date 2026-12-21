@@ -11,6 +11,7 @@ import {
   MIN_PASSWORD_LENGTH,
 } from "./limits.ts";
 import { MemoryEstimate } from "./memory.ts";
+import { isValidRepoId } from "./repo.ts";
 
 export const JOB_TYPES = ["download", "move", "verify"] as const;
 export const JobType = z.enum(JOB_TYPES);
@@ -123,6 +124,8 @@ export const UntrackedRepo = z.object({
   repoId: z.string(),
   fileCount: z.number(),
   sizeBytes: z.number(),
+  /** True when the rescan hit its per-folder entry cap, so counts are a lower bound. */
+  truncated: z.boolean().default(false),
 });
 export type UntrackedRepo = z.infer<typeof UntrackedRepo>;
 
@@ -138,6 +141,8 @@ export const AdoptedRepo = z.object({
   matchedFiles: z.number(),
   totalRepoFiles: z.number(),
   verifyJobId: z.string(),
+  /** Hub paths present on disk with a different size; skipped and left untouched. */
+  sizeMismatches: z.array(z.string()).default([]),
 });
 export type AdoptedRepo = z.infer<typeof AdoptedRepo>;
 
@@ -631,7 +636,15 @@ export const StoreCreateRequest = z.object({
 export type StoreCreateRequest = z.infer<typeof StoreCreateRequest>;
 
 export const AdoptRequest = z.object({
-  repoIds: z.array(repoIdField).min(1).max(100),
+  repoIds: z
+    .array(
+      repoIdField.refine(
+        isValidRepoId,
+        "not a valid repo id (expected owner/name or datasets/owner/name)",
+      ),
+    )
+    .min(1)
+    .max(100),
   revision: z.string().trim().min(1).max(200).optional(),
 });
 export type AdoptRequest = z.infer<typeof AdoptRequest>;

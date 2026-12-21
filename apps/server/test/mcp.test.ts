@@ -781,6 +781,7 @@ describe("MCP tools for the rest of the app", () => {
             weights.length +
             Buffer.byteLength('{"model_type":"test"}') +
             Buffer.byteLength("---\nlicense: mit\n---\n# Test model\n"),
+          truncated: false,
         },
       ],
     });

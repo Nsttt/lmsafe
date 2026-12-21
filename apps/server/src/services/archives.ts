@@ -2,7 +2,7 @@
  * Archive operations behind the API: archiving, file selection, updates,
  * verification/repair, moves, deletion and store import.
  */
-import { realpath, rm, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, rm, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import {
   type AdoptedRepo,
@@ -37,7 +37,7 @@ import {
   findUntrackedDirs,
   isFileDone,
   isFilePresent,
-  isIgnoredUntrackedEntry,
+  isInternalName,
   META_NAME,
   modelDir,
   partPath,
@@ -59,7 +59,14 @@ import {
   withPlanLock,
   writePlan,
 } from "../fs/update-plan.ts";
-import { exists, pruneEmptyDirs, TIMED_OUT, walkFiles, withTimeout } from "../fs/util.ts";
+import {
+  exists,
+  isFilesystemNoise,
+  pruneEmptyDirs,
+  TIMED_OUT,
+  walkFiles,
+  withTimeout,
+} from "../fs/util.ts";
 import { type HubClient, HubError, type RepoInfo } from "../hub/client.ts";
 import type { Job } from "../jobs/job.ts";
 import type { JobManager } from "../jobs/manager.ts";
@@ -87,6 +94,10 @@ const unique = (xs: Iterable<string>) => [...new Set(xs)];
 
 /** How long startup recovery waits on one archive before moving on. */
 const RECOVERY_MS = 60_000;
+/** How long a bounded store path probe (realpath / stat) may take. */
+const STORE_PROBE_MS = 5_000;
+/** Maximum time spent scanning a store for untracked folders during rescan. */
+const UNTRACKED_SCAN_MS = 10_000;
 
 export type AvailableUpdate = UpdateCheck & { isNew: boolean };
 
@@ -879,17 +890,29 @@ export class ArchiveService {
       if (recovered) this.verify(meta.repoId, true);
       imported++;
     }
-    const untracked = (await findUntrackedDirs(store.path)).filter(
-      (c) => !findArchive(this.#d.db, c.repoId),
+    const scanAbort = new AbortController();
+    const scanned = await withTimeout(
+      findUntrackedDirs(store.path, { signal: scanAbort.signal }),
+      UNTRACKED_SCAN_MS,
     );
+    if (scanned === TIMED_OUT) {
+      scanAbort.abort();
+      throw new AppError(
+        503,
+        `Timed out scanning store "${store.name}" for untracked folders (${store.path})`,
+        "store_unreachable",
+      );
+    }
+    const untracked = scanned.filter((c) => !findArchive(this.#d.db, c.repoId));
     if (imported) this.#d.events.invalidate("archives", "stores");
     return { imported, skipped, untracked };
   }
 
   /**
    * Register existing untracked repo folders in a store without downloading files.
-   * Each folder is matched against the Hub, given a `.lmsafe.json` covering only
-   * the files already present on disk, and queued for a non-destructive verify.
+   * Each folder is matched against the Hub by path and exact size, given a
+   * `.lmsafe.json` covering only the matching regular files already on disk, and
+   * queued for a non-destructive verify.
    */
   async adoptUntracked(
     storeId: string,
@@ -898,7 +921,14 @@ export class ArchiveService {
   ): Promise<AdoptResult> {
     const store = this.#d.stores.require(storeId);
     await this.#d.stores.assertWritable(store);
-    const realStore = await realpath(store.path);
+    const realStore = await withTimeout(realpath(store.path), STORE_PROBE_MS);
+    if (realStore === TIMED_OUT) {
+      throw new AppError(
+        503,
+        `Store "${store.name}" is not responding (${store.path})`,
+        "store_unreachable",
+      );
+    }
 
     const adopted: AdoptedRepo[] = [];
     const failed: AdoptFailure[] = [];
@@ -915,6 +945,30 @@ export class ArchiveService {
     return { adopted, failed };
   }
 
+  async #existingMetaError(store: StoreRecord, dir: string, repoId: string): Promise<AppError> {
+    const existingMeta = await readMeta(dir);
+    if (!existingMeta) {
+      return new AppError(
+        409,
+        `${repoId} already has an unreadable ${META_NAME}; remove or fix it before adopting`,
+      );
+    }
+    if (modelDir(store.path, existingMeta.repoId) !== dir) {
+      return new AppError(
+        409,
+        `${repoId} already has a stale ${META_NAME} for ${existingMeta.repoId}; remove it before adopting`,
+      );
+    }
+    const other = findArchive(this.#d.db, existingMeta.repoId);
+    if (other && other.storeId !== store.id) {
+      return new AppError(
+        409,
+        `${repoId} has a ${META_NAME} for ${existingMeta.repoId}, which is already tracked in another store`,
+      );
+    }
+    return new AppError(409, `${repoId} already has ${META_NAME}; rescan the store to import it`);
+  }
+
   async #adoptOne(
     store: StoreRecord,
     realStore: string,
@@ -928,24 +982,39 @@ export class ArchiveService {
     }
 
     const dir = modelDir(store.path, repoId);
-    let st: Awaited<ReturnType<typeof stat>>;
-    try {
-      st = await stat(dir);
-    } catch {
-      throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+    const st = await withTimeout(
+      stat(dir).catch(() => null),
+      STORE_PROBE_MS,
+    );
+    if (st === TIMED_OUT) {
+      throw new AppError(
+        503,
+        `Store "${store.name}" is not responding (${store.path})`,
+        "store_unreachable",
+      );
     }
+    if (!st) throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
     if (!st.isDirectory()) throw new AppError(400, `${repoId} is not a directory`);
-    const realDir = await realpath(dir);
-    if (!realDir.startsWith(realStore + sep)) {
+    const realDir = await withTimeout(realpath(dir), STORE_PROBE_MS);
+    if (realDir === TIMED_OUT) {
+      throw new AppError(
+        503,
+        `Store "${store.name}" is not responding (${store.path})`,
+        "store_unreachable",
+      );
+    }
+    const storePrefix = realStore.endsWith(sep) ? realStore : realStore + sep;
+    if (!realDir.startsWith(storePrefix)) {
       throw new UnsafePathError(`folder escapes store: ${repoId}`);
     }
-    if ((await exists(join(dir, META_NAME))) || (await readMeta(dir))) {
-      throw new AppError(409, `${repoId} already has ${META_NAME}; rescan the store to import it`);
+    if (await exists(join(dir, META_NAME))) {
+      throw await this.#existingMetaError(store, dir, repoId);
     }
 
-    const localFiles = await walkFiles(dir, isIgnoredUntrackedEntry);
-    if (localFiles.length === 0) throw new AppError(400, `Folder ${repoId} contains no files`);
-    const localPaths = new Set(localFiles.map((f) => f.rel));
+    const local = await scanAdoptDir(dir);
+    if (local.files.size === 0 && local.symlinks.size === 0) {
+      throw new AppError(400, `Folder ${repoId} contains no files`);
+    }
 
     const info = await this.#d.hub.repoInfo(repoId, revision);
     if (modelDir(store.path, info.id) !== dir) {
@@ -959,22 +1028,45 @@ export class ArchiveService {
     }
 
     const matchedPaths: string[] = [];
+    const sizeMismatches: string[] = [];
+    const symlinkedHubFiles: string[] = [];
+
     for (const f of info.files) {
-      if (localPaths.has(f.path) || (await isFilePresent(dir, f.path))) {
-        matchedPaths.push(f.path);
+      if (isPathUnderSymlink(f.path, local.symlinks)) {
+        symlinkedHubFiles.push(f.path);
+        continue;
       }
+      const localSize = local.files.get(f.path);
+      if (localSize === undefined) continue;
+      if (localSize === f.size) matchedPaths.push(f.path);
+      else sizeMismatches.push(f.path);
     }
+
+    if (symlinkedHubFiles.length > 0) {
+      const sample =
+        symlinkedHubFiles.slice(0, 3).join(", ") + (symlinkedHubFiles.length > 3 ? ", …" : "");
+      throw new AppError(
+        400,
+        `Symlinked file(s) in ${repoId} cannot be adopted (${sample}); copy real files into the store first`,
+      );
+    }
+
     if (matchedPaths.length === 0) {
+      if (sizeMismatches.length > 0) {
+        const sample =
+          sizeMismatches.slice(0, 3).join(", ") + (sizeMismatches.length > 3 ? ", …" : "");
+        throw new AppError(
+          400,
+          `No files in ${repoId} matched the expected size on the Hub (${sizeMismatches.length} size mismatch(es): ${sample})`,
+        );
+      }
       throw new AppError(400, `No files in ${repoId} match ${info.id} on the Hub`);
     }
     const meta = buildMeta(info, revision, matchedPaths);
 
     await withPlanLock(dir, async () => {
-      if ((await exists(join(dir, META_NAME))) || (await readMeta(dir))) {
-        throw new AppError(
-          409,
-          `${repoId} already has ${META_NAME}; rescan the store to import it`,
-        );
+      if (await exists(join(dir, META_NAME))) {
+        throw await this.#existingMetaError(store, dir, repoId);
       }
       if (findArchive(this.#d.db, meta.repoId)) {
         throw new AppError(409, `${meta.repoId} is already archived`);
@@ -992,8 +1084,67 @@ export class ArchiveService {
       matchedFiles: matchedPaths.length,
       totalRepoFiles: info.files.length,
       verifyJobId: job.id,
+      sizeMismatches,
     };
   }
+}
+
+/**
+ * Walk a candidate folder once for adoption. Keeps real regular files (including
+ * Hub-tracked dotfiles such as `.gitattributes`), skips hidden directories (`.git`,
+ * `.cache`), LMSafe internals, and NAS noise, and records any symlinks without
+ * following them so symlinked files or directories are refused cleanly.
+ */
+async function scanAdoptDir(dir: string): Promise<{
+  files: Map<string, number>;
+  symlinks: Set<string>;
+}> {
+  const files = new Map<string, number>();
+  const symlinks = new Set<string>();
+
+  async function visit(abs: string, rel: string): Promise<void> {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (isFilesystemNoise(e.name) || isInternalName(e.name, childRel)) continue;
+      const childAbs = join(abs, e.name);
+      if (e.isSymbolicLink()) {
+        symlinks.add(childRel);
+        continue;
+      }
+      if (e.isDirectory()) {
+        if (e.name.startsWith(".")) continue;
+        await visit(childAbs, childRel);
+      } else if (e.isFile()) {
+        try {
+          const st = await lstat(childAbs);
+          if (st.isSymbolicLink()) symlinks.add(childRel);
+          else if (st.isFile()) files.set(childRel, st.size);
+        } catch {
+          // vanished mid-walk
+        }
+      }
+    }
+  }
+
+  await visit(dir, "");
+  return { files, symlinks };
+}
+
+function isPathUnderSymlink(rel: string, symlinks: ReadonlySet<string>): boolean {
+  if (symlinks.size === 0) return false;
+  if (symlinks.has(rel)) return true;
+  let idx = rel.indexOf("/");
+  while (idx !== -1) {
+    if (symlinks.has(rel.slice(0, idx))) return true;
+    idx = rel.indexOf("/", idx + 1);
+  }
+  return false;
 }
 
 function adoptErrorMessage(err: unknown): string {
