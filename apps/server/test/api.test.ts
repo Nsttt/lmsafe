@@ -748,6 +748,37 @@ describe("updates, integrity and file management", () => {
     expect(a).toMatchObject({ sha: SHA2, updateAvailable: false, complete: true, badFiles: [] });
   });
 
+  it("leaves the archive untouched when an update is refused for space", async () => {
+    // Regression: files removed upstream were deleted before the space check,
+    // so a refused update left a complete archive missing files.
+    await archiveAndWait();
+    hub.setRepo(REPO, {
+      sha: SHA2,
+      files: { "model.safetensors": weights, "config.json": config, "README.md": card },
+    });
+    const spy = h.ctx.hub.repoInfo.bind(h.ctx.hub);
+    h.ctx.hub.repoInfo = async (id, rev) => {
+      const info = await spy(id, rev);
+      return info.sha === SHA2
+        ? {
+            ...info,
+            files: info.files.map((f) =>
+              f.path === "model.safetensors" ? { ...f, size: 1e15, rhash: "f".repeat(64) } : f,
+            ),
+          }
+        : info;
+    };
+    const r = await h.api<{ code: string }>("POST", "/api/archives/update", {
+      repoId: REPO,
+      mode: "all",
+    });
+    expect(r.status).toBe(507);
+    expect(r.body.code).toBe("insufficient_space");
+    expect((await readFile(join(modelDir(), "sub/extra.bin"))).equals(extra)).toBe(true);
+    const a = (await h.api<{ archives: Archive[] }>("GET", "/api/archives")).body.archives[0]!;
+    expect(a).toMatchObject({ sha: SHA1, complete: true, nFiles: 4 });
+  });
+
   it("finds corrupted files and repairs them", async () => {
     await archiveAndWait();
     const target = join(modelDir(), "model.safetensors");
