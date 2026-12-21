@@ -1211,9 +1211,58 @@ describe("HF mirror security and snapshot integrity", () => {
       expect(Buffer.from(await sResolve.arrayBuffer())).toEqual(configBuf);
     }
 
+    // 4. Datasets named `resolve` and repos with percent-encoded slash revisions + spaces in filenames.
+    hub.setRepo("datasets/acme/resolve", {
+      sha: SHA1,
+      files: { "data.csv": Buffer.from("a,b\n") },
+    });
+    await archiveRepo("datasets/acme/resolve");
+    const dsResolve = await fetch(`${base}/hf/datasets/acme/resolve/resolve/main/data.csv`, {
+      headers: authHeader(secret),
+    });
+    expect(dsResolve.status).toBe(200);
+    expect(await dsResolve.text()).toBe("a,b\n");
+
+    const slashRevDir = join(h.ctx.config.archiveDir, "acme", "slash-rev");
+    await mkdir(slashRevDir, { recursive: true });
+    const spacedBuf = Buffer.from("spaced-bytes");
+    await writeFile(join(slashRevDir, "my weights.bin"), spacedBuf);
+    await writeMeta(slashRevDir, {
+      version: 1,
+      repoId: "acme/slash-rev",
+      revision: "releases/v1",
+      sha: SHA1,
+      archivedAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      fullSnapshot: true,
+      pipelineTag: null,
+      libraryName: null,
+      files: [
+        { path: "my weights.bin", size: spacedBuf.length, lfs: false, rhash: gitBlob(spacedBuf) },
+      ],
+      refetch: [],
+    });
+    const stores = (await h.api<{ stores: Array<{ id: string }> }>("GET", "/api/stores")).body
+      .stores;
+    await h.api("POST", `/api/stores/${stores[0]!.id}/import`, {});
+
+    const revInfo = await fetch(`${base}/hf/api/models/acme/slash-rev/revision/releases%2Fv1`, {
+      headers: authHeader(secret),
+    });
+    expect(revInfo.status).toBe(200);
+    expect(await revInfo.json()).toMatchObject({ id: "acme/slash-rev", sha: SHA1 });
+
+    const revFile = await fetch(
+      `${base}/hf/acme/slash-rev/resolve/releases%2Fv1/my%20weights.bin`,
+      { headers: authHeader(secret) },
+    );
+    expect(revFile.status).toBe(200);
+    expect(Buffer.from(await revFile.arrayBuffer())).toEqual(spacedBuf);
+
     hub.repos.delete(mixed);
     hub.repos.delete("acme/resolve");
     hub.repos.delete("acme/tree");
     hub.repos.delete("acme/revision");
+    hub.repos.delete("datasets/acme/resolve");
   });
 });

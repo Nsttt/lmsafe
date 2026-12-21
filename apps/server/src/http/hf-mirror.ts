@@ -275,18 +275,15 @@ function hubCommitting(reply: FastifyReply) {
     .send({ error: "Archive update is committing; retry shortly" });
 }
 
-interface RepoParams {
-  owner?: string;
-  name: string;
-  revision?: string;
-  "*"?: string;
-}
-
-function decodeRawTail(rawUrl: string, prefix: string): string[] | "malformed" {
+function decodeRawTail(
+  rawUrl: string,
+  prefix: string,
+  stripTrailingSlash = true,
+): string[] | "malformed" {
   const rawPath = rawUrl.split("?", 1)[0] ?? "";
   if (!rawPath.startsWith(prefix)) return [];
   let tail = rawPath.slice(prefix.length);
-  if (tail.endsWith("/")) tail = tail.slice(0, -1);
+  if (stripTrailingSlash && tail.endsWith("/")) tail = tail.slice(0, -1);
   if (!tail) return [];
   const rawSegs = tail.split("/");
   const out: string[] = [];
@@ -486,34 +483,13 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
 
   // ----------------------------------------------------------- file resolve
 
-  const handleResolve = (type: RepoType) => async (req: FastifyRequest, reply: FastifyReply) => {
-    const p = req.params as RepoParams;
-    let revision = p.revision;
-    let rel = p["*"] ?? "";
-    const repoId = parseRepoId(type, p.owner, p.name);
-    let loaded: LoadRepoResult = repoId
-      ? await loadArchivedRepo(ctx, repoId)
-      : { kind: "not_found" };
-
-    // find-my-way prefers static segments, so `/<owner>/resolve/resolve/<rev>/<path>`
-    // matches `/:name/resolve/:revision/*` with `revision === "resolve"`. Fall back to `<owner>/resolve`.
-    if (loaded.kind === "not_found" && !p.owner && revision === "resolve" && rel) {
-      const slash = rel.indexOf("/");
-      if (slash > 0 && slash < rel.length - 1) {
-        const altRev = rel.slice(0, slash);
-        const altRel = rel.slice(slash + 1);
-        const altId = parseRepoId(type, p.name, "resolve");
-        if (altId) {
-          const alt = await loadArchivedRepo(ctx, altId);
-          if (alt.kind !== "not_found") {
-            loaded = alt;
-            revision = altRev;
-            rel = altRel;
-          }
-        }
-      }
-    }
-
+  async function sendResolveFile(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    loaded: LoadRepoResult,
+    revision: string,
+    rel: string,
+  ) {
     if (loaded.kind === "committing") return hubCommitting(reply);
     if (loaded.kind === "not_found") {
       return hubNotFound(reply, "RepoNotFound", "Repository not found");
@@ -607,18 +583,63 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     } finally {
       if (!handedOff) await opened.fh.close().catch(() => {});
     }
-  };
-
-  for (const [url, type] of [
-    [`${HF_PREFIX}/:owner/:name/resolve/:revision/*`, "model"],
-    [`${HF_PREFIX}/:name/resolve/:revision/*`, "model"],
-    [`${HF_PREFIX}/datasets/:owner/:name/resolve/:revision/*`, "dataset"],
-    [`${HF_PREFIX}/datasets/:name/resolve/:revision/*`, "dataset"],
-  ] as const) {
-    app.route({
-      method: ["GET", "HEAD"],
-      url,
-      handler: handleResolve(type),
-    });
   }
+
+  /**
+   * Dispatch `/hf/<repo>/resolve/<revision>/<path>` and
+   * `/hf/datasets/<repo>/resolve/<revision>/<path>` by decoded segment shape,
+   * matching the `/hf/api/*` dispatcher so repos named `resolve`, legacy
+   * single-segment ids, and percent-encoded revisions all resolve consistently.
+   */
+  app.route({
+    method: ["GET", "HEAD"],
+    url: `${HF_PREFIX}/*`,
+    handler: async (req, reply) => {
+      const segs = decodeRawTail(req.url, `${HF_PREFIX}/`, false);
+      if (segs === "malformed") return reply.code(400).send({ error: "Bad request" });
+      if (segs.length < 4 || segs[0] === "api") {
+        return reply.code(404).send({ error: "Not found" });
+      }
+
+      const isDataset = segs[0] === "datasets";
+      const type: RepoType = isDataset ? "dataset" : "model";
+      const rest = isDataset ? segs.slice(1) : segs;
+
+      let loaded: LoadRepoResult;
+      let revision: string;
+      let fileSegs: string[];
+
+      if (rest.length >= 5 && rest[1] === "resolve" && rest[2] === "resolve") {
+        // Ambiguous `<owner>/resolve/resolve/<rev>/<file>` vs legacy `<name>/resolve/resolve/<file>`.
+        const singleId = parseRepoId(type, undefined, rest[0]!);
+        const single = singleId
+          ? await loadArchivedRepo(ctx, singleId)
+          : ({ kind: "not_found" } as const);
+        if (single.kind !== "not_found") {
+          loaded = single;
+          revision = rest[2]!;
+          fileSegs = rest.slice(3);
+        } else {
+          const twoId = parseRepoId(type, rest[0], "resolve");
+          loaded = twoId ? await loadArchivedRepo(ctx, twoId) : { kind: "not_found" };
+          revision = rest[3]!;
+          fileSegs = rest.slice(4);
+        }
+      } else if (rest.length >= 5 && rest[2] === "resolve") {
+        const twoId = parseRepoId(type, rest[0], rest[1]!);
+        loaded = twoId ? await loadArchivedRepo(ctx, twoId) : { kind: "not_found" };
+        revision = rest[3]!;
+        fileSegs = rest.slice(4);
+      } else if (rest.length >= 4 && rest[1] === "resolve") {
+        const singleId = parseRepoId(type, undefined, rest[0]!);
+        loaded = singleId ? await loadArchivedRepo(ctx, singleId) : { kind: "not_found" };
+        revision = rest[2]!;
+        fileSegs = rest.slice(3);
+      } else {
+        return reply.code(404).send({ error: "Not found" });
+      }
+
+      return sendResolveFile(req, reply, loaded, revision, fileSegs.join("/"));
+    },
+  });
 }

@@ -76,6 +76,12 @@ endpoint, so Claude Code or any other MCP client can search the Hub, archive a m
 for updates and follow the jobs, with the same rules as the web app. See
 [Agents and scripts (MCP)](#agents-and-scripts-mcp).
 
+**Serve archived repos as a local Hub mirror.** LMSafe exposes a read-only Hugging Face Hub
+mirror at `/hf` for repositories already in your stores. Point `HF_ENDPOINT` at
+`https://models.example.com/hf` with a Settings API token (read-only is enough) and tools such as
+`hf download`, `huggingface_hub`, vLLM, and mlx-lm pull verified weights over LAN with byte-range
+resume. Unarchived repos return `404` and requests never proxy upstream.
+
 **Your data stays readable without the app.** Each archive directory holds the files exactly as
 on the Hub plus a `.lmsafe.json` describing the archive. Models live at `<store>/<owner>/<name>/`
 and datasets at `<store>/datasets/<owner>/<name>/`, the same paths huggingface.co uses. The database is only a cache of those
@@ -327,12 +333,12 @@ Only a SHA-256 of the session id is stored. Every mutating request needs an `X-L
 which cross-site pages cannot send without a CORS preflight the server never grants. Cross-site
 fetches are refused via `Sec-Fetch-Site`. Responses carry a strict CSP, `X-Frame-Options: DENY`
 and HSTS over https. Repo ids and file paths from the Hub are validated before they touch the
-filesystem. MCP access tokens (from OAuth sign-in or Settings) are stored as SHA-256 hashes too,
-are accepted only in the `Authorization` header (never as a cookie, so there is nothing for a
-cross-site page to ride on) and open the MCP endpoint only, never the cookie API. Approving an
-app takes a signed-in session and the CSRF header; redirect addresses must be registered exactly
-(https, loopback http, or an app's own scheme), and an unverified one never receives a code or an
-error.
+filesystem. API tokens (from OAuth sign-in or Settings) are stored as SHA-256 hashes too and are accepted
+only in the `Authorization` header (never as a cookie, so there is nothing for a cross-site page
+to ride on): OAuth grants open `/mcp` only, Settings tokens open `/mcp` and the read-only `/hf`
+Hub mirror, and neither opens the cookie API. Approving an app takes a signed-in session and the
+CSRF header; redirect addresses must be registered exactly (https, loopback http, or an app's own
+scheme), and an unverified one never receives a code or an error.
 
 ## Development
 
