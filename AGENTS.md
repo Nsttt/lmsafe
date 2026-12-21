@@ -41,3 +41,6 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
   OAuth server (`auth/oauth.ts`, `http/oauth-routes.ts`); approving needs a session. Tools call the
   same services as the routes; mutating tools go below the read-only cutoff in `tools.ts`, Hub ones
   pass `{ hub: true }`. Never add tools that manage sign-in or MCP access.
+- **Notifications:** `services/notifications.ts`, fire-and-forget (timeout, bounded retries,
+  log only); never await delivery from jobs or the scheduler. Payload v1 is documented in
+  `apps/site/src/docs/notifications.md`: add fields, never change them. Config stays off MCP.
