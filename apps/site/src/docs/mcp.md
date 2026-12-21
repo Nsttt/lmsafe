@@ -26,7 +26,7 @@ Ask the client to list your stores and their free space. Compare its answer with
 
 Create a token under **Settings → MCP access**. Save it in your secret manager when LMSafe shows it. Configure your client to send it as a bearer token in the `Authorization` header to `/mcp`.
 
-The MCP token only opens that endpoint. LMSafe keeps the Hugging Face token on the server.
+A Settings token opens `/mcp` and the read-only `/hf` Hub mirror (not the web API), while browser OAuth sign-in grants open `/mcp` only. LMSafe keeps the Hugging Face token on the server.
 
 ## Revoke access
 
