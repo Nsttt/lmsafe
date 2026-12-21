@@ -566,6 +566,78 @@ describe("discover", () => {
     expect(detail.body.files).toHaveLength(4);
   });
 
+  it("estimates memory from dtype metadata and config.json, and per GGUF quant", async () => {
+    const arch = {
+      architectures: ["Qwen2ForCausalLM"],
+      num_hidden_layers: 4,
+      num_attention_heads: 8,
+      num_key_value_heads: 2,
+      hidden_size: 512,
+      max_position_embeddings: 4096,
+    };
+    hub.setRepo("org/llm", {
+      sha: SHA1,
+      safetensors: { BF16: 1_000_000, F32: 1000 },
+      files: {
+        "config.json": Buffer.from(JSON.stringify(arch)),
+        "model.safetensors": bytes(2048, 3),
+      },
+    });
+    // A GGUF repo without a config: the architecture comes from the quantized base.
+    hub.setRepo("org/llm-GGUF", {
+      sha: SHA2,
+      tags: ["gguf", "base_model:quantized:org/llm"],
+      files: {
+        "llm-Q4_K_M.gguf": bytes(1500, 4),
+        "llm-Q8_0-00001-of-00002.gguf": bytes(1200, 5),
+        "llm-Q8_0-00002-of-00002.gguf": bytes(1300, 6),
+        "mmproj-llm-f16.gguf": bytes(1100, 7),
+      },
+    });
+    // KV cache: 4 layers × 2 (K,V) × 2 KV heads × 64 head dim × 4096 tokens × 2 bytes
+    const kv = 4 * 2 * 2 * 64 * 4096 * 2;
+
+    const llm = (await h.api<HubModelDetail>("GET", "/api/hub/model?repoId=org/llm")).body;
+    const llmWeights = 1_000_000 * 2 + 1000 * 4;
+    expect(llm.memory.contextTokens).toBe(4096); // capped at max_position_embeddings
+    expect(llm.memory.architecture).toEqual({
+      source: "repo",
+      repoId: "org/llm",
+      maxContextTokens: 4096,
+    });
+    expect(llm.memory.model).toEqual({
+      source: "safetensors",
+      dtypes: ["BF16", "F32"],
+      weightsBytes: llmWeights,
+      overheadBytes: Math.round(llmWeights * 0.1),
+      kvCacheBytes: kv,
+      totalBytes: llmWeights + Math.round(llmWeights * 0.1) + kv,
+    });
+    expect(llm.memory.gguf).toEqual([]);
+
+    const gguf = (await h.api<HubModelDetail>("GET", "/api/hub/model?repoId=org/llm-GGUF")).body;
+    expect(gguf.memory.architecture?.source).toBe("base-model");
+    expect(gguf.memory.model).toBeNull();
+    expect(
+      gguf.memory.gguf.map((v) => [v.quant, v.bytes, v.paths.length, v.estimate?.totalBytes]),
+    ).toEqual([
+      ["Q4_K_M", 1500, 1, 1500 + 150 + kv],
+      ["Q8_0", 2500, 2, 2500 + 250 + kv],
+      ["F16", 1100, 1, undefined],
+    ]);
+    expect(gguf.memory.gguf[2]?.projector).toBe(true);
+
+    // The stock test repo's config has no layer counts: weights known, KV cache unknown.
+    const plain = (await h.api<HubModelDetail>("GET", `/api/hub/model?repoId=${REPO}`)).body;
+    expect(plain.memory.architecture).toBeNull();
+    expect(plain.memory.model).toMatchObject({
+      source: "files",
+      weightsBytes: weights.length,
+      kvCacheBytes: null,
+      totalBytes: null,
+    });
+  });
+
   it("serves author avatars as cached https redirects", async () => {
     const ok = await h.api("GET", "/api/hub/avatar?author=org");
     expect(ok.status).toBe(302);
@@ -577,6 +649,24 @@ describe("discover", () => {
 
   it("rejects unsafe repo ids", async () => {
     expect((await h.api("GET", "/api/hub/model?repoId=../../etc")).status).toBe(400);
+  });
+});
+
+describe("vram setting", () => {
+  beforeEach(() => h.login());
+
+  it("stores, validates and clears the operator's GPU memory", async () => {
+    expect((await h.api<Settings>("GET", "/api/settings")).body.vramBytes).toBeNull();
+    const GiB = 1024 ** 3;
+    const set = await h.api<Settings>("PUT", "/api/settings/vram", { vramBytes: 24 * GiB });
+    expect(set.status).toBe(200);
+    expect(set.body.vramBytes).toBe(24 * GiB);
+    expect((await h.api<Settings>("GET", "/api/settings")).body.vramBytes).toBe(24 * GiB);
+    for (const bad of [0, -1, 1.5, "24"]) {
+      expect((await h.api("PUT", "/api/settings/vram", { vramBytes: bad })).status).toBe(400);
+    }
+    const cleared = await h.api<Settings>("PUT", "/api/settings/vram", { vramBytes: null });
+    expect(cleared.body.vramBytes).toBeNull();
   });
 });
 

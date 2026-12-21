@@ -20,6 +20,8 @@ export interface FakeRepo {
   pipelineTag?: string;
   /** Hub tags, e.g. "task_categories:question-answering" on datasets. */
   tags?: string[];
+  /** Hub `safetensors` metadata for models: element count per dtype. */
+  safetensors?: Record<string, number>;
 }
 
 const DATASET = "datasets/";
@@ -169,8 +171,16 @@ export class FakeHub {
         likes: 1,
         pipeline_tag: repo.pipelineTag,
         gated: repo.gated ? "manual" : false,
-        tags: ["safetensors", "region:us", "license:mit"],
+        tags: ["safetensors", "region:us", "license:mit", ...(repo.tags ?? [])],
         cardData: { license: "mit" },
+        ...(repo.safetensors
+          ? {
+              safetensors: {
+                parameters: repo.safetensors,
+                total: Object.values(repo.safetensors).reduce((n, c) => n + c, 0),
+              },
+            }
+          : {}),
       });
     }
 
@@ -194,7 +204,8 @@ export class FakeHub {
     if (resolve) {
       const repo = this.repos.get(resolve[1]!);
       const file = repo?.files[resolve[3]!];
-      if (!repo || !file || resolve[2] !== repo.sha) return json(res, 404, { error: "not found" });
+      const revision = resolve[2] === "main" ? repo?.sha : resolve[2];
+      if (!repo || !file || revision !== repo.sha) return json(res, 404, { error: "not found" });
       if (repo.gated && !this.#authorized(req)) return json(res, 401, { error: "gated" });
       if (file.length >= LFS_THRESHOLD) {
         res.writeHead(302, {

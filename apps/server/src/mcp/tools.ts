@@ -16,6 +16,10 @@ import {
   HubSort,
   isValidRepoId,
   LIBRARIES,
+  type MemoryEstimate,
+  type MemoryFigure,
+  memoryFit,
+  OVERHEAD_RATIO,
   repoType,
   TASK_GROUPS,
 } from "@lmsafe/shared";
@@ -32,6 +36,19 @@ import { VERSION } from "../version.ts";
 
 /** Files listed inline by `get_repo`; `list_files` pages through the rest. */
 const REPO_FILES_INLINE = 200;
+
+/** The memory estimate with a fit verdict on each figure, when the operator set their VRAM. */
+function memoryWithFit(memory: MemoryEstimate, vramBytes: number | null) {
+  const verdict = (f: MemoryFigure | null) => (f && vramBytes ? memoryFit(f, vramBytes) : null);
+  return {
+    ...memory,
+    vramBytes,
+    assumptions: `Estimates, not measurements. Weights from safetensors dtype metadata or file sizes (GGUF: file size); KV cache in fp16 at contextTokens, assuming full attention on every layer; overhead is ${OVERHEAD_RATIO * 100}% of weights. Null means unknown. fit: "uncertain" means the weights fit but the KV cache is unknown.`,
+    model: memory.model ? { ...memory.model, fit: verdict(memory.model) } : null,
+    gguf: memory.gguf.map((v) => ({ ...v, fit: verdict(v.estimate) })),
+  };
+}
+
 const MAX_FILES_LIMIT = 2000;
 
 const INSTRUCTIONS = `LMSafe keeps local, verified copies ("archives") of Hugging Face models and datasets.
@@ -203,7 +220,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     "get_repo",
     {
       title: "Model or dataset details",
-      description: `Hub details for one model or dataset: commit sha, license, tags, total size and files (the first ${REPO_FILES_INLINE}; use list_files for all), plus the model/dataset card on request.`,
+      description: `Hub details for one model or dataset: commit sha, license, tags, total size and files (the first ${REPO_FILES_INLINE}; use list_files for all), plus the model/dataset card on request. Models include a memory (VRAM) estimate, per GGUF quant file too, marked with whether it fits the GPU memory set in Settings.`,
       inputSchema: z.object({
         repoId,
         includeCard: z
@@ -222,6 +239,9 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
         const { files, card, cardBaseUrl, ...rest } = detail;
         return {
           ...rest,
+          ...("memory" in rest
+            ? { memory: memoryWithFit(rest.memory, ctx.settings.vramBytes()) }
+            : {}),
           nFiles: files.length,
           files: files.slice(0, REPO_FILES_INLINE),
           filesTruncated: files.length > REPO_FILES_INLINE,
@@ -388,7 +408,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     {
       title: "Settings",
       description:
-        "How LMSafe is set up: the Hugging Face token (masked, and the account it belongs to), the download engine's limits, and where the database lives.",
+        "How LMSafe is set up: the Hugging Face token (masked, and the account it belongs to), the download engine's limits, where the database lives, and the GPU memory (vramBytes) models are checked against.",
       annotations: READ_HUB,
     },
     run(() => settingsView(ctx)),

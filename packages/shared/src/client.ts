@@ -221,6 +221,9 @@ export function createApiClient(options: ClientOptions = {}) {
       get: () => get<Settings>("/api/settings"),
       setHfToken: (token: string | null) =>
         request<Settings>("PUT", "/api/settings/hf-token", { body: { token } }),
+      /** GPU memory for the fit marks on model pages; null clears it. */
+      setVram: (vramBytes: number | null) =>
+        request<Settings>("PUT", "/api/settings/vram", { body: { vramBytes } }),
       /** Change the admin password created on first run (not one set in the environment). */
       changePassword: (current: string, password: string) =>
         request<{ ok: true }>("PUT", "/api/settings/password", { body: { current, password } }),
