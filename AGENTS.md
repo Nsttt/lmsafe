@@ -11,7 +11,9 @@ test in `apps/server/test/` when it fits (the fake Hub/CDN/OIDC fixtures cover m
 ## Rules
 
 - **API contract lives in `packages/shared`.** Change `schemas.ts`/`client.ts` first, then server and
-  web. Repo ids go in query strings or bodies, never in URL paths (they contain `/`).
+  web. Repo ids go in query strings or bodies, never in URL paths (they contain `/`). Exception: the
+  read-only Hub mirror under `/hf`, where Hugging Face client compatibility requires repo ids in URL
+  paths.
 - **Repo ids:** models are `owner/name`, datasets `datasets/owner/name` (the Hub reserves
   "datasets", so they never collide). That one string keys archives, jobs, `.lmsafe.json` and the
   store path; use `repoType`/`bareRepoId`/`toRepoId` from `packages/shared/src/repo.ts`, and only

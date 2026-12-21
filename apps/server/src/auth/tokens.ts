@@ -44,10 +44,11 @@ const newSecret = () => TOKEN_PREFIX + randomBytes(32).toString("base64url");
 const isSecret = (raw: string | undefined): raw is string =>
   Boolean(raw?.startsWith(TOKEN_PREFIX)) && (raw?.length ?? 0) <= 128;
 
-/** Who a verified token belongs to, as the MCP tools see it. */
+/** Who a verified token belongs to, as the MCP tools and Hub mirror see it. */
 export interface TokenPrincipal {
   id: string;
   name: string;
+  kind: "token" | "oauth";
   readOnly: boolean;
 }
 
@@ -176,7 +177,12 @@ export class ApiTokenService {
     if (!row.lastUsedAt || Date.now() - Date.parse(row.lastUsedAt) > TOUCH_INTERVAL_MS) {
       touchApiToken.runSync(this.#db, { id: row.id, now: nowIso() });
     }
-    return { id: row.id, name: row.name, readOnly: row.readOnly };
+    return {
+      id: row.id,
+      name: row.name,
+      kind: row.oauth ? "oauth" : "token",
+      readOnly: row.readOnly,
+    };
   }
 
   /** False when no such token exists. */

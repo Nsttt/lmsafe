@@ -10,6 +10,7 @@ import { nowIso } from "../db/index.ts";
 import deleteFileHash from "../db/queries/delete_file_hash.sql";
 import type { Row as ArchiveRow } from "../db/queries/get_archive.sql";
 import getArchive from "../db/queries/get_archive.sql";
+import getArchiveCi from "../db/queries/get_archive_ci.sql";
 import listArchives from "../db/queries/list_archives.sql";
 import setFileHash from "../db/queries/set_file_hash.sql";
 import upsertArchive from "../db/queries/upsert_archive.sql";
@@ -60,6 +61,14 @@ export function toApiArchive(rec: ArchiveRecord): Archive {
 
 export function findArchive(db: Db, repoId: string): ArchiveRecord | null {
   const row = getArchive.runSync(db, { repoId });
+  return row ? toRecord(row) : null;
+}
+
+/** Exact lookup first, falling back to case-insensitive match (the Hub treats ids case-insensitively). */
+export function findArchiveCaseInsensitive(db: Db, repoId: string): ArchiveRecord | null {
+  const exact = findArchive(db, repoId);
+  if (exact) return exact;
+  const row = getArchiveCi.runSync(db, { repoId });
   return row ? toRecord(row) : null;
 }
 

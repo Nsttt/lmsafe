@@ -229,10 +229,12 @@ export async function buildApp(
       return;
     }
     if (isHfMirrorPath(route, rawPath)) {
-      // Read-only Hub mirror: Bearer API token only (never cookies), GET/HEAD/OPTIONS only.
+      // Read-only Hub mirror: Settings API tokens only (never cookies or MCP OAuth grants),
+      // GET/HEAD/OPTIONS only.
       reply.header("Cache-Control", "private, no-store");
       const presented = bearerToken(req.headers.authorization);
-      req.apiToken = ctx.tokens.verify(presented);
+      const verified = ctx.tokens.verify(presented);
+      req.apiToken = verified?.kind === "token" ? verified : null;
       if (!req.apiToken) {
         reply.header("WWW-Authenticate", "Bearer");
         return reply.code(401).send({ error: "Unauthorized" });

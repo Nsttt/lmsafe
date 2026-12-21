@@ -523,8 +523,8 @@ function HubMirrorCard() {
             <code className="num text-foreground">huggingface_hub</code>,{" "}
             <code className="num text-foreground">hf download</code>, vLLM, mlx-lm and other clients
             that honor <code className="num text-foreground">HF_ENDPOINT</code>. Unarchived
-            repositories return 404 and requests never proxy upstream. Authenticate with any token
-            created above; a read-only token is enough.
+            repositories return 404 and requests never proxy upstream. Authenticate with a Settings
+            token created above; a read-only token is enough.
           </CardDescription>
         </div>
         <Badge tone="outline">Read-only</Badge>
