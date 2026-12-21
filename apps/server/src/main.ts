@@ -20,7 +20,9 @@ logger.info(
   { version: VERSION, home: config.home, archiveDir: config.archiveDir },
   "starting LMSafe",
 );
-for (const name of config.deprecatedEnv) logger.warn(`deprecated setting: ${name}`);
+for (const name of config.deprecatedEnv) {
+  logger.warn(`deprecated setting: ${name}`);
+}
 if (config.host !== "127.0.0.1" && config.host !== "localhost" && !config.publicUrl) {
   logger.warn("listening on a public interface without LMSAFE_PUBLIC_URL; serve it behind HTTPS");
 }
@@ -28,9 +30,9 @@ if (config.host !== "127.0.0.1" && config.host !== "localhost" && !config.public
 let ctx: Awaited<ReturnType<typeof createContext>>;
 try {
   ctx = await createContext(config, logger);
-} catch (err) {
+} catch (error) {
   // A locked database or an unwritable home is an operator problem: say so plainly.
-  logger.fatal(err instanceof DatabaseLockedError ? err.message : err, "could not start");
+  logger.fatal(error instanceof DatabaseLockedError ? error.message : error, "could not start");
   process.exit(1);
 }
 if (!ctx.config.oidc && ctx.passwords.source() === "none" && ctx.passwords.wasConfigured()) {
@@ -52,7 +54,9 @@ await app.listen({ host: config.host, port: config.port });
 
 let stopping = false;
 async function shutdown(signal: string) {
-  if (stopping) return;
+  if (stopping) {
+    return;
+  }
   stopping = true;
   logger.info({ signal }, "shutting down");
   // Never hang: a stuck connection or job must not block a restart forever.

@@ -11,7 +11,9 @@ import { describeEffective, describeWindow, hasLimits } from "./describe.ts";
  */
 export function BandwidthNotice({ className }: { className?: string }) {
   const { data } = useQuery(bandwidthQuery);
-  if (!data || !hasLimits(data)) return null;
+  if (!data || !hasLimits(data)) {
+    return null;
+  }
   const paused = data.effective.limit === "paused";
   const inForce =
     data.effective.window !== null ? data.schedule.windows[data.effective.window] : null;

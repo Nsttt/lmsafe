@@ -1,5 +1,4 @@
 ---
-
 title: HTTPS and sign-in
 description: Put LMSafe behind a reverse proxy and choose who can sign in with a password or OpenID Connect.
 section: Administration

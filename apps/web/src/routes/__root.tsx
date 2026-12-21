@@ -40,7 +40,7 @@ function NotFound() {
     <div className="grid min-h-[60dvh] place-items-center px-4">
       <div className="grid justify-items-center gap-3 text-center">
         <p className="num text-sm text-muted-foreground">404</p>
-        <h1 className="text-xl font-semibold tracking-tight">This page doesn't exist</h1>
+        <h1 className="text-xl font-semibold tracking-tight">This page doesn’t exist</h1>
         <Button asChild variant="secondary">
           <Link to="/">Back to overview</Link>
         </Button>

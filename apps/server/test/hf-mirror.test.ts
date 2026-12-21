@@ -116,7 +116,7 @@ async function archiveRepo(repoId: string): Promise<void> {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   await h.waitFor(settled(repoId, "download"));
   await h.waitFor(settled(repoId, "verify"));
-  const list = await h.api<{ archives: Archive[] }>("GET", "/api/archives");
+  const list = await h.api<{ archives: Array<Archive> }>("GET", "/api/archives");
   const arch = list.body.archives.find((a) => a.repoId === repoId);
   expect(arch?.complete).toBe(true);
 }
@@ -379,7 +379,7 @@ describe("HF mirror models, datasets, tree, and file resolve", () => {
     ]) {
       const res = await fetch(`${base}${url}`, { headers: authHeader(secret) });
       expect(res.status, url).toBe(200);
-      const body = (await res.json()) as { id: string; sha: string; siblings: unknown[] };
+      const body = (await res.json()) as { id: string; sha: string; siblings: Array<unknown> };
       expect(body).toMatchObject({ id: "org/corpus", sha: SHA1 });
       expect(body.siblings).toHaveLength(2);
     }
@@ -980,7 +980,9 @@ describe("HF mirror security and snapshot integrity", () => {
       const current = (await readMeta(dir))!;
       const files = current.files.map((f) => {
         const next = overrides[f.path];
-        if (!next) return f;
+        if (!next) {
+          return f;
+        }
         return { ...f, size: next.length, rhash: gitBlob(next) };
       });
       for (const [rel, buf] of Object.entries(overrides)) {
@@ -1068,7 +1070,9 @@ describe("HF mirror security and snapshot integrity", () => {
       });
 
       commitHooks.beforeMove = (rel) => {
-        if (rel === "README.md") throw new Error("simulated crash mid-commit");
+        if (rel === "README.md") {
+          throw new Error("simulated crash mid-commit");
+        }
       };
       hfMirrorHooks.beforeOpen = async () => {
         hfMirrorHooks.beforeOpen = null;
@@ -1098,7 +1102,9 @@ describe("HF mirror security and snapshot integrity", () => {
         "README.md": readmeV5,
       });
       commitHooks.beforeMove = (rel) => {
-        if (rel === "README.md") throw new Error("simulated crash mid-commit");
+        if (rel === "README.md") {
+          throw new Error("simulated crash mid-commit");
+        }
       };
       hfMirrorHooks.beforeOpen = async () => {
         hfMirrorHooks.beforeOpen = null;

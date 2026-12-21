@@ -1,5 +1,5 @@
 import { AlertDialog as AlertPrimitive } from "radix-ui";
-import type * as React from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 import { Button } from "./button.tsx";
 
@@ -22,12 +22,12 @@ export function ConfirmDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description?: React.ReactNode;
+  description?: ReactNode;
   confirmLabel?: string;
   destructive?: boolean;
   loading?: boolean;
   onConfirm: () => void;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <AlertPrimitive.Root open={open} onOpenChange={onOpenChange}>

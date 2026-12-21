@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type * as React from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
 export function PageHeader({
@@ -9,8 +9,8 @@ export function PageHeader({
   className,
 }: {
   title: string;
-  description?: React.ReactNode;
-  actions?: React.ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
   className?: string;
 }) {
   return (
@@ -28,7 +28,7 @@ export function PageHeader({
   );
 }
 
-export function Page({ children, className }: { children: React.ReactNode; className?: string }) {
+export function Page({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
       className={cn(
@@ -46,8 +46,8 @@ export function SectionTitle({
   action,
   className,
 }: {
-  children: React.ReactNode;
-  action?: React.ReactNode;
+  children: ReactNode;
+  action?: ReactNode;
   className?: string;
 }) {
   return (
@@ -67,8 +67,8 @@ export function EmptyState({
 }: {
   icon: LucideIcon;
   title: string;
-  description?: React.ReactNode;
-  action?: React.ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
   className?: string;
 }) {
   return (

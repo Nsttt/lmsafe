@@ -1,8 +1,8 @@
 import { Label as LabelPrimitive } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
-export function Input({ className, type = "text", ...props }: React.ComponentProps<"input">) {
+export function Input({ className, type = "text", ...props }: ComponentProps<"input">) {
   return (
     <input
       type={type}
@@ -16,7 +16,7 @@ export function Input({ className, type = "text", ...props }: React.ComponentPro
   );
 }
 
-export function Label({ className, ...props }: React.ComponentProps<typeof LabelPrimitive.Root>) {
+export function Label({ className, ...props }: ComponentProps<typeof LabelPrimitive.Root>) {
   return (
     <LabelPrimitive.Root
       className={cn("text-sm font-medium leading-none select-none", className)}
@@ -34,10 +34,10 @@ export function Field({
   className,
 }: {
   label: string;
-  hint?: React.ReactNode;
+  hint?: ReactNode;
   error?: string | null;
   htmlFor: string;
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
 }) {
   return (

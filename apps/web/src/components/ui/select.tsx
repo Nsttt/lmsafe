@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
 export const Select = SelectPrimitive.Root;
@@ -10,7 +10,7 @@ export function SelectTrigger({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+}: ComponentProps<typeof SelectPrimitive.Trigger>) {
   return (
     <SelectPrimitive.Trigger
       className={cn(
@@ -32,7 +32,7 @@ export function SelectContent({
   children,
   position = "popper",
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
+}: ComponentProps<typeof SelectPrimitive.Content>) {
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -55,7 +55,7 @@ export function SelectItem({
   children,
   hint,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item> & { hint?: React.ReactNode }) {
+}: ComponentProps<typeof SelectPrimitive.Item> & { hint?: ReactNode }) {
   return (
     <SelectPrimitive.Item
       className={cn(

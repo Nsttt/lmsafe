@@ -357,7 +357,8 @@ pnpm dev                # API on :7860 (watch mode) + web on http://localhost:51
 
 | Command                                      | What it does                                                        |
 | -------------------------------------------- | ------------------------------------------------------------------- |
-| `pnpm check`                                 | Biome lint + typecheck (including SQL) + all tests                  |
+| `pnpm check`                                 | oxlint + oxfmt check + tsrs typecheck (including SQL) + all tests   |
+| `pnpm format`                                | Apply oxlint autofixes, then format with oxfmt                      |
 | `pnpm test`                                  | Unit and integration tests (fake Hub, fake CDN, fake OIDC provider) |
 | `pnpm build`                                 | Web app + server bundle                                             |
 | `pnpm --filter @lmsafe/server db:new <name>` | Write a migration after editing `reylo/schema.sql`                  |

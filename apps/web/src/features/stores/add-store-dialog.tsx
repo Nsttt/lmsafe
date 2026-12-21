@@ -37,7 +37,9 @@ export function AddStoreDialog({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !path.trim() || pathError) return;
+    if (!name.trim() || !path.trim() || pathError) {
+      return;
+    }
     create.mutate();
   };
 
@@ -48,8 +50,8 @@ export function AddStoreDialog({
           <DialogHeader>
             <DialogTitle>Add a data store</DialogTitle>
             <DialogDescription>
-              A directory on the server where models are kept. It's created if missing and must be
-              writable, and it can't overlap another store.
+              A directory on the server where models are kept. It’s created if missing and must be
+              writable, and it can’t overlap another store.
             </DialogDescription>
           </DialogHeader>
           <Field label="Name" htmlFor="store-name">

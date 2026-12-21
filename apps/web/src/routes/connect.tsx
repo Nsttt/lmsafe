@@ -19,17 +19,23 @@ interface ConnectSearch {
  * user here through /oauth/authorize. Only a signed-in user can let it in.
  */
 export const Route = createFileRoute("/connect")({
-  validateSearch: (search: Record<string, unknown>): ConnectSearch => ({
+  validateSearch: (search): ConnectSearch => ({
     request: typeof search.request === "string" ? search.request : undefined,
     error: typeof search.error === "string" ? search.error : undefined,
   }),
   beforeLoad: async ({ context, search, location }) => {
-    if (search.error) return;
+    if (search.error) {
+      return;
+    }
     try {
       const me = await context.queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
-      if (!me.authenticated) throw redirect({ to: "/login", search: { redirect: location.href } });
-    } catch (e) {
-      if (isRedirect(e)) throw e;
+      if (!me.authenticated) {
+        throw redirect({ to: "/login", search: { redirect: location.href } });
+      }
+    } catch (error) {
+      if (isRedirect(error)) {
+        throw error;
+      }
     }
   },
   component: ConnectPage,
@@ -103,7 +109,7 @@ function ConnectPage() {
       >
         <Problem>{error ?? "No sign-in request was given."}</Problem>
         <p className="text-sm text-muted-foreground">
-          Start the connection again from the app. If it keeps failing, remove LMSafe from the app's
+          Start the connection again from the app. If it keeps failing, remove LMSafe from the app’s
           MCP servers and add it again.
         </p>
       </AuthFrame>
@@ -120,8 +126,8 @@ function ConnectPage() {
       });
       setLeaving(true);
       window.location.assign(redirectTo);
-    } catch (err) {
-      setFailure(errorMessage(err));
+    } catch (error_) {
+      setFailure(errorMessage(error_));
       setBusy(null);
     }
   };

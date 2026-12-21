@@ -26,7 +26,7 @@ describe("isValidRepoId", () => {
     "a/../b",
     "..",
     "a/b/c",
-    "a\\b",
+    String.raw`a\b`,
     "a/.hidden",
     "a/b..c",
     "a:b/c",
@@ -55,7 +55,7 @@ describe("isSafeRepoPath", () => {
     expect(isSafeRepoPath("onnx/model.onnx")).toBe(true);
     expect(isSafeRepoPath(".gitattributes")).toBe(true);
   });
-  it.each(["", "/etc/passwd", "a/../../b", "a//b", "a\\b", "./a"])("rejects %s", (p) => {
+  it.each(["", "/etc/passwd", "a/../../b", "a//b", String.raw`a\b`, "./a"])("rejects %s", (p) => {
     expect(isSafeRepoPath(p)).toBe(false);
   });
 });

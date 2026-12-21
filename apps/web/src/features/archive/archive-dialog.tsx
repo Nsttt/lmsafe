@@ -2,7 +2,7 @@ import { formatBytes, repoType } from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { TriangleExclamationPoint } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { RepoId } from "@/components/bits.tsx";
 import { ErrorState } from "@/components/page.tsx";
@@ -39,7 +39,7 @@ export function ArchiveDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Preselect only these paths (defaults to everything not yet on disk). */
-  initialSelection?: readonly string[];
+  initialSelection?: ReadonlyArray<string>;
 }) {
   const navigate = useNavigate();
   const files = useQuery({ ...filesQuery(repoId), enabled: open });
@@ -52,20 +52,19 @@ export function ArchiveDialog({
   const [storeId, setStoreId] = useState<string | undefined>(undefined);
   const [seededFor, setSeededFor] = useState<string | null>(null);
 
-  // Seed the selection (everything not on disk yet) once per repo.
-  useEffect(() => {
-    if (files.data && seededFor !== repoId) {
-      const only = initialSelection ? new Set(initialSelection) : null;
-      setSelected(
-        new Set(
-          files.data.files
-            .filter((f) => !defaultLockReason(f) && (!only || only.has(f.path)))
-            .map((f) => f.path),
-        ),
-      );
-      setSeededFor(repoId);
-    }
-  }, [files.data, repoId, seededFor, initialSelection]);
+  // Seed the selection (everything not on disk yet) once per repo, during render so the first
+  // paint with files already shows it.
+  if (files.data && seededFor !== repoId) {
+    const only = initialSelection ? new Set(initialSelection) : null;
+    setSelected(
+      new Set(
+        files.data.files
+          .filter((f) => !defaultLockReason(f) && (!only || only.has(f.path)))
+          .map((f) => f.path),
+      ),
+    );
+    setSeededFor(repoId);
+  }
 
   const archived = files.data?.archived ?? false;
   const effectiveStoreId =
@@ -74,7 +73,7 @@ export function ArchiveDialog({
     stores.data?.[0]?.id;
   const store = stores.data?.find((s) => s.id === effectiveStoreId);
 
-  const list = files.data?.files ?? [];
+  const list = useMemo(() => files.data?.files ?? [], [files.data]);
   const bytes = selectionBytes(list, selected);
   const lowSpace = store?.freeBytes != null && bytes > store.freeBytes;
   const everything = useMemo(

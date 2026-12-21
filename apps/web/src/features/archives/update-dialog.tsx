@@ -27,11 +27,11 @@ const TONE: Record<DiffStatus, "neutral" | "warning" | "danger" | "accent" | "ou
   removed: "outline",
   unchanged: "neutral",
 };
-const ORDER: DiffStatus[] = ["changed", "missing", "new", "removed", "unchanged"];
+const ORDER: Array<DiffStatus> = ["changed", "missing", "new", "removed", "unchanged"];
 
 type Mode = "changed" | "all";
 
-function bytesFor(diff: UpdateDiff, statuses: DiffStatus[]): number {
+function bytesFor(diff: UpdateDiff, statuses: Array<DiffStatus>): number {
   return diff.files.filter((f) => statuses.includes(f.status)).reduce((s, f) => s + f.size, 0);
 }
 
@@ -56,7 +56,9 @@ export function UpdateDialog({
       removed: 0,
       unchanged: 0,
     };
-    for (const f of diff.data?.files ?? []) c[f.status]++;
+    for (const f of diff.data?.files ?? []) {
+      c[f.status]++;
+    }
     return c;
   }, [diff.data]);
 
@@ -76,7 +78,7 @@ export function UpdateDialog({
   });
 
   const d = diff.data;
-  const options: { value: Mode; title: string; body: string; bytes: number }[] = d
+  const options: Array<{ value: Mode; title: string; body: string; bytes: number }> = d
     ? [
         {
           value: "changed",
@@ -124,16 +126,20 @@ export function UpdateDialog({
         ) : (
           <div className="grid min-h-0 gap-4">
             <div className="flex flex-wrap gap-1.5">
-              {ORDER.filter((s) => counts[s] > 0).map((s) => (
-                <Badge key={s} tone={TONE[s]}>
-                  {counts[s]} {s}
-                </Badge>
-              ))}
+              {ORDER.flatMap((s) =>
+                counts[s] > 0
+                  ? [
+                      <Badge key={s} tone={TONE[s]}>
+                        {counts[s]} {s}
+                      </Badge>,
+                    ]
+                  : [],
+              )}
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Update mode">
               {options.map((o) => (
-                // biome-ignore lint/a11y/useSemanticElements: card-style radio
+                // A card-style radio; a native <input type="radio"> cannot hold this layout.
                 <button
                   key={o.value}
                   type="button"

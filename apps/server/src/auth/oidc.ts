@@ -4,7 +4,20 @@
  * members of given groups, read from a configurable claim (`groups` by default).
  */
 import type { User } from "@lmsafe/shared";
-import * as oidc from "openid-client";
+import {
+  allowInsecureRequests,
+  authorizationCodeGrant,
+  buildAuthorizationUrl,
+  buildEndSessionUrl,
+  calculatePKCECodeChallenge,
+  ClientSecretPost,
+  type Configuration,
+  discovery,
+  None as NoClientAuth,
+  randomNonce,
+  randomPKCECodeVerifier,
+  randomState,
+} from "openid-client";
 import type { Log } from "../events.ts";
 import { AppError } from "../services/errors.ts";
 
@@ -14,7 +27,7 @@ export interface OidcSettings {
   clientSecret: string | null;
   scopes: string;
   label: string;
-  allowedGroups: string[];
+  allowedGroups: Array<string>;
   groupsClaim: string;
   redirectUri: string;
 }
@@ -31,15 +44,22 @@ const MAX_PENDING = 1000;
 
 /** Only same-app relative paths; never "//host" or absolute URLs. */
 export function safeReturnTo(value: unknown): string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/";
-  if (value.includes("\\") || value.startsWith("/api/")) return "/";
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) {
+    return "/";
+  }
+  if (value.includes("\\") || value.startsWith("/api/")) {
+    return "/";
+  }
   return value.slice(0, 512);
 }
+
+/** A non-empty string claim, else null. */
+const claimString = (v: unknown) => (typeof v === "string" && v ? v : null);
 
 export class OidcProvider {
   readonly settings: OidcSettings;
   readonly #log: Log;
-  #config: Promise<oidc.Configuration> | null = null;
+  #config: Promise<Configuration> | null = null;
   readonly #pending = new Map<string, PendingLogin>();
 
   constructor(settings: OidcSettings, log: Log) {
@@ -48,24 +68,24 @@ export class OidcProvider {
   }
 
   /** Discover the provider lazily (and retry after a failure), so startup never depends on the IdP. */
-  #configuration(): Promise<oidc.Configuration> {
+  #configuration(): Promise<Configuration> {
     this.#config ??= (async () => {
       const s = this.settings;
       const issuer = new URL(s.issuer);
       const insecure = issuer.protocol === "http:";
-      const config = await oidc.discovery(
+      const config = await discovery(
         issuer,
         s.clientId,
         s.clientSecret ?? undefined,
-        s.clientSecret ? oidc.ClientSecretPost(s.clientSecret) : oidc.None(),
-        insecure ? { execute: [oidc.allowInsecureRequests] } : undefined,
+        s.clientSecret ? ClientSecretPost(s.clientSecret) : NoClientAuth(),
+        insecure ? { execute: [allowInsecureRequests] } : undefined,
       );
       this.#log.info({ issuer: s.issuer }, "OIDC provider discovered");
       return config;
-    })().catch((err: unknown) => {
+    })().catch((error: unknown) => {
       this.#config = null;
-      this.#log.error({ err: (err as Error).message }, "OIDC discovery failed");
-      throw new AppError(502, `Cannot reach the identity provider: ${(err as Error).message}`);
+      this.#log.error({ err: (error as Error).message }, "OIDC discovery failed");
+      throw new AppError(502, `Cannot reach the identity provider: ${(error as Error).message}`);
     });
     return this.#config;
   }
@@ -73,19 +93,19 @@ export class OidcProvider {
   async authorizationUrl(returnTo: string): Promise<URL> {
     const config = await this.#configuration();
     this.#gc();
-    const verifier = oidc.randomPKCECodeVerifier();
-    const state = oidc.randomState();
-    const nonce = oidc.randomNonce();
+    const verifier = randomPKCECodeVerifier();
+    const state = randomState();
+    const nonce = randomNonce();
     this.#pending.set(state, {
       verifier,
       nonce,
       returnTo: safeReturnTo(returnTo),
       expires: Date.now() + PENDING_TTL_MS,
     });
-    return oidc.buildAuthorizationUrl(config, {
+    return buildAuthorizationUrl(config, {
       redirect_uri: this.settings.redirectUri,
       scope: this.settings.scopes,
-      code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+      code_challenge: await calculatePKCECodeChallenge(verifier),
       code_challenge_method: "S256",
       state,
       nonce,
@@ -108,20 +128,22 @@ export class OidcProvider {
       throw new AppError(400, "Sign-in session expired or invalid; please try again");
     }
     const config = await this.#configuration();
-    let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
+    let tokens: Awaited<ReturnType<typeof authorizationCodeGrant>>;
     try {
-      tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
+      tokens = await authorizationCodeGrant(config, callbackUrl, {
         pkceCodeVerifier: pending.verifier,
         expectedState: state,
         expectedNonce: pending.nonce,
         idTokenExpected: true,
       });
-    } catch (err) {
-      this.#log.warn({ err: (err as Error).message }, "OIDC code exchange failed");
+    } catch (error) {
+      this.#log.warn({ err: (error as Error).message }, "OIDC code exchange failed");
       throw new AppError(401, "Sign-in failed while validating the identity provider's response");
     }
     const claims = tokens.claims();
-    if (!claims) throw new AppError(401, "The identity provider returned no ID token");
+    if (!claims) {
+      throw new AppError(401, "The identity provider returned no ID token");
+    }
 
     const { allowedGroups, groupsClaim } = this.settings;
     if (allowedGroups.length > 0) {
@@ -131,9 +153,9 @@ export class OidcProvider {
         throw new AppError(403, "Your account is not in a group allowed to use LMSafe");
       }
     }
-    const str = (v: unknown) => (typeof v === "string" && v ? v : null);
-    const email = str(claims.email);
-    const name = str(claims.name) ?? str(claims.preferred_username) ?? email ?? claims.sub;
+    const email = claimString(claims.email);
+    const name =
+      claimString(claims.name) ?? claimString(claims.preferred_username) ?? email ?? claims.sub;
     return {
       user: { id: claims.sub, name, email, method: "oidc" },
       idToken: tokens.id_token ?? null,
@@ -145,10 +167,13 @@ export class OidcProvider {
   async endSessionUrl(idToken: string | null, postLogoutRedirect: string): Promise<string | null> {
     try {
       const config = await this.#configuration();
-      if (!config.serverMetadata().end_session_endpoint) return null;
-      const params: Record<string, string> = { post_logout_redirect_uri: postLogoutRedirect };
-      if (idToken) params.id_token_hint = idToken;
-      return oidc.buildEndSessionUrl(config, params).href;
+      if (!config.serverMetadata().end_session_endpoint) {
+        return null;
+      }
+      return buildEndSessionUrl(config, {
+        post_logout_redirect_uri: postLogoutRedirect,
+        ...(idToken ? { id_token_hint: idToken } : null),
+      }).href;
     } catch {
       return null;
     }
@@ -156,11 +181,17 @@ export class OidcProvider {
 
   #gc(): void {
     const now = Date.now();
-    for (const [k, v] of this.#pending) if (v.expires < now) this.#pending.delete(k);
+    for (const [k, v] of this.#pending) {
+      if (v.expires < now) {
+        this.#pending.delete(k);
+      }
+    }
     // Bound memory if someone hammers the login endpoint.
     while (this.#pending.size >= MAX_PENDING) {
       const first = this.#pending.keys().next().value;
-      if (first === undefined) break;
+      if (first === undefined) {
+        break;
+      }
       this.#pending.delete(first);
     }
   }

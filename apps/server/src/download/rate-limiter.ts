@@ -39,7 +39,7 @@ export class RateLimiter {
   #rate: Rate = "unlimited";
   #tokens = 0;
   #last = 0;
-  #queue: Waiter[] = [];
+  #queue: Array<Waiter> = [];
   #open = new Set<OpenWaiter>();
   #timer: NodeJS.Timeout | null = null;
   readonly #now: () => number;
@@ -76,7 +76,9 @@ export class RateLimiter {
       this.#tokens = typeof was === "number" ? Math.min(this.#tokens, burst) : burst;
     }
     if (rate !== "paused") {
-      for (const w of this.#open) this.#settleOpen(w);
+      for (const w of this.#open) {
+        this.#settleOpen(w);
+      }
     }
     this.#pump();
   }
@@ -87,9 +89,15 @@ export class RateLimiter {
    * release its connection. Rejects with the signal's reason on abort.
    */
   take(bytes: number, signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    if (this.#rate === "unlimited") return Promise.resolve(true);
-    if (this.#rate === "paused") return Promise.resolve(false);
+    if (signal.aborted) {
+      return Promise.reject(signal.reason);
+    }
+    if (this.#rate === "unlimited") {
+      return Promise.resolve(true);
+    }
+    if (this.#rate === "paused") {
+      return Promise.resolve(false);
+    }
     this.#refill();
     if (this.#queue.length === 0 && this.#tokens >= 0) {
       this.#tokens -= bytes;
@@ -103,7 +111,9 @@ export class RateLimiter {
         signal,
         onAbort: () => {
           const i = this.#queue.indexOf(w);
-          if (i >= 0) this.#queue.splice(i, 1);
+          if (i >= 0) {
+            this.#queue.splice(i, 1);
+          }
           reject(signal.reason);
           this.#pump();
         },
@@ -116,8 +126,12 @@ export class RateLimiter {
 
   /** Resolve once the limiter is not paused. Rejects with the signal's reason on abort. */
   whenOpen(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    if (this.#rate !== "paused") return Promise.resolve();
+    if (signal.aborted) {
+      return Promise.reject(signal.reason);
+    }
+    if (this.#rate !== "paused") {
+      return Promise.resolve();
+    }
     return new Promise<void>((resolve, reject) => {
       const w: OpenWaiter = {
         resolve,
@@ -160,7 +174,9 @@ export class RateLimiter {
     }
     if (this.#rate === "unlimited" || this.#rate === "paused") {
       const granted = this.#rate === "unlimited";
-      for (const w of this.#queue.splice(0)) this.#grant(w, granted);
+      for (const w of this.#queue.splice(0)) {
+        this.#grant(w, granted);
+      }
       return;
     }
     this.#refill();

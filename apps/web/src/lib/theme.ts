@@ -8,7 +8,9 @@ const listeners = new Set<() => void>();
 function read(): ThemePreference {
   try {
     const v = localStorage.getItem(KEY);
-    if (v === "light" || v === "dark" || v === "system") return v;
+    if (v === "light" || v === "dark" || v === "system") {
+      return v;
+    }
   } catch {
     // storage unavailable (private mode, blocked site data)
   }
@@ -40,7 +42,9 @@ export function useTheme() {
 
   useEffect(() => {
     apply(theme);
-    if (theme !== "system") return;
+    if (theme !== "system") {
+      return;
+    }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => apply("system");
     mq.addEventListener("change", onChange);
@@ -54,7 +58,9 @@ export function useTheme() {
     } catch {
       // ignore: preference just won't persist
     }
-    for (const l of listeners) l();
+    for (const l of listeners) {
+      l();
+    }
   }, []);
 
   return { theme, setTheme };

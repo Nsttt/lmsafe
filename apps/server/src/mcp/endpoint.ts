@@ -27,9 +27,16 @@ const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding"
 function toWebRequest(req: FastifyRequest, signal: AbortSignal): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
-    if (value === undefined || HOP_HEADERS.has(name)) continue;
-    if (Array.isArray(value)) for (const v of value) headers.append(name, v);
-    else headers.set(name, String(value));
+    if (value === undefined || HOP_HEADERS.has(name)) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const v of value) {
+        headers.append(name, v);
+      }
+    } else {
+      headers.set(name, String(value));
+    }
   }
   const hasBody = req.method === "POST" && req.body !== undefined;
   return new Request(new URL(req.url, "http://lmsafe.invalid"), {
@@ -41,7 +48,9 @@ function toWebRequest(req: FastifyRequest, signal: AbortSignal): Request {
 }
 
 export function registerMcp(app: FastifyInstance, ctx: AppContext) {
-  if (!app.hasRequestDecorator("apiToken")) app.decorateRequest("apiToken", null);
+  if (!app.hasRequestDecorator("apiToken")) {
+    app.decorateRequest("apiToken", null);
+  }
 
   const handler = createMcpHandler(
     ({ authInfo }) => {
@@ -51,8 +60,8 @@ export function registerMcp(app: FastifyInstance, ctx: AppContext) {
     {
       onerror: (err) => ctx.log.warn({ err: err.message }, "MCP request failed"),
       logger: {
-        debug: (...args: unknown[]) => ctx.log.debug({ args }, "mcp sdk"),
-        warn: (...args: unknown[]) => ctx.log.warn({ args }, "mcp sdk"),
+        debug: (...args: Array<unknown>) => ctx.log.debug({ args }, "mcp sdk"),
+        warn: (...args: Array<unknown>) => ctx.log.warn({ args }, "mcp sdk"),
       },
     },
   );
@@ -66,7 +75,9 @@ export function registerMcp(app: FastifyInstance, ctx: AppContext) {
     url: MCP_PATH,
     handler: async (req, reply) => {
       const token = req.apiToken;
-      if (!token) return reply.code(401).send({ error: "Missing API token" });
+      if (!token) {
+        return reply.code(401).send({ error: "Missing API token" });
+      }
       const abort = new AbortController();
       reply.raw.on("close", () => abort.abort());
       const response = await handler.fetch(toWebRequest(req, abort.signal), {

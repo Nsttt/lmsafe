@@ -21,7 +21,7 @@ const LLAMA_8B = {
   num_attention_heads: 32,
   num_key_value_heads: 8,
   hidden_size: 4096,
-  max_position_embeddings: 131072,
+  max_position_embeddings: 131_072,
 };
 
 const input = (over: Partial<MemoryInput>): MemoryInput => ({
@@ -53,7 +53,7 @@ describe("parseArchitecture", () => {
   it("reads grouped-query attention from a Llama config", () => {
     const arch = parseArchitecture(LLAMA_8B);
     // 2 (K,V) × 8 KV heads × 128 head dim
-    expect(arch).toEqual({ layers: 32, kvElementsPerTokenLayer: 2048, maxContextTokens: 131072 });
+    expect(arch).toEqual({ layers: 32, kvElementsPerTokenLayer: 2048, maxContextTokens: 131_072 });
   });
 
   it("prefers an explicit head_dim and falls back to all heads without num_key_value_heads", () => {
@@ -311,7 +311,7 @@ describe("estimateMemory", () => {
       kvCacheBytes: kv,
       totalBytes: weights + Math.round(weights * 0.1) + kv,
     });
-    expect(m.architecture).toEqual({ source: "repo", repoId: "a/b", maxContextTokens: 131072 });
+    expect(m.architecture).toEqual({ source: "repo", repoId: "a/b", maxContextTokens: 131_072 });
   });
 
   it("caps the context at the model's maximum", () => {
@@ -390,7 +390,7 @@ describe("memoryFit", () => {
 describe("formatTokens", () => {
   it("abbreviates whole kibitokens", () => {
     expect(formatTokens(8192)).toBe("8K");
-    expect(formatTokens(131072)).toBe("128K");
+    expect(formatTokens(131_072)).toBe("128K");
     expect(formatTokens(1000)).toBe("1000");
   });
 });

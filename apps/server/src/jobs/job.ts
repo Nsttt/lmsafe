@@ -16,9 +16,9 @@ import type { Params as UpsertJobParams } from "../db/queries/upsert_job.sql";
  * auto-repair queued for a re-download (0 when it already tried them, or wasn't asked to).
  */
 export class VerificationFailedError extends Error {
-  readonly badFiles: string[];
+  readonly badFiles: Array<string>;
   readonly repairing: number;
-  constructor(message: string, badFiles: string[], repairing: number) {
+  constructor(message: string, badFiles: Array<string>, repairing: number) {
     super(message);
     this.name = "VerificationFailedError";
     this.badFiles = badFiles;
@@ -135,15 +135,23 @@ export class Job {
   }
 
   get percent(): number {
-    if (this.status === "done") return 100;
-    if (this.totalBytes <= 0) return 0;
+    if (this.status === "done") {
+      return 100;
+    }
+    if (this.totalBytes <= 0) {
+      return 0;
+    }
     return Math.min(100, Math.floor((this.doneBytes * 100) / this.totalBytes));
   }
 
   get eta(): number | null {
-    if (this.status !== "running" || this.rate <= 0) return null;
+    if (this.status !== "running" || this.rate <= 0) {
+      return null;
+    }
     const remaining = this.totalBytes - this.doneBytes;
-    if (remaining <= 0) return null;
+    if (remaining <= 0) {
+      return null;
+    }
     const secs = remaining / this.rate;
     return Number.isFinite(secs) ? Math.round(secs) : null;
   }
@@ -155,7 +163,9 @@ export class Job {
       return;
     }
     const dt = (now - this.#sample.t) / 1000;
-    if (dt < 0.5) return;
+    if (dt < 0.5) {
+      return;
+    }
     const inst = Math.max(0, this.doneBytes - this.#sample.bytes) / dt;
     this.rate = this.rate <= 0 ? inst : RATE_ALPHA * inst + (1 - RATE_ALPHA) * this.rate;
     this.#sample = { t: now, bytes: this.doneBytes };

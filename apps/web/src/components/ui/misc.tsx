@@ -5,7 +5,7 @@ import {
   Switch as SwitchPrimitive,
   Tooltip as TooltipPrimitive,
 } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
 // ---------------------------------------------------------------- progress
@@ -55,11 +55,11 @@ export function Progress({
 // ---------------------------------------------------------------- skeleton
 
 /** Stable keys for a row of placeholder skeletons. */
-export function placeholders(count: number): string[] {
+export function placeholders(count: number): Array<string> {
   return Array.from({ length: count }, (_, i) => `placeholder-${i}`);
 }
 
-export function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
+export function Skeleton({ className, ...props }: ComponentProps<"div">) {
   return <div className={cn("animate-pulse rounded-md bg-muted", className)} {...props} />;
 }
 
@@ -69,7 +69,7 @@ export function Separator({
   className,
   orientation = "horizontal",
   ...props
-}: React.ComponentProps<typeof SeparatorPrimitive.Root>) {
+}: ComponentProps<typeof SeparatorPrimitive.Root>) {
   return (
     <SeparatorPrimitive.Root
       orientation={orientation}
@@ -85,10 +85,7 @@ export function Separator({
 
 // ---------------------------------------------------------------- checkbox
 
-export function Checkbox({
-  className,
-  ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+export function Checkbox({ className, ...props }: ComponentProps<typeof CheckboxPrimitive.Root>) {
   return (
     <CheckboxPrimitive.Root
       className={cn(
@@ -110,7 +107,7 @@ export function Checkbox({
 
 // ---------------------------------------------------------------- switch
 
-export function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimitive.Root>) {
+export function Switch({ className, ...props }: ComponentProps<typeof SwitchPrimitive.Root>) {
   return (
     <SwitchPrimitive.Root
       className={cn(
@@ -133,8 +130,8 @@ export function Tooltip({
   children,
   side = "top",
 }: {
-  content: React.ReactNode;
-  children: React.ReactNode;
+  content: ReactNode;
+  children: ReactNode;
   side?: "top" | "bottom" | "left" | "right";
 }) {
   return (

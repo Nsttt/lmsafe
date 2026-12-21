@@ -42,7 +42,6 @@ import Fastify, {
   LogController,
 } from "fastify";
 import { z } from "zod";
-
 import { safeReturnTo } from "../auth/oidc.ts";
 import { PasswordBusyError } from "../auth/password.ts";
 import { SESSION_COOKIE, type Session } from "../auth/sessions.ts";
@@ -51,6 +50,7 @@ import type { AppContext } from "../context.ts";
 import { UnsafePathError } from "../fs/archive-dir.ts";
 import { describeError } from "../fs/errors.ts";
 import { HubError } from "../hub/client.ts";
+import type { Job } from "../jobs/job.ts";
 import { JobConflictError } from "../jobs/manager.ts";
 import { MCP_PATH, registerMcp } from "../mcp/endpoint.ts";
 import { AppError } from "../services/errors.ts";
@@ -150,7 +150,9 @@ export async function buildApp(
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
     const text = typeof body === "string" ? body : body.toString("utf8");
-    if (text.trim() === "") return done(null, {});
+    if (text.trim() === "") {
+      return done(null, {});
+    }
     try {
       done(null, JSON.parse(text));
     } catch {
@@ -207,7 +209,9 @@ export async function buildApp(
     // Only origin-form targets ("/path"). Fastify routes an absolute-form target
     // ("http://host/api/x") to the same handler, so any check keyed on the raw
     // URL could be skipped. Refuse those outright...
-    if (!req.url.startsWith("/")) return reply.code(400).send({ error: "Bad request target" });
+    if (!req.url.startsWith("/")) {
+      return reply.code(400).send({ error: "Bad request target" });
+    }
     // ...and decide on the route Fastify actually matched, never on the raw URL.
     const route = req.routeOptions.url;
     const rawPath = req.url.split("?", 1)[0] ?? "";
@@ -256,7 +260,9 @@ export async function buildApp(
       return;
     }
     const isApi = (route ?? rawPath).startsWith("/api/");
-    if (!isApi) return;
+    if (!isApi) {
+      return;
+    }
     reply.header("Cache-Control", "no-store");
 
     if (!SAFE_METHODS.has(req.method)) {
@@ -302,11 +308,18 @@ export async function buildApp(
   });
 
   app.setErrorHandler((err: unknown, req, reply) => {
-    if (err instanceof AppError)
+    if (err instanceof AppError) {
       return reply.code(err.status).send({ error: err.message, code: err.code });
-    if (err instanceof HubError) return reply.code(err.status).send({ error: err.message });
-    if (err instanceof JobConflictError) return reply.code(409).send({ error: err.message });
-    if (err instanceof UnsafePathError) return reply.code(400).send({ error: err.message });
+    }
+    if (err instanceof HubError) {
+      return reply.code(err.status).send({ error: err.message });
+    }
+    if (err instanceof JobConflictError) {
+      return reply.code(409).send({ error: err.message });
+    }
+    if (err instanceof UnsafePathError) {
+      return reply.code(400).send({ error: err.message });
+    }
     const e = err as { statusCode?: number; message?: string; path?: unknown; code?: unknown };
     if (e.statusCode && e.statusCode < 500) {
       return reply.code(e.statusCode).send({ error: e.message ?? "Bad request" });
@@ -372,16 +385,22 @@ async function checkPasswordFor(
   password: string,
 ): Promise<string | null> {
   const wait = ctx.throttle.lockedFor(req.ip);
-  if (wait > 0) throw new AppError(429, `Too many failed attempts; try again in ${wait}s`);
+  if (wait > 0) {
+    throw new AppError(429, `Too many failed attempts; try again in ${wait}s`);
+  }
   ctx.throttle.fail(req.ip);
   let credential: string | null;
   try {
     credential = await ctx.passwords.verify(password);
-  } catch (err) {
-    if (err instanceof PasswordBusyError) throw new AppError(429, err.message);
-    throw err;
+  } catch (error) {
+    if (error instanceof PasswordBusyError) {
+      throw new AppError(429, error.message);
+    }
+    throw error;
   }
-  if (credential) ctx.throttle.succeed(req.ip);
+  if (credential) {
+    ctx.throttle.succeed(req.ip);
+  }
   return credential;
 }
 
@@ -434,36 +453,43 @@ function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   app.get("/api/auth/oidc/login", async (req, reply) => {
-    if (!ctx.oidc) return loginErrorRedirect(reply, "Single sign-on is not configured");
-    const { returnTo } = (req.query ?? {}) as { returnTo?: string };
-    try {
-      const url = await ctx.oidc.authorizationUrl(safeReturnTo(returnTo));
-      return reply.redirect(url.href);
-    } catch (err) {
-      return loginErrorRedirect(reply, (err as Error).message);
+    if (!ctx.oidc) {
+      return loginErrorRedirect(reply, "Single sign-on is not configured");
     }
+    const { returnTo } = (req.query ?? {}) as { returnTo?: string };
+    let url: URL;
+    try {
+      url = await ctx.oidc.authorizationUrl(safeReturnTo(returnTo));
+    } catch (error) {
+      return loginErrorRedirect(reply, (error as Error).message);
+    }
+    return reply.redirect(url.href);
   });
 
   app.get("/api/auth/oidc/callback", async (req, reply) => {
-    if (!ctx.oidc || !ctx.config.publicUrl)
+    if (!ctx.oidc || !ctx.config.publicUrl) {
       return loginErrorRedirect(reply, "Single sign-on is not configured");
+    }
+    let returnTo: string;
     try {
       const callbackUrl = new URL(req.url, ctx.config.publicUrl);
-      const { user, idToken, returnTo } = await ctx.oidc.callback(callbackUrl);
-      setSessionCookie(ctx, reply, ctx.sessions.create(user, idToken));
-      req.log.info({ user: user.id, name: user.name }, "signed in via OIDC");
-      return reply.redirect(returnTo);
-    } catch (err) {
-      return loginErrorRedirect(reply, (err as Error).message);
+      const result = await ctx.oidc.callback(callbackUrl);
+      setSessionCookie(ctx, reply, ctx.sessions.create(result.user, result.idToken));
+      req.log.info({ user: result.user.id, name: result.user.name }, "signed in via OIDC");
+      returnTo = result.returnTo;
+    } catch (error) {
+      return loginErrorRedirect(reply, (error as Error).message);
     }
+    return reply.redirect(returnTo);
   });
 }
 
 // ------------------------------------------------------------------------ api
 
+const jobResult = (job: Job) => ({ job: job.toApi() });
+
 function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   const { archives, manager, stores } = ctx;
-  const jobResult = (job: { toApi(): unknown }) => ({ job: job.toApi() });
 
   app.get("/api/ping", async () => ({ ok: true as const, version: VERSION }));
   app.get("/api/summary", async () => archives.summary());
@@ -533,7 +559,9 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   );
   app.post("/api/archives", async (req) => {
     const body = parse(ArchiveRequest, req.body);
-    if (!isValidRepoId(body.repoId)) throw new AppError(400, "Not a valid repo id");
+    if (!isValidRepoId(body.repoId)) {
+      throw new AppError(400, "Not a valid repo id");
+    }
     return jobResult(await archives.archive(body));
   });
   app.delete("/api/archives", async (req) => {
@@ -586,13 +614,12 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.delete("/api/jobs/finished", async () => ({ removed: manager.clearFinished() }));
   app.get("/api/jobs/:id", async (req) => {
     const job = manager.find(parse(IdParams, req.params).id);
-    if (!job) throw new AppError(404, "Job not found");
+    if (!job) {
+      throw new AppError(404, "Job not found");
+    }
     return { job };
   });
-  const action = (
-    name: string,
-    fn: (id: string) => { toApi(): unknown } | Promise<{ toApi(): unknown }>,
-  ) =>
+  const action = (name: string, fn: (id: string) => Job | Promise<Job>) =>
     app.post(`/api/jobs/:id/${name}`, async (req) =>
       jobResult(await fn(parse(IdParams, req.params).id)),
     );
@@ -646,7 +673,9 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   });
   app.delete("/api/tokens/:id", async (req) => {
     const { id } = parse(IdParams, req.params);
-    if (!ctx.tokens.revoke(id)) throw new AppError(404, "Token not found");
+    if (!ctx.tokens.revoke(id)) {
+      throw new AppError(404, "Token not found");
+    }
     req.log.info({ token: id }, "API token revoked");
     return { ok: true as const };
   });
@@ -690,9 +719,13 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     if (source === "env") {
       throw new AppError(409, "The password is set by LMSAFE_PASSWORD; change it there");
     }
-    if (source === "none") throw new AppError(409, "No admin password is set");
+    if (source === "none") {
+      throw new AppError(409, "No admin password is set");
+    }
     const verified = await checkPasswordFor(ctx, req, current);
-    if (!verified) throw new AppError(400, "The current password isn't right");
+    if (!verified) {
+      throw new AppError(400, "The current password isn't right");
+    }
     if (!(await ctx.passwords.replace(password, verified))) {
       throw new AppError(409, "The password was changed at the same time; sign in again");
     }
@@ -714,7 +747,9 @@ function registerEvents(app: FastifyInstance, ctx: AppContext) {
   // Open streams never go idle, so close() would wait on them forever: end them first.
   const streams = new Set<import("node:http").ServerResponse>();
   app.addHook("preClose", async () => {
-    for (const res of streams) res.end();
+    for (const res of streams) {
+      res.end();
+    }
   });
 
   app.get("/api/events", (req, reply) => {
@@ -731,7 +766,7 @@ function registerEvents(app: FastifyInstance, ctx: AppContext) {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
     const onJobs = () => send("jobs", { jobs: ctx.manager.list("all") });
-    const onInvalidate = (keys: string[]) => send("invalidate", { keys });
+    const onInvalidate = (keys: Array<string>) => send("invalidate", { keys });
     res.write("retry: 3000\n\n");
     onJobs();
     ctx.events.on("jobs", onJobs);

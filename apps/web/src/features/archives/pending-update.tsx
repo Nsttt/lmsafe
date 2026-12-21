@@ -28,7 +28,9 @@ export function PendingUpdateCallout({ archive, stopped }: { archive: Archive; s
     invalidate: [qk.archives, qk.stores],
     onSuccess: () => setConfirm(false),
   });
-  if (!pending) return null;
+  if (!pending) {
+    return null;
+  }
 
   const committing = pending.state === "committing";
   return (

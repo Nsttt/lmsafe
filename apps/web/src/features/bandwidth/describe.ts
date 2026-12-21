@@ -14,11 +14,13 @@ export const DAY_LONG = [
 ] as const;
 
 /** [1,2,3,4,5] → "Mon–Fri"; [6,0] → "Sat, Sun"; all seven → "Every day". */
-export function describeDays(days: readonly number[]): string {
-  if (days.length === 7) return "Every day";
-  const order: readonly number[] = DAY_ORDER;
+export function describeDays(days: ReadonlyArray<number>): string {
+  if (days.length === 7) {
+    return "Every day";
+  }
+  const order: ReadonlyArray<number> = DAY_ORDER;
   const picked = order.filter((d) => days.includes(d));
-  const runs: number[][] = [];
+  const runs: Array<Array<number>> = [];
   for (const d of picked) {
     const run = runs.at(-1);
     const prev = run?.at(-1);
@@ -53,12 +55,16 @@ export function formatServerTime(iso: string, timeZone: string, now = new Date()
     minute: "2-digit",
     hourCycle: "h23",
   }).format(t);
-  if (dayKey(t, timeZone) === dayKey(now, timeZone)) return time;
+  if (dayKey(t, timeZone) === dayKey(now, timeZone)) {
+    return time;
+  }
   if (dayKey(t, timeZone) === dayKey(new Date(now.getTime() + 86_400_000), timeZone)) {
     return `tomorrow ${time}`;
   }
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short" }).format(t);
-  if (t.getTime() - now.getTime() < 6 * 86_400_000) return `${weekday} ${time}`;
+  if (t.getTime() - now.getTime() < 6 * 86_400_000) {
+    return `${weekday} ${time}`;
+  }
   const date = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" });
   return `${date.format(t)} ${time}`;
 }

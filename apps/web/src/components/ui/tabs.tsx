@@ -1,11 +1,11 @@
 import { Tabs as TabsPrimitive } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils.ts";
 
 export const Tabs = TabsPrimitive.Root;
 export const TabsContent = TabsPrimitive.Content;
 
-export function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) {
+export function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
       className={cn(
@@ -17,10 +17,7 @@ export function TabsList({ className, ...props }: React.ComponentProps<typeof Ta
   );
 }
 
-export function TabsTrigger({
-  className,
-  ...props
-}: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       className={cn(
@@ -41,7 +38,7 @@ export function FilterChips<T extends string>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  options: { value: T; label: string; count?: number }[];
+  options: Array<{ value: T; label: string; count?: number }>;
   className?: string;
 }) {
   return (
@@ -49,7 +46,7 @@ export function FilterChips<T extends string>({
       {options.map((o) => {
         const active = o.value === value;
         return (
-          // biome-ignore lint/a11y/useSemanticElements: styled radio chips
+          // Styled radio chips; native radios cannot take this look.
           <button
             key={o.value}
             type="button"

@@ -29,6 +29,7 @@ import type { AppContext } from "../context.ts";
 import { UnsafePathError } from "../fs/archive-dir.ts";
 import { describeError } from "../fs/errors.ts";
 import { HubError } from "../hub/client.ts";
+import type { Job } from "../jobs/job.ts";
 import { JobConflictError } from "../jobs/manager.ts";
 import { AppError } from "../services/errors.ts";
 import { settingsView, updateHfToken } from "../services/settings-view.ts";
@@ -73,6 +74,7 @@ const cursor = z.string().max(2000).optional().describe("nextCursor from the pre
 const text = (data: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(data) }],
 });
+const jobResult = (j: Job) => ({ job: j.toApi() });
 const failure = (message: string): CallToolResult => ({
   content: [{ type: "text", text: message }],
   isError: true,
@@ -112,7 +114,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
 
   /** Run a tool body, mapping errors to tool errors. */
   const run =
-    <A>(fn: (args: A) => Promise<unknown> | unknown, opts: { hub?: boolean } = {}) =>
+    <A, R>(fn: (args: A) => R, opts: { hub?: boolean } = {}) =>
     async (args: A): Promise<CallToolResult> => {
       if (opts.hub && !ctx.settings.hfToken()) {
         return failure(
@@ -121,8 +123,8 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       }
       try {
         return text(await fn(args));
-      } catch (err) {
-        return toToolError(ctx, err);
+      } catch (error) {
+        return toToolError(ctx, error);
       }
     };
 
@@ -241,11 +243,11 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
           ...rest,
           ...("memory" in rest
             ? { memory: memoryWithFit(rest.memory, ctx.settings.vramBytes()) }
-            : {}),
+            : null),
           nFiles: files.length,
           files: files.slice(0, REPO_FILES_INLINE),
           filesTruncated: files.length > REPO_FILES_INLINE,
-          ...(includeCard ? { card, cardBaseUrl } : {}),
+          ...(includeCard ? { card, cardBaseUrl } : null),
         };
       },
       { hub: true },
@@ -365,7 +367,9 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     },
     run(({ jobId }: { jobId: string }) => {
       const job = manager.find(jobId);
-      if (!job) throw new AppError(404, `No job ${jobId}`);
+      if (!job) {
+        throw new AppError(404, `No job ${jobId}`);
+      }
       return { job };
     }),
   );
@@ -425,7 +429,9 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     run(() => ctx.bandwidth.state()),
   );
 
-  if (principal.readOnly) return server;
+  if (principal.readOnly) {
+    return server;
+  }
 
   // ---------------------------------------------------------------- changes
 
@@ -436,7 +442,6 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     idempotentHint: true,
     openWorldHint: false,
   } as const;
-  const job = (j: { toApi(): unknown }) => ({ job: j.toApi() });
 
   server.registerTool(
     "archive_repo",
@@ -466,8 +471,12 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: START,
     },
     run(
-      async (args: { repoId: string; revision?: string; files?: string[]; storeId?: string }) =>
-        job(await archives.archive(args)),
+      async (args: {
+        repoId: string;
+        revision?: string;
+        files?: Array<string>;
+        storeId?: string;
+      }) => jobResult(await archives.archive(args)),
       { hub: true },
     ),
   );
@@ -504,7 +513,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     },
     run(
       async ({ repoId: id, mode }: { repoId: string; mode: "changed" | "all" }) =>
-        job(await archives.update(id, mode)),
+        jobResult(await archives.update(id, mode)),
       { hub: true },
     ),
   );
@@ -518,7 +527,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       inputSchema: z.object({ repoId }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    run(({ repoId: id }: { repoId: string }) => job(archives.verify(id))),
+    run(({ repoId: id }: { repoId: string }) => jobResult(archives.verify(id))),
   );
 
   server.registerTool(
@@ -531,8 +540,8 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: START,
     },
     run(
-      async ({ repoId: id, paths: p }: { repoId: string; paths?: string[] }) =>
-        job(await archives.repair(id, p)),
+      async ({ repoId: id, paths: p }: { repoId: string; paths?: Array<string> }) =>
+        jobResult(await archives.repair(id, p)),
       { hub: true },
     ),
   );
@@ -546,7 +555,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     run(async ({ repoId: id, storeId }: { repoId: string; storeId: string }) =>
-      job(await archives.move(id, storeId)),
+      jobResult(await archives.move(id, storeId)),
     ),
   );
 
@@ -560,8 +569,8 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: START,
     },
     run(
-      async ({ repoId: id, paths: p }: { repoId: string; paths: string[] }) =>
-        job(await archives.addFiles(id, p)),
+      async ({ repoId: id, paths: p }: { repoId: string; paths: Array<string> }) =>
+        jobResult(await archives.addFiles(id, p)),
       { hub: true },
     ),
   );
@@ -575,7 +584,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       inputSchema: z.object({ repoId, paths }),
       annotations: DESTROY,
     },
-    run(async ({ repoId: id, paths: p }: { repoId: string; paths: string[] }) => ({
+    run(async ({ repoId: id, paths: p }: { repoId: string; paths: Array<string> }) => ({
       archive: await archives.removeFiles(id, p),
     })),
   );
@@ -611,18 +620,18 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     run(async ({ jobId, action }: { jobId: string; action: string }) => {
       switch (action) {
         case "pause":
-          return job(manager.pause(jobId));
+          return jobResult(manager.pause(jobId));
         case "resume":
-          return job(manager.resume(jobId));
+          return jobResult(manager.resume(jobId));
         case "run-now":
-          return job(manager.runNow(jobId));
+          return jobResult(manager.runNow(jobId));
         case "cancel":
-          return job(await manager.cancel(jobId));
+          return jobResult(await manager.cancel(jobId));
         default:
           if (!ctx.settings.hfToken()) {
             throw new AppError(428, "No Hugging Face token is configured; connect one first.");
           }
-          return job(await archives.retry(jobId));
+          return jobResult(await archives.retry(jobId));
       }
     }),
   );
@@ -637,8 +646,8 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     run(
-      async ({ jobId, files }: { jobId: string; files: string[] }) =>
-        job(await archives.setJobFiles(jobId, files)),
+      async ({ jobId, files }: { jobId: string; files: Array<string> }) =>
+        jobResult(await archives.setJobFiles(jobId, files)),
       { hub: true },
     ),
   );
@@ -721,8 +730,15 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       annotations: START,
     },
     run(
-      ({ storeId, repoIds, revision }: { storeId: string; repoIds: string[]; revision?: string }) =>
-        archives.adoptUntracked(storeId, repoIds, revision),
+      ({
+        storeId,
+        repoIds,
+        revision,
+      }: {
+        storeId: string;
+        repoIds: Array<string>;
+        revision?: string;
+      }) => archives.adoptUntracked(storeId, repoIds, revision),
       { hub: true },
     ),
   );

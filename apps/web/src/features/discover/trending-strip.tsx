@@ -24,7 +24,11 @@ export function TrendingStrip() {
   );
   const jobById = useMemo(() => {
     const m = new Map<string, Job>();
-    for (const j of jobs.data ?? []) if (isActiveJob(j) && !m.has(j.repoId)) m.set(j.repoId, j);
+    for (const j of jobs.data ?? []) {
+      if (isActiveJob(j) && !m.has(j.repoId)) {
+        m.set(j.repoId, j);
+      }
+    }
     return m;
   }, [jobs.data]);
 

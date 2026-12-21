@@ -55,7 +55,9 @@ export class UnsafePathError extends Error {
 
 /** Directory for a repo inside a store. Refuses ids that could escape the store. */
 export function modelDir(storePath: string, repoId: string): string {
-  if (!isValidRepoId(repoId)) throw new UnsafePathError(`unsafe repo id: ${repoId}`);
+  if (!isValidRepoId(repoId)) {
+    throw new UnsafePathError(`unsafe repo id: ${repoId}`);
+  }
   return join(storePath, ...repoId.split("/"));
 }
 
@@ -68,7 +70,9 @@ export function filePath(dir: string, rel: string): string {
   }
   const root = resolve(dir);
   const abs = resolve(root, rel);
-  if (!abs.startsWith(root + sep)) throw new UnsafePathError(`path escapes model dir: ${rel}`);
+  if (!abs.startsWith(root + sep)) {
+    throw new UnsafePathError(`path escapes model dir: ${rel}`);
+  }
   return abs;
 }
 
@@ -88,11 +92,11 @@ export const isIgnoredUntrackedEntry = (name: string, rel: string) =>
 export function buildMeta(
   info: RepoInfo,
   revision: string,
-  selected: string[] | null,
+  selected: Array<string> | null,
   previous?: ArchiveMeta | null,
 ): ArchiveMeta {
   const wanted = selected ? new Set(selected) : null;
-  const files: RepoFile[] = wanted ? info.files.filter((f) => wanted.has(f.path)) : info.files;
+  const files: Array<RepoFile> = wanted ? info.files.filter((f) => wanted.has(f.path)) : info.files;
   const now = new Date().toISOString();
   return {
     version: 1,
@@ -125,7 +129,9 @@ export const totalSize = (meta: ArchiveMeta) => meta.files.reduce((n, f) => n + 
 
 /** Present with the expected size, and not queued for a refetch. */
 export async function isFileDone(dir: string, meta: ArchiveMeta, file: RepoFile): Promise<boolean> {
-  if (meta.refetch.includes(file.path)) return false;
+  if (meta.refetch.includes(file.path)) {
+    return false;
+  }
   return isFilePresent(dir, file.path, file.size);
 }
 
@@ -173,15 +179,17 @@ export async function dirState(dir: string, meta: ArchiveMeta): Promise<DirState
  * files: on a NAS share, listing every file of every dataset takes minutes.
  * Hidden and NAS-managed folders (.lmsafe, @eaDir, #recycle, .snapshot) are skipped.
  */
-export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<string[]> {
-  const found: string[] = [];
+export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<Array<string>> {
+  const found: Array<string> = [];
   async function visit(dir: string, depth: number) {
     if (depth > 0 && (await exists(join(dir, META_NAME)))) {
       found.push(dir);
       return;
     }
-    if (depth === maxDepth) return;
-    let entries: import("node:fs").Dirent[];
+    if (depth === maxDepth) {
+      return;
+    }
+    let entries: Array<import("node:fs").Dirent>;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
@@ -189,7 +197,9 @@ export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<
     }
     for (const e of entries) {
       // Repo id segments never start with "." (see isValidRepoId).
-      if (!e.isDirectory() || e.name.startsWith(".") || isFilesystemNoise(e.name)) continue;
+      if (!e.isDirectory() || e.name.startsWith(".") || isFilesystemNoise(e.name)) {
+        continue;
+      }
       await visit(join(dir, e.name), depth + 1);
     }
   }
@@ -201,20 +211,22 @@ export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<
 export const MAX_UNTRACKED_SCAN_FILES = 1000;
 
 interface DirEntries {
-  dirs: string[];
+  dirs: Array<string>;
   hasMeta: boolean;
   hasDirectFile: boolean;
 }
 
 async function inspectDirEntries(dir: string, signal?: AbortSignal): Promise<DirEntries> {
-  if (signal?.aborted) return { dirs: [], hasMeta: false, hasDirectFile: false };
-  let entries: import("node:fs").Dirent[];
+  if (signal?.aborted) {
+    return { dirs: [], hasMeta: false, hasDirectFile: false };
+  }
+  let entries: Array<import("node:fs").Dirent>;
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch {
     return { dirs: [], hasMeta: false, hasDirectFile: false };
   }
-  const dirs: string[] = [];
+  const dirs: Array<string> = [];
   let hasMeta = false;
   let hasDirectFile = false;
   for (const e of entries) {
@@ -222,9 +234,14 @@ async function inspectDirEntries(dir: string, signal?: AbortSignal): Promise<Dir
       hasMeta = true;
       continue;
     }
-    if (e.name.startsWith(".") || isFilesystemNoise(e.name)) continue;
-    if (e.isDirectory()) dirs.push(e.name);
-    else if (e.isFile()) hasDirectFile = true;
+    if (e.name.startsWith(".") || isFilesystemNoise(e.name)) {
+      continue;
+    }
+    if (e.isDirectory()) {
+      dirs.push(e.name);
+    } else if (e.isFile()) {
+      hasDirectFile = true;
+    }
   }
   return { dirs, hasMeta, hasDirectFile };
 }
@@ -244,17 +261,23 @@ async function scanCandidateDir(
   let truncated = false;
 
   async function visit(abs: string, rel: string): Promise<void> {
-    if (truncated || signal?.aborted) return;
-    let entries: import("node:fs").Dirent[];
+    if (truncated || signal?.aborted) {
+      return;
+    }
+    let entries: Array<import("node:fs").Dirent>;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch {
       return;
     }
     for (const e of entries) {
-      if (truncated || signal?.aborted) return;
+      if (truncated || signal?.aborted) {
+        return;
+      }
       const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (isFilesystemNoise(e.name) || isIgnoredUntrackedEntry(e.name, childRel)) continue;
+      if (isFilesystemNoise(e.name) || isIgnoredUntrackedEntry(e.name, childRel)) {
+        continue;
+      }
       const childAbs = join(abs, e.name);
       if (e.isDirectory()) {
         await visit(childAbs, childRel);
@@ -265,7 +288,9 @@ async function scanCandidateDir(
         }
         try {
           const st = await lstat(childAbs);
-          if (!st.isFile()) continue;
+          if (!st.isFile()) {
+            continue;
+          }
           sizeBytes += st.size;
           fileCount++;
         } catch {
@@ -294,30 +319,44 @@ export interface FindUntrackedOptions {
 export async function findUntrackedDirs(
   storePath: string,
   opts: FindUntrackedOptions = {},
-): Promise<UntrackedRepo[]> {
+): Promise<Array<UntrackedRepo>> {
   const maxFiles = opts.maxFilesPerDir ?? MAX_UNTRACKED_SCAN_FILES;
   const { signal } = opts;
-  const candidates: { repoId: string; dir: string }[] = [];
+  const candidates: Array<{ repoId: string; dir: string }> = [];
 
   const root = await inspectDirEntries(storePath, signal);
   for (const first of root.dirs) {
-    if (signal?.aborted) break;
+    if (signal?.aborted) {
+      break;
+    }
     const firstDir = join(storePath, first);
     const firstInfo = await inspectDirEntries(firstDir, signal);
-    if (firstInfo.hasMeta) continue;
+    if (firstInfo.hasMeta) {
+      continue;
+    }
 
     if (first === "datasets") {
       for (const owner of firstInfo.dirs) {
-        if (signal?.aborted) break;
+        if (signal?.aborted) {
+          break;
+        }
         const ownerDir = join(firstDir, owner);
         const ownerInfo = await inspectDirEntries(ownerDir, signal);
-        if (ownerInfo.hasMeta || ownerInfo.hasDirectFile) continue;
+        if (ownerInfo.hasMeta || ownerInfo.hasDirectFile) {
+          continue;
+        }
         for (const name of ownerInfo.dirs) {
-          if (signal?.aborted) break;
+          if (signal?.aborted) {
+            break;
+          }
           const repoId = `${DATASET_PREFIX}${owner}/${name}`;
-          if (!isValidRepoId(repoId)) continue;
+          if (!isValidRepoId(repoId)) {
+            continue;
+          }
           const dir = join(ownerDir, name);
-          if (await exists(join(dir, META_NAME))) continue;
+          if (await exists(join(dir, META_NAME))) {
+            continue;
+          }
           candidates.push({ repoId, dir });
         }
       }
@@ -326,23 +365,35 @@ export async function findUntrackedDirs(
 
     // A first-level folder with files directly inside it (e.g. a legacy single-segment
     // repo with an `onnx/` subfolder) is not an owner directory.
-    if (firstInfo.hasDirectFile) continue;
+    if (firstInfo.hasDirectFile) {
+      continue;
+    }
 
     for (const name of firstInfo.dirs) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) {
+        break;
+      }
       const repoId = `${first}/${name}`;
-      if (!isValidRepoId(repoId)) continue;
+      if (!isValidRepoId(repoId)) {
+        continue;
+      }
       const dir = join(firstDir, name);
-      if (await exists(join(dir, META_NAME))) continue;
+      if (await exists(join(dir, META_NAME))) {
+        continue;
+      }
       candidates.push({ repoId, dir });
     }
   }
 
-  const found: UntrackedRepo[] = [];
+  const found: Array<UntrackedRepo> = [];
   for (const { repoId, dir } of candidates) {
-    if (signal?.aborted) break;
+    if (signal?.aborted) {
+      break;
+    }
     const { fileCount, sizeBytes, truncated } = await scanCandidateDir(dir, maxFiles, signal);
-    if (fileCount === 0) continue;
+    if (fileCount === 0) {
+      continue;
+    }
     found.push({ repoId, fileCount, sizeBytes, truncated });
   }
   found.sort((a, b) => (a.repoId < b.repoId ? -1 : a.repoId > b.repoId ? 1 : 0));

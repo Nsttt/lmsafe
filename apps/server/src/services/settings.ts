@@ -28,13 +28,18 @@ export class SettingsService {
   }
 
   hfTokenSource(): Settings["hfToken"]["source"] {
-    if (getSetting.runSync(this.#db, { key: HF_TOKEN_KEY })) return "ui";
+    if (getSetting.runSync(this.#db, { key: HF_TOKEN_KEY })) {
+      return "ui";
+    }
     return this.#envToken ? "env" : "none";
   }
 
   setHfToken(token: string | null): void {
-    if (token) setSetting.runSync(this.#db, { key: HF_TOKEN_KEY, value: token });
-    else deleteSetting.runSync(this.#db, { key: HF_TOKEN_KEY });
+    if (token) {
+      setSetting.runSync(this.#db, { key: HF_TOKEN_KEY, value: token });
+    } else {
+      deleteSetting.runSync(this.#db, { key: HF_TOKEN_KEY });
+    }
   }
 
   /** The stored notification config as JSON (parsed and validated by the notifier). */
@@ -49,7 +54,9 @@ export class SettingsService {
   /** The bandwidth schedule saved in the UI, or null when none is (or it no longer parses). */
   bandwidthSchedule(): BandwidthSchedule | null {
     const raw = getSetting.runSync(this.#db, { key: BANDWIDTH_KEY })?.value;
-    if (!raw) return null;
+    if (!raw) {
+      return null;
+    }
     try {
       return BandwidthSchedule.parse(JSON.parse(raw));
     } catch {
@@ -72,7 +79,10 @@ export class SettingsService {
   }
 
   setVramBytes(bytes: number | null): void {
-    if (bytes) setSetting.runSync(this.#db, { key: VRAM_KEY, value: String(bytes) });
-    else deleteSetting.runSync(this.#db, { key: VRAM_KEY });
+    if (bytes) {
+      setSetting.runSync(this.#db, { key: VRAM_KEY, value: String(bytes) });
+    } else {
+      deleteSetting.runSync(this.#db, { key: VRAM_KEY });
+    }
   }
 }

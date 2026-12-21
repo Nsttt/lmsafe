@@ -9,10 +9,10 @@ export interface Facet {
 
 export interface FacetGroup {
   label: string;
-  items: Facet[];
+  items: Array<Facet>;
 }
 
-export const TASK_GROUPS: FacetGroup[] = [
+export const TASK_GROUPS: Array<FacetGroup> = [
   {
     label: "Text",
     items: [
@@ -63,7 +63,7 @@ export const TASK_GROUPS: FacetGroup[] = [
   },
 ];
 
-export const LIBRARIES: Facet[] = [
+export const LIBRARIES: Array<Facet> = [
   { id: "transformers", label: "Transformers" },
   { id: "gguf", label: "GGUF" },
   { id: "mlx", label: "MLX" },
@@ -79,7 +79,7 @@ export const LIBRARIES: Facet[] = [
 ];
 
 /** Dataset task categories worth a one-click filter (the Hub's `task_categories:` tags). */
-export const DATASET_TASKS: Facet[] = [
+export const DATASET_TASKS: Array<Facet> = [
   { id: "text-generation", label: "Text Generation" },
   { id: "question-answering", label: "Question Answering" },
   { id: "text-classification", label: "Text Classification" },
@@ -96,7 +96,7 @@ export const DATASET_TASKS: Facet[] = [
   { id: "feature-extraction", label: "Feature Extraction" },
 ];
 
-export const DATASET_MODALITIES: Facet[] = [
+export const DATASET_MODALITIES: Array<Facet> = [
   { id: "text", label: "Text" },
   { id: "image", label: "Image" },
   { id: "audio", label: "Audio" },
@@ -109,7 +109,7 @@ export const DATASET_MODALITIES: Facet[] = [
 ];
 
 /** Row-count buckets, smallest first, as the Hub's `size_categories:` tags name them. */
-export const DATASET_SIZES: Facet[] = [
+export const DATASET_SIZES: Array<Facet> = [
   { id: "n<1K", label: "< 1K rows" },
   { id: "1K<n<10K", label: "1K–10K rows" },
   { id: "10K<n<100K", label: "10K–100K rows" },
@@ -123,7 +123,7 @@ export const DATASET_SIZES: Facet[] = [
   { id: "n>1T", label: "> 1T rows" },
 ];
 
-export const DATASET_FORMATS: Facet[] = [
+export const DATASET_FORMATS: Array<Facet> = [
   { id: "parquet", label: "Parquet" },
   { id: "json", label: "JSON" },
   { id: "csv", label: "CSV" },
@@ -134,7 +134,7 @@ export const DATASET_FORMATS: Facet[] = [
   { id: "webdataset", label: "WebDataset" },
 ];
 
-const facetLabel = (list: Facet[], id: string) => list.find((f) => f.id === id)?.label ?? id;
+const facetLabel = (list: Array<Facet>, id: string) => list.find((f) => f.id === id)?.label ?? id;
 
 export const modalityLabel = (id: string) => facetLabel(DATASET_MODALITIES, id);
 export const formatLabel = (id: string) => facetLabel(DATASET_FORMATS, id);
@@ -164,9 +164,17 @@ export function taskLabel(id: string): string {
 
 /** Compact parameter count: 8190735360 -> "8.2B". */
 export function formatParams(n: number | null | undefined): string | null {
-  if (!n || n <= 0) return null;
-  if (n >= 1e12) return `${(n / 1e12).toFixed(1)}T`;
-  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(0)}M`;
+  if (!n || n <= 0) {
+    return null;
+  }
+  if (n >= 1e12) {
+    return `${(n / 1e12).toFixed(1)}T`;
+  }
+  if (n >= 1e9) {
+    return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)}B`;
+  }
+  if (n >= 1e6) {
+    return `${(n / 1e6).toFixed(0)}M`;
+  }
   return `${(n / 1e3).toFixed(0)}K`;
 }

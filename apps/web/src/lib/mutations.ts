@@ -9,7 +9,7 @@ interface ActionOptions<TVars, TData> {
   /** Toast title prefix on failure, e.g. "Couldn't pause job". */
   failure?: string;
   /** Query keys to invalidate after success. Jobs + summary are always refreshed. */
-  invalidate?: QueryKey[];
+  invalidate?: Array<QueryKey>;
   onSuccess?: (data: TData, vars: TVars) => void;
 }
 
@@ -27,15 +27,20 @@ export function useAction<TVars = void, TData = unknown>(
     onSuccess: (data, vars) => {
       const msg =
         typeof options.success === "function" ? options.success(data, vars) : options.success;
-      if (msg) toast.success(msg);
+      if (msg) {
+        toast.success(msg);
+      }
       for (const key of [qk.jobs, qk.summary, ...(options.invalidate ?? [])]) {
         void queryClient.invalidateQueries({ queryKey: key });
       }
       options.onSuccess?.(data, vars);
     },
     onError: (error) => {
-      if (options.failure) toast.error(options.failure, { description: errorMessage(error) });
-      else toast.error(errorMessage(error));
+      if (options.failure) {
+        toast.error(options.failure, { description: errorMessage(error) });
+      } else {
+        toast.error(errorMessage(error));
+      }
     },
   });
 }

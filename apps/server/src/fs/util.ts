@@ -20,15 +20,19 @@ export async function atomicWrite(
     const handle = await open(tmp, "w");
     try {
       await handle.writeFile(data, "utf8");
-      if (durable) await handle.datasync();
+      if (durable) {
+        await handle.datasync();
+      }
     } finally {
       await handle.close();
     }
     await rename(tmp, path);
-    if (durable) await syncDir(dirname(path));
-  } catch (err) {
+    if (durable) {
+      await syncDir(dirname(path));
+    }
+  } catch (error) {
     await rm(tmp, { force: true });
-    throw err;
+    throw error;
   }
 }
 
@@ -122,7 +126,9 @@ export async function diskSpace(path: string): Promise<{ free: number; total: nu
   let p = path;
   const root = parse(p).root;
   while (!(await exists(p))) {
-    if (p === root) return null;
+    if (p === root) {
+      return null;
+    }
     p = dirname(p);
   }
   try {
@@ -177,7 +183,9 @@ export async function hashFile(
   const stream = createReadStream(path, { highWaterMark: 4 * 1024 * 1024 });
   try {
     for await (const chunk of stream) {
-      if (opts.signal?.aborted) throw new HashAborted();
+      if (opts.signal?.aborted) {
+        throw new HashAborted();
+      }
       hash.update(chunk as Buffer);
       opts.onBytes?.((chunk as Buffer).length);
     }
@@ -194,10 +202,10 @@ export async function hashFile(
 export async function walkFiles(
   dir: string,
   skip: (name: string, rel: string) => boolean = () => false,
-): Promise<{ rel: string; size: number }[]> {
-  const out: { rel: string; size: number }[] = [];
+): Promise<Array<{ rel: string; size: number }>> {
+  const out: Array<{ rel: string; size: number }> = [];
   async function visit(abs: string, rel: string) {
-    let entries: import("node:fs").Dirent[];
+    let entries: Array<import("node:fs").Dirent>;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch {
@@ -205,10 +213,13 @@ export async function walkFiles(
     }
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (isFilesystemNoise(e.name) || skip(e.name, childRel)) continue;
+      if (isFilesystemNoise(e.name) || skip(e.name, childRel)) {
+        continue;
+      }
       const childAbs = join(abs, e.name);
-      if (e.isDirectory()) await visit(childAbs, childRel);
-      else if (e.isFile()) {
+      if (e.isDirectory()) {
+        await visit(childAbs, childRel);
+      } else if (e.isFile()) {
         try {
           out.push({ rel: childRel, size: (await stat(childAbs)).size });
         } catch {
@@ -227,13 +238,15 @@ export async function walkFiles(
  */
 export async function removeEmptyTree(dir: string): Promise<void> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) await removeEmptyTree(join(dir, e.name));
+    if (e.isDirectory()) {
+      await removeEmptyTree(join(dir, e.name));
+    }
   }
   await rmdir(dir);
 }
 
 /** Remove `dirs` in order while they are empty; stop at the first that isn't. */
-export async function removeEmptyDirs(dirs: string[]): Promise<void> {
+export async function removeEmptyDirs(dirs: Array<string>): Promise<void> {
   for (const d of dirs) {
     try {
       await rmdir(d);

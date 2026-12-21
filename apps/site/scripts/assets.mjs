@@ -11,9 +11,8 @@ const archivo = openSync(
 );
 const mono = openSync(
   fileURLToPath(
-    import.meta.resolve(
-      "@fontsource-variable/azeret-mono/files/azeret-mono-latin-wght-normal.woff2",
-    ),
+    import.meta
+      .resolve("@fontsource-variable/azeret-mono/files/azeret-mono-latin-wght-normal.woff2"),
   ),
 );
 const title = archivo.getVariation({ wght: 790, wdth: 87 });

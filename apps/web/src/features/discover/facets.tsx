@@ -24,6 +24,7 @@ import {
   ImageIcon,
   Layers,
   type LucideIcon,
+  type LucideProps,
   MessageSquareText,
   Table,
   X,
@@ -31,35 +32,54 @@ import {
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils.ts";
 
-const GROUP_ICONS: Record<string, LucideIcon> = {
-  Text: MessageSquareText,
-  Multimodal: Layers,
-  Vision: Eye,
-  Audio: AudioLines,
-};
+const GROUP_ICONS = new Map<string, LucideIcon>([
+  ["Text", MessageSquareText],
+  ["Multimodal", Layers],
+  ["Vision", Eye],
+  ["Audio", AudioLines],
+]);
 
 /** Icon for a pipeline tag, from the facet group it belongs to. */
-export function taskIcon(task: string | null | undefined): LucideIcon {
-  if (!task) return Blocks;
+function taskIcon(task: string | null | undefined): LucideIcon {
+  if (!task) {
+    return Blocks;
+  }
   const group = TASK_GROUPS.find((g) => g.items.some((i) => i.id === task));
-  return (group && GROUP_ICONS[group.label]) ?? Blocks;
+  return (group && GROUP_ICONS.get(group.label)) ?? Blocks;
 }
 
-const MODALITY_ICONS: Record<string, LucideIcon> = {
-  text: MessageSquareText,
-  image: ImageIcon,
-  audio: AudioLines,
-  video: Clapperboard,
-  tabular: Table,
-  document: FileText,
-  timeseries: ChartLine,
-  "3d": Box,
-  geospatial: Globe,
-};
+const MODALITY_ICONS = new Map<string, LucideIcon>([
+  ["text", MessageSquareText],
+  ["image", ImageIcon],
+  ["audio", AudioLines],
+  ["video", Clapperboard],
+  ["tabular", Table],
+  ["document", FileText],
+  ["timeseries", ChartLine],
+  ["3d", Box],
+  ["geospatial", Globe],
+]);
 
 /** Icon for a dataset modality ("text", "image", …). */
-export function modalityIcon(modality: string | null | undefined): LucideIcon {
-  return (modality && MODALITY_ICONS[modality]) || Database;
+function modalityIcon(modality: string | null | undefined): LucideIcon {
+  return (modality && MODALITY_ICONS.get(modality)) || Database;
+}
+
+/** Renders the icon for a pipeline tag. */
+export function TaskIcon({ task, ...props }: { task: string | null | undefined } & LucideProps) {
+  const Icon = taskIcon(task);
+  // oxlint-disable-next-line react/static-components -- Icon is one of the module-level icons above, not created here.
+  return <Icon {...props} />;
+}
+
+/** Renders the icon for a dataset modality. */
+export function ModalityIcon({
+  modality,
+  ...props
+}: { modality: string | null | undefined } & LucideProps) {
+  const Icon = modalityIcon(modality);
+  // oxlint-disable-next-line react/static-components -- Icon is one of the module-level icons above, not created here.
+  return <Icon {...props} />;
 }
 
 /* Catalogue index tabs: ruled chips, active ones in the masthead yellow. */
@@ -74,7 +94,7 @@ function Chips({
   value,
   onPick,
 }: {
-  items: Facet[];
+  items: Array<Facet>;
   value: string | undefined;
   onPick: (id: string | undefined) => void;
 }) {
@@ -127,7 +147,7 @@ export function FacetRail({
       <section className="grid gap-4">
         <h2 className="text-[15px] font-semibold">Tasks</h2>
         {TASK_GROUPS.map((group) => {
-          const Icon = GROUP_ICONS[group.label] ?? Blocks;
+          const Icon = GROUP_ICONS.get(group.label) ?? Blocks;
           return (
             <div key={group.label} className="grid gap-2">
               <p className="label-caps flex items-center gap-1.5 text-muted-foreground">

@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { Dialog as SheetPrimitive } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils.ts";
 
 export const Sheet = SheetPrimitive.Root;
@@ -13,7 +13,7 @@ export function SheetContent({
   side = "left",
   title,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content> & {
+}: ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "left" | "right";
   /** Accessible title (visually hidden). */
   title: string;

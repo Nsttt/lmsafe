@@ -24,7 +24,7 @@ import {
   withPlanLock,
 } from "../fs/update-plan.ts";
 
-function parseList(json: string): string[] {
+function parseList(json: string): Array<string> {
   try {
     const v: unknown = JSON.parse(json);
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
@@ -34,7 +34,9 @@ function parseList(json: string): string[] {
 }
 
 function parsePending(json: string | null): PendingUpdate | null {
-  if (!json) return null;
+  if (!json) {
+    return null;
+  }
   try {
     const r = PendingUpdate.safeParse(JSON.parse(json));
     return r.success ? r.data : null;
@@ -43,7 +45,7 @@ function parsePending(json: string | null): PendingUpdate | null {
   }
 }
 
-export type ArchiveRecord = Archive & { repairAttempted: string[] };
+export type ArchiveRecord = Archive & { repairAttempted: Array<string> };
 
 function toRecord(row: NonNullable<ArchiveRow>): ArchiveRecord {
   return {
@@ -67,12 +69,14 @@ export function findArchive(db: Db, repoId: string): ArchiveRecord | null {
 /** Exact lookup first, falling back to case-insensitive match (the Hub treats ids case-insensitively). */
 export function findArchiveCaseInsensitive(db: Db, repoId: string): ArchiveRecord | null {
   const exact = findArchive(db, repoId);
-  if (exact) return exact;
+  if (exact) {
+    return exact;
+  }
   const row = getArchiveCi.runSync(db, { repoId });
   return row ? toRecord(row) : null;
 }
 
-export function allArchives(db: Db): ArchiveRecord[] {
+export function allArchives(db: Db): Array<ArchiveRecord> {
   return listArchives.runSync(db).map(toRecord);
 }
 
@@ -84,7 +88,9 @@ async function pendingSummary(dir: string): Promise<PendingUpdate | null | undef
   } catch {
     return undefined; // EIO, ESTALE, …: the update paths report it when they touch the plan
   }
-  if (!plan) return null;
+  if (!plan) {
+    return null;
+  }
   return {
     sha: plan.meta.sha,
     state: plan.state,
@@ -138,10 +144,14 @@ export async function commitUpdate(
 ): Promise<ArchiveMeta> {
   const { meta, unconfirmed } = await commitPlan(dir, plan);
   const repoId = meta.repoId;
-  for (const path of [...plan.fetch, ...plan.remove]) deleteFileHash.runSync(db, { repoId, path });
+  for (const path of [...plan.fetch, ...plan.remove]) {
+    deleteFileHash.runSync(db, { repoId, path });
+  }
   for (const f of fetchFiles(plan)) {
     const hash = plan.verified[f.path];
-    if (!hash || meta.refetch.includes(f.path) || unconfirmed.includes(f.path)) continue;
+    if (!hash || meta.refetch.includes(f.path) || unconfirmed.includes(f.path)) {
+      continue;
+    }
     try {
       const st = await stat(filePath(dir, f.path));
       setFileHash.runSync(db, {
@@ -168,7 +178,9 @@ export async function commitUpdate(
 export function finishInterruptedCommit(db: Db, storeId: string, dir: string): Promise<boolean> {
   return withPlanLock(dir, async () => {
     const plan = await readPlan(dir);
-    if (plan?.state !== "committing") return false;
+    if (plan?.state !== "committing") {
+      return false;
+    }
     await commitUpdate(db, storeId, dir, plan);
     return true;
   });

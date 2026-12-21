@@ -84,8 +84,12 @@ export async function createContext(
     },
     "database opened",
   );
-  for (const warning of storage.warnings) log.warn(warning);
-  if (applied.length) log.info({ migrations: applied }, "database migrated");
+  for (const warning of storage.warnings) {
+    log.warn(warning);
+  }
+  if (applied.length) {
+    log.info({ migrations: applied }, "database migrated");
+  }
 
   const events = new Events();
   const settings = new SettingsService(db, config.hf.envToken);
@@ -97,7 +101,9 @@ export async function createContext(
   const sessions = new SessionStore(db, config.sessionDays);
   // Sessions from a password that was rotated, replaced or retired since the last run.
   sessions.dropStalePasswordSessions(passwords.fingerprint());
-  if (!config.oidc) sessions.dropMethod("oidc"); // OIDC was switched off since the last run
+  if (!config.oidc) {
+    sessions.dropMethod("oidc");
+  } // OIDC was switched off since the last run
   const hub = new HubClient({
     endpoint: config.hf.endpoint,
     getToken: () => settings.hfToken(),
@@ -128,7 +134,9 @@ export async function createContext(
   // The manager, runners and archive service reference each other; resolve lazily.
   let manager: JobManager | null = null;
   const getManager = () => {
-    if (!manager) throw new Error("job manager not ready");
+    if (!manager) {
+      throw new Error("job manager not ready");
+    }
     return manager;
   };
   const archives = new ArchiveService({ db, hub, stores, manager: getManager, events, log });
@@ -162,7 +170,7 @@ export async function createContext(
   // share must not hold up startup.
   const recovering = archives
     .recoverInterrupted()
-    .catch((err: Error) => log.warn({ err: err.message }, "update recovery failed"));
+    .catch((error: Error) => log.warn({ err: error.message }, "update recovery failed"));
 
   return {
     config,
@@ -204,7 +212,7 @@ export async function createContext(
 
 /** Periodic housekeeping: update checks, history and session pruning. */
 export function startMaintenance(ctx: AppContext): () => void {
-  const timers: NodeJS.Timeout[] = [];
+  const timers: Array<NodeJS.Timeout> = [];
   const { updateCheckHours, jobHistoryDays } = ctx.config.engine;
 
   const housekeeping = () => {
@@ -213,8 +221,8 @@ export function startMaintenance(ctx: AppContext): () => void {
       ctx.sessions.prune();
       ctx.tokens.prune();
       ctx.oauth.pruneClients();
-    } catch (err) {
-      ctx.log.warn({ err: (err as Error).message }, "housekeeping failed");
+    } catch (error) {
+      ctx.log.warn({ err: (error as Error).message }, "housekeeping failed");
     }
   };
   housekeeping();
@@ -224,19 +232,22 @@ export function startMaintenance(ctx: AppContext): () => void {
   const recover = () => {
     ctx.archives
       .recoverInterrupted({ pendingOnly: true })
-      .catch((err: Error) => ctx.log.warn({ err: err.message }, "update recovery failed"));
+      .catch((error: Error) => ctx.log.warn({ err: error.message }, "update recovery failed"));
   };
   timers.push(setInterval(recover, 5 * 60_000));
 
   if (updateCheckHours > 0) {
     const check = () => void scheduledUpdateCheck(ctx);
     // First check a few minutes after boot, then on the interval.
-    timers.push(setTimeout(check, 5 * 60_000));
-    timers.push(setInterval(check, updateCheckHours * 3_600_000));
+    timers.push(setTimeout(check, 5 * 60_000), setInterval(check, updateCheckHours * 3_600_000));
   }
-  for (const t of timers) t.unref();
+  for (const t of timers) {
+    t.unref();
+  }
   return () => {
-    for (const t of timers) clearInterval(t);
+    for (const t of timers) {
+      clearInterval(t);
+    }
   };
 }
 
@@ -249,7 +260,7 @@ export async function scheduledUpdateCheck(ctx: AppContext): Promise<void> {
     const r = await ctx.archives.checkAll();
     ctx.log.info({ checked: r.checked, updates: r.updates }, "scheduled update check finished");
     ctx.notifier.updatesAvailable(r);
-  } catch (err) {
-    ctx.log.warn({ err: (err as Error).message }, "scheduled update check failed");
+  } catch (error) {
+    ctx.log.warn({ err: (error as Error).message }, "scheduled update check failed");
   }
 }

@@ -1,5 +1,5 @@
 import { DropdownMenu as Menu } from "radix-ui";
-import type * as React from "react";
+import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils.ts";
 
 export const DropdownMenu = Menu.Root;
@@ -11,7 +11,7 @@ export function DropdownMenuContent({
   sideOffset = 6,
   align = "end",
   ...props
-}: React.ComponentProps<typeof Menu.Content>) {
+}: ComponentProps<typeof Menu.Content>) {
   return (
     <Menu.Portal>
       <Menu.Content
@@ -31,7 +31,7 @@ export function DropdownMenuItem({
   className,
   destructive = false,
   ...props
-}: React.ComponentProps<typeof Menu.Item> & { destructive?: boolean }) {
+}: ComponentProps<typeof Menu.Item> & { destructive?: boolean }) {
   return (
     <Menu.Item
       className={cn(
@@ -45,10 +45,7 @@ export function DropdownMenuItem({
   );
 }
 
-export function DropdownMenuLabel({
-  className,
-  ...props
-}: React.ComponentProps<typeof Menu.Label>) {
+export function DropdownMenuLabel({ className, ...props }: ComponentProps<typeof Menu.Label>) {
   return (
     <Menu.Label
       className={cn("px-2 py-1.5 text-xs font-medium text-muted-foreground", className)}
@@ -60,6 +57,6 @@ export function DropdownMenuLabel({
 export function DropdownMenuSeparator({
   className,
   ...props
-}: React.ComponentProps<typeof Menu.Separator>) {
+}: ComponentProps<typeof Menu.Separator>) {
   return <Menu.Separator className={cn("-mx-1 my-1 h-px bg-border", className)} {...props} />;
 }

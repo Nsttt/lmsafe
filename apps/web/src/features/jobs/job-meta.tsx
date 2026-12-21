@@ -1,19 +1,15 @@
 import type { Job, JobStatus } from "@lmsafe/shared";
-import {
-  ArrowRightLeft,
-  Download,
-  FilePlus,
-  type LucideIcon,
-  RefreshCw,
-  ShieldCheck,
-  Wrench,
-} from "lucide-react";
+import { ArrowRightLeft, Download, FilePlus, RefreshCw, ShieldCheck, Wrench } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { cn } from "@/lib/utils.ts";
 
-export function jobKind(job: Pick<Job, "type" | "reason">): { label: string; icon: LucideIcon } {
-  if (job.type === "move") return { label: "Move", icon: ArrowRightLeft };
-  if (job.type === "verify") return { label: "Verify", icon: ShieldCheck };
+export function jobKind(job: Pick<Job, "type" | "reason">) {
+  if (job.type === "move") {
+    return { label: "Move", icon: ArrowRightLeft };
+  }
+  if (job.type === "verify") {
+    return { label: "Verify", icon: ShieldCheck };
+  }
   switch (job.reason) {
     case "update":
       return { label: "Update", icon: RefreshCw };
@@ -71,9 +67,13 @@ export function progressTone(
 
 /** Wall-clock run time of a finished job, in seconds. */
 export function jobDuration(job: Job): number | null {
-  if (!job.startedAt) return null;
+  if (!job.startedAt) {
+    return null;
+  }
   const end = job.finishedAt ? Date.parse(job.finishedAt) : Date.now();
   const start = Date.parse(job.startedAt);
-  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    return null;
+  }
   return Math.max(0, (end - start) / 1000);
 }

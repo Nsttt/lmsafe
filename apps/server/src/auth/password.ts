@@ -53,7 +53,9 @@ export async function hashPassword(password: string): Promise<string> {
 
 export async function verifyHash(stored: string, given: string): Promise<boolean> {
   const [kind, n, r, p, salt, hash] = stored.split("$");
-  if (kind !== "scrypt" || !salt || !hash) return false;
+  if (kind !== "scrypt" || !salt || !hash) {
+    return false;
+  }
   const expected = Buffer.from(hash, "base64url");
   const actual = await scryptAsync(given, Buffer.from(salt, "base64url"), expected.length, {
     N: Number(n),
@@ -110,8 +112,12 @@ export class PasswordService {
    * revokes password access.
    */
   source(): PasswordSource {
-    if (this.#env) return "env";
-    if (this.#oidc) return "none";
+    if (this.#env) {
+      return "env";
+    }
+    if (this.#oidc) {
+      return "none";
+    }
     return this.#stored() ? "stored" : "none";
   }
 
@@ -127,7 +133,9 @@ export class PasswordService {
    * jobs, saved settings). Only a database with neither counts as fresh.
    */
   wasConfigured(): boolean {
-    if (getSetting.runSync(this.#db, { key: CONFIGURED_KEY })) return true;
+    if (getSetting.runSync(this.#db, { key: CONFIGURED_KEY })) {
+      return true;
+    }
     return Boolean(instanceUsed.runSync(this.#db)?.used);
   }
 
@@ -149,9 +157,13 @@ export class PasswordService {
     if (this.#oidc || this.#env || this.#stored() || instanceUsed.runSync(this.#db)?.used) {
       this.#markConfigured();
     }
-    if (!this.#env) return;
+    if (!this.#env) {
+      return;
+    }
     const known = getSetting.runSync(this.#db, { key: ENV_PASSWORD_KEY })?.value;
-    if (known && (await verifyHash(known, this.#env))) return;
+    if (known && (await verifyHash(known, this.#env))) {
+      return;
+    }
     setSetting.runSync(this.#db, { key: ENV_PASSWORD_KEY, value: await hashPassword(this.#env) });
   }
 
@@ -162,12 +174,16 @@ export class PasswordService {
    */
   fingerprint(): string | null {
     const source = this.source();
-    if (source === "none") return null;
+    if (source === "none") {
+      return null;
+    }
     const hash =
       source === "env"
         ? getSetting.runSync(this.#db, { key: ENV_PASSWORD_KEY })?.value
         : this.#stored();
-    if (!hash) return null;
+    if (!hash) {
+      return null;
+    }
     return createHash("sha256").update(`${source}:${hash}`).digest("base64url");
   }
 
@@ -178,12 +194,16 @@ export class PasswordService {
    */
   async verify(given: string): Promise<string | null> {
     const credential = this.fingerprint();
-    if (!credential) return null;
+    if (!credential) {
+      return null;
+    }
     let ok: boolean;
     if (this.#env) {
       ok = passwordMatches(this.#env, given);
     } else {
-      if (this.#checking >= MAX_CONCURRENT_CHECKS) throw new PasswordBusyError();
+      if (this.#checking >= MAX_CONCURRENT_CHECKS) {
+        throw new PasswordBusyError();
+      }
       this.#checking++;
       try {
         ok = await verifyHash(this.#stored() ?? "", given);
@@ -196,10 +216,14 @@ export class PasswordService {
 
   /** First run: store the admin password. False if setup was already closed. */
   async setup(password: string): Promise<boolean> {
-    if (!this.setupOpen()) return false;
+    if (!this.setupOpen()) {
+      return false;
+    }
     const hash = await hashPassword(password);
     // Re-check after the async hash: two racing first visitors must not both win.
-    if (!this.setupOpen()) return false;
+    if (!this.setupOpen()) {
+      return false;
+    }
     setSetting.runSync(this.#db, { key: PASSWORD_KEY, value: hash });
     this.#markConfigured();
     return true;
@@ -211,9 +235,13 @@ export class PasswordService {
    * can't overwrite each other: the second finds the password moved and fails.
    */
   async replace(next: string, verified: string): Promise<boolean> {
-    if (this.source() !== "stored") return false;
+    if (this.source() !== "stored") {
+      return false;
+    }
     const hash = await hashPassword(next);
-    if (this.fingerprint() !== verified) return false;
+    if (this.fingerprint() !== verified) {
+      return false;
+    }
     setSetting.runSync(this.#db, { key: PASSWORD_KEY, value: hash });
     return true;
   }
@@ -229,7 +257,9 @@ export class LoginThrottle {
   /** Seconds until `ip` may try again, or 0. */
   lockedFor(ip: string): number {
     const f = this.#failures.get(ip);
-    if (!f || f.count < MAX_FAILURES) return 0;
+    if (!f || f.count < MAX_FAILURES) {
+      return 0;
+    }
     const left = f.until - Date.now();
     if (left <= 0) {
       this.#failures.delete(ip);
@@ -243,7 +273,9 @@ export class LoginThrottle {
     f.count++;
     f.until = Date.now() + LOCK_MS;
     this.#failures.set(ip, f);
-    if (this.#failures.size > 10_000) this.#failures.clear();
+    if (this.#failures.size > 10_000) {
+      this.#failures.clear();
+    }
   }
 
   succeed(ip: string): void {

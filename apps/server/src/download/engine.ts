@@ -114,14 +114,18 @@ class FileState {
 
   /** Open (once) the part file, preallocated to the full size. Safe to call concurrently. */
   open(): Promise<FileHandle> {
-    if (this.handle) return Promise.resolve(this.handle);
+    if (this.handle) {
+      return Promise.resolve(this.handle);
+    }
     this.#opening ??= (async () => {
       await mkdir(dirname(this.file.part), { recursive: true });
       // "a" creates without truncating; then reopen "r+" for positional writes.
       await (await open(this.file.part, "a")).close();
       const handle = await open(this.file.part, "r+");
       const { size } = await handle.stat();
-      if (size !== this.file.size) await handle.truncate(this.file.size);
+      if (size !== this.file.size) {
+        await handle.truncate(this.file.size);
+      }
       this.handle = handle;
       this.#opening = null;
       return handle;
@@ -143,16 +147,24 @@ class FileState {
    * post-download verify catches the power-cut-right-after-pause corner case.
    */
   flush(force = false, durable = true): Promise<void> {
-    if (!this.#dirty) return this.#flushing;
+    if (!this.#dirty) {
+      return this.#flushing;
+    }
     const now = Date.now();
-    if (!force && now - this.#lastFlush < SIDECAR_FLUSH_MS) return Promise.resolve();
+    if (!force && now - this.#lastFlush < SIDECAR_FLUSH_MS) {
+      return Promise.resolve();
+    }
     this.#lastFlush = now;
     this.#flushing = this.#flushing.then(async () => {
-      if (!this.#dirty) return;
+      if (!this.#dirty) {
+        return;
+      }
       this.#dirty = false;
       const ranges = this.ranges.toJSON().map(([s, e]): [number, number] => [s, e]);
       // Data before metadata: the sidecar must never claim bytes that aren't durable.
-      if (durable) await this.handle?.datasync();
+      if (durable) {
+        await this.handle?.datasync();
+      }
       const body: z.infer<typeof Sidecar> = {
         identity: this.file.identity,
         size: this.file.size,
@@ -206,13 +218,13 @@ function backoff(attempt: number): number {
  * or TransferError when a chunk keeps failing.
  */
 export async function transferFiles(
-  files: TransferFile[],
+  files: Array<TransferFile>,
   opts: EngineOptions,
   signal: AbortSignal,
   cb: TransferCallbacks = {},
 ): Promise<void> {
-  const states: FileState[] = [];
-  const queue: WorkItem[] = [];
+  const states: Array<FileState> = [];
+  const queue: Array<WorkItem> = [];
   const maxRetries = opts.maxRetries ?? 8;
   const limiter = opts.limiter;
 
@@ -239,7 +251,9 @@ export async function transferFiles(
     const ranges = await loadRanges(file);
     const state = new FileState(file, ranges);
     states.push(state);
-    if (ranges.covered > 0) cb.onResume?.(file.rel, ranges.covered);
+    if (ranges.covered > 0) {
+      cb.onResume?.(file.rel, ranges.covered);
+    }
     if (state.complete) {
       await finish(state);
       continue;
@@ -263,17 +277,25 @@ export async function transferFiles(
     for (;;) {
       combined.throwIfAborted();
       // Bandwidth paused by the schedule: hold here (no connection, no retries spent).
-      if (limiter?.paused) await limiter.whenOpen(combined);
+      if (limiter?.paused) {
+        await limiter.whenOpen(combined);
+      }
       const gaps = state.ranges.missing(item.range[0], item.range[1]);
-      if (gaps.length === 0) return;
-      const [start, end] = [gaps[0]![0], gaps[gaps.length - 1]![1]];
+      if (gaps.length === 0) {
+        return;
+      }
+      const [start, end] = [gaps[0]![0], gaps.at(-1)![1]];
       try {
         await fetchRange(state, start, end);
         attempt = 0; // progress resets the retry budget
-      } catch (err) {
-        if (combined.aborted) throw combined.reason ?? err;
-        const message = err instanceof Error ? err.message : String(err);
-        if (err instanceof TransferError && err.permanent) throw err;
+      } catch (error) {
+        if (combined.aborted) {
+          throw combined.reason ?? error;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof TransferError && error.permanent) {
+          throw error;
+        }
         if (++attempt > maxRetries) {
           throw new TransferError(
             `${state.file.rel}: ${message} (gave up after ${maxRetries} retries)`,
@@ -308,16 +330,18 @@ export async function transferFiles(
       try {
         res = await opts.fetch(url, {
           headers: {
-            ...(toHub ? opts.hubHeaders() : {}),
+            ...(toHub ? opts.hubHeaders() : null),
             Range: `bytes=${start}-${end - 1}`,
             "Accept-Encoding": "identity",
           },
           redirect: "follow",
           signal: requestSignal,
         });
-      } catch (err) {
-        if (stalled) throw new TransferError("connection stalled");
-        throw err;
+      } catch (error) {
+        if (stalled) {
+          throw new TransferError("connection stalled");
+        }
+        throw error;
       }
 
       if (!res.ok) {
@@ -332,7 +356,9 @@ export async function transferFiles(
             true,
           );
         }
-        if (res.status === 404) throw new TransferError("file not found on the Hub (404)", true);
+        if (res.status === 404) {
+          throw new TransferError("file not found on the Hub (404)", true);
+        }
         if (res.status === 416) {
           throw new TransferError("range not satisfiable (416): remote file changed", true);
         }
@@ -362,7 +388,9 @@ export async function transferFiles(
       } else {
         skip = start;
       }
-      if (!res.body) throw new TransferError("empty response body");
+      if (!res.body) {
+        throw new TransferError("empty response body");
+      }
 
       const handle = await state.open();
       let pos = start;
@@ -378,7 +406,9 @@ export async function transferFiles(
           skip = 0;
         }
         const take = Math.min(buf.length, end - pos);
-        if (take <= 0) return true;
+        if (take <= 0) {
+          return true;
+        }
         let written = 0;
         while (written < take) {
           const { bytesWritten } = await handle.write(buf, written, take - written, pos + written);
@@ -393,7 +423,7 @@ export async function transferFiles(
       // A server that ignored Range sends from byte 0, so reconnecting would re-read the prefix.
       const resumable = res.status === 206;
       let released = false;
-      for await (const value of res.body as unknown as AsyncIterable<Uint8Array>) {
+      for await (const value of res.body) {
         resetTimer();
         let granted = true;
         if (limiter && !limiter.unlimited) {
@@ -408,20 +438,28 @@ export async function transferFiles(
           resetTimer();
         }
         // Bytes already received are kept even when the limiter just paused.
-        if (await consume(value)) break;
+        if (await consume(value)) {
+          break;
+        }
         if (!granted) {
           released = true;
           break; // leaving the loop cancels the body and frees the connection
         }
       }
-      if (released) return; // runItem waits for the limiter to reopen, then resumes the gap
+      if (released) {
+        return;
+      } // runItem waits for the limiter to reopen, then resumes the gap
       if (pos < end) {
-        if (stalled) throw new TransferError("connection stalled");
+        if (stalled) {
+          throw new TransferError("connection stalled");
+        }
         throw new TransferError("connection closed early");
       }
-    } catch (err) {
-      if (stalled && isAbort(err)) throw new TransferError("connection stalled");
-      throw err;
+    } catch (error) {
+      if (stalled && isAbort(error)) {
+        throw new TransferError("connection stalled");
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -433,8 +471,10 @@ export async function transferFiles(
       const item = queue[next++]!;
       try {
         await runItem(item);
-      } catch (err) {
-        if (!failure) failure = err instanceof Error ? err : new Error(String(err));
+      } catch (error) {
+        if (!failure) {
+          failure = error instanceof Error ? error : new Error(String(error));
+        }
         stop.abort(failure);
         return;
       }
@@ -442,8 +482,10 @@ export async function transferFiles(
       if (item.state.pending === 0 && item.state.complete) {
         try {
           await finish(item.state);
-        } catch (err) {
-          if (!failure) failure = err instanceof Error ? err : new Error(String(err));
+        } catch (error) {
+          if (!failure) {
+            failure = error instanceof Error ? error : new Error(String(error));
+          }
           stop.abort(failure);
           return;
         }
@@ -466,6 +508,10 @@ export async function transferFiles(
     );
   }
 
-  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-  if (failure) throw failure;
+  if (signal.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  if (failure) {
+    throw failure;
+  }
 }

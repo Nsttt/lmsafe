@@ -1,26 +1,29 @@
 import { type FileEntry, formatBytes } from "@lmsafe/shared";
 import { Search } from "lucide-react";
-import type * as React from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Checkbox } from "@/components/ui/misc.tsx";
 import { cn } from "@/lib/utils.ts";
 
 export interface FilePickerProps {
-  files: FileEntry[];
+  files: Array<FileEntry>;
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   /** Return a reason to lock a row (it stays visible but can't be toggled). */
   lockReason?: (file: FileEntry) => string | null;
   /** Extra tag rendered after the path. */
-  tag?: (file: FileEntry) => React.ReactNode;
+  tag?: (file: FileEntry) => ReactNode;
   className?: string;
 }
 
 export function defaultLockReason(file: FileEntry): string | null {
-  if (file.downloading) return "downloading";
-  if (file.downloaded) return "downloaded";
+  if (file.downloading) {
+    return "downloading";
+  }
+  if (file.downloaded) {
+    return "downloaded";
+  }
   return null;
 }
 
@@ -54,16 +57,22 @@ export function FilePicker({
   const setAll = (on: boolean) => {
     const next = new Set(selected);
     for (const f of selectable) {
-      if (on) next.add(f.path);
-      else next.delete(f.path);
+      if (on) {
+        next.add(f.path);
+      } else {
+        next.delete(f.path);
+      }
     }
     onChange(next);
   };
 
   const toggle = (path: string, on: boolean) => {
     const next = new Set(selected);
-    if (on) next.add(path);
-    else next.delete(path);
+    if (on) {
+      next.add(path);
+    } else {
+      next.delete(path);
+    }
     onChange(next);
   };
 
@@ -140,8 +149,12 @@ export function FilePicker({
   );
 }
 
-export function selectionBytes(files: FileEntry[], selected: ReadonlySet<string>): number {
+export function selectionBytes(files: Array<FileEntry>, selected: ReadonlySet<string>): number {
   let sum = 0;
-  for (const f of files) if (selected.has(f.path)) sum += f.size;
+  for (const f of files) {
+    if (selected.has(f.path)) {
+      sum += f.size;
+    }
+  }
   return sum;
 }

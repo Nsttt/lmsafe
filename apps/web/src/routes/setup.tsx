@@ -14,25 +14,35 @@ interface SetupSearch {
 
 /** Only same-app paths; never back into setup or login. */
 function safeRedirect(target: string | undefined): string {
-  if (!target?.startsWith("/") || target.startsWith("//")) return "/discover";
-  if (target.startsWith("/setup") || target.startsWith("/login")) return "/discover";
+  if (!target?.startsWith("/") || target.startsWith("//")) {
+    return "/discover";
+  }
+  if (target.startsWith("/setup") || target.startsWith("/login")) {
+    return "/discover";
+  }
   return target;
 }
 
 const TOKENS_URL = "https://huggingface.co/settings/tokens";
 
 export const Route = createFileRoute("/setup")({
-  validateSearch: (search: Record<string, unknown>): SetupSearch => ({
+  validateSearch: (search): SetupSearch => ({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
   }),
   beforeLoad: async ({ context, search, location }) => {
     try {
       const me = await context.queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
-      if (!me.authenticated) throw redirect({ to: "/login", search: { redirect: location.href } });
+      if (!me.authenticated) {
+        throw redirect({ to: "/login", search: { redirect: location.href } });
+      }
       // Already set up (from an earlier run or HF_TOKEN): nothing to ask.
-      if (me.setup.hfToken) throw redirect({ href: safeRedirect(search.redirect) });
-    } catch (e) {
-      if (isRedirect(e)) throw e;
+      if (me.setup.hfToken) {
+        throw redirect({ href: safeRedirect(search.redirect) });
+      }
+    } catch (error) {
+      if (isRedirect(error)) {
+        throw error;
+      }
     }
   },
   component: SetupPage,
@@ -51,7 +61,9 @@ function SetupPage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const value = token.trim();
-    if (!value) return;
+    if (!value) {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -61,8 +73,8 @@ function SetupPage() {
       await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
       setToken("");
       setAccount(settings.hfToken.user ?? "your account");
-    } catch (err) {
-      setError(errorMessage(err));
+    } catch (error_) {
+      setError(errorMessage(error_));
     } finally {
       setBusy(false);
     }

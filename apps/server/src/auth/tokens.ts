@@ -67,7 +67,7 @@ export class ApiTokenService {
     this.#db = db;
   }
 
-  list(): ApiToken[] {
+  list(): Array<ApiToken> {
     return listApiTokens.runSync(this.#db).map(({ oauth, refreshExpiresAt, ...row }) => ({
       ...row,
       kind: oauth ? "oauth" : "token",
@@ -136,18 +136,26 @@ export class ApiTokenService {
    * to another client.
    */
   refresh(refreshToken: string | undefined, clientId: string): IssuedTokens | "reused" | null {
-    if (!isSecret(refreshToken)) return null;
+    if (!isSecret(refreshToken)) {
+      return null;
+    }
     const oldRefreshHash = hashSecret(refreshToken);
     return transaction(this.#db, () => {
       const row = getGrantByRefresh.runSync(this.#db, { refreshHash: oldRefreshHash });
       if (!row) {
         const spent = getSpentRefresh.runSync(this.#db, { refreshHash: oldRefreshHash });
-        if (!spent) return null;
+        if (!spent) {
+          return null;
+        }
         deleteApiToken.runSync(this.#db, { id: spent.grantId });
         return "reused";
       }
-      if (row.clientId !== clientId) return null;
-      if (!row.refreshExpiresAt || Date.parse(row.refreshExpiresAt) <= Date.now()) return null;
+      if (row.clientId !== clientId) {
+        return null;
+      }
+      if (!row.refreshExpiresAt || Date.parse(row.refreshExpiresAt) <= Date.now()) {
+        return null;
+      }
       const accessToken = newSecret();
       const next = newSecret();
       const rotated = rotateGrant.runSync(this.#db, {
@@ -158,7 +166,9 @@ export class ApiTokenService {
         expiresAt: new Date(Date.now() + ACCESS_TTL_S * 1000).toISOString(),
         refreshExpiresAt: new Date(Date.now() + REFRESH_TTL_MS).toISOString(),
       });
-      if (!rotated) return null;
+      if (!rotated) {
+        return null;
+      }
       insertSpentRefresh.runSync(this.#db, {
         refreshHash: oldRefreshHash,
         grantId: row.id,
@@ -170,10 +180,16 @@ export class ApiTokenService {
 
   /** The owner of an access token, or null for an unknown, expired or revoked one. */
   verify(raw: string | undefined): TokenPrincipal | null {
-    if (!isSecret(raw)) return null;
+    if (!isSecret(raw)) {
+      return null;
+    }
     const row = getApiTokenByHash.runSync(this.#db, { tokenHash: hashSecret(raw) });
-    if (!row) return null;
-    if (row.expiresAt && Date.parse(row.expiresAt) <= Date.now()) return null;
+    if (!row) {
+      return null;
+    }
+    if (row.expiresAt && Date.parse(row.expiresAt) <= Date.now()) {
+      return null;
+    }
     if (!row.lastUsedAt || Date.now() - Date.parse(row.lastUsedAt) > TOUCH_INTERVAL_MS) {
       touchApiToken.runSync(this.#db, { id: row.id, now: nowIso() });
     }
@@ -192,7 +208,9 @@ export class ApiTokenService {
 
   /** End the grant or token an access or refresh secret belongs to (RFC 7009). */
   revokeSecret(raw: string | undefined): void {
-    if (isSecret(raw)) deleteApiTokenBySecret.runSync(this.#db, { secretHash: hashSecret(raw) });
+    if (isSecret(raw)) {
+      deleteApiTokenBySecret.runSync(this.#db, { secretHash: hashSecret(raw) });
+    }
   }
 
   /** Drop OAuth grants whose refresh token expired unused, and old spent tokens. */

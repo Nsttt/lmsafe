@@ -68,7 +68,9 @@ export function ArchiveMenu({
   });
 
   const close = (open: boolean) => {
-    if (!open) setDialog(null);
+    if (!open) {
+      setDialog(null);
+    }
   };
 
   return (

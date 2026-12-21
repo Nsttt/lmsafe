@@ -40,15 +40,21 @@ function isActive(w: BandwidthWindow, at: Date): boolean {
   for (const startDay of w.days) {
     // Minutes since this window last opened on `startDay` (within the past week).
     const since = ((day - startDay + 7) % 7) * DAY_MINUTES + minute - start;
-    if (since >= 0 && since < length) return true;
+    if (since >= 0 && since < length) {
+      return true;
+    }
   }
   return false;
 }
 
 /** Lower is more restrictive. */
 function rank(limit: BandwidthLimit): number {
-  if (limit === "paused") return 0;
-  if (limit === "unlimited") return Number.POSITIVE_INFINITY;
+  if (limit === "paused") {
+    return 0;
+  }
+  if (limit === "unlimited") {
+    return Number.POSITIVE_INFINITY;
+  }
   return limit;
 }
 
@@ -58,8 +64,12 @@ function limitAt(
 ): { limit: BandwidthLimit; window: number | null } {
   let best: { limit: BandwidthLimit; window: number | null } | null = null;
   schedule.windows.forEach((w, i) => {
-    if (!isActive(w, at)) return;
-    if (!best || rank(w.limit) < rank(best.limit)) best = { limit: w.limit, window: i };
+    if (!isActive(w, at)) {
+      return;
+    }
+    if (!best || rank(w.limit) < rank(best.limit)) {
+      best = { limit: w.limit, window: i };
+    }
   });
   return best ?? { limit: schedule.defaultLimit, window: null };
 }
@@ -71,12 +81,14 @@ function limitAt(
  * the night the clocks move). A boundary inside a skipped hour lands just after
  * it; the service re-checks every minute, so the limit itself is never stale.
  */
-function boundaries(schedule: BandwidthSchedule, now: Date): Date[] {
-  const out: number[] = [];
+function boundaries(schedule: BandwidthSchedule, now: Date): Array<Date> {
+  const out: Array<number> = [];
   for (let k = -1; k <= 8; k++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
     for (const w of schedule.windows) {
-      if (!w.days.includes(day.getDay())) continue;
+      if (!w.days.includes(day.getDay())) {
+        continue;
+      }
       const start = minutes(w.start);
       const open = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, start);
       const close = new Date(
@@ -87,7 +99,9 @@ function boundaries(schedule: BandwidthSchedule, now: Date): Date[] {
         start + windowLength(w),
       );
       for (const t of [open.getTime(), close.getTime()]) {
-        if (t > now.getTime()) out.push(t);
+        if (t > now.getTime()) {
+          out.push(t);
+        }
       }
     }
   }
@@ -100,7 +114,9 @@ export function resolveSchedule(
 ): ResolvedLimit {
   const current = limitAt(schedule, now);
   for (const t of boundaries(schedule, now)) {
-    if (limitAt(schedule, t).limit !== current.limit) return { ...current, until: t };
+    if (limitAt(schedule, t).limit !== current.limit) {
+      return { ...current, until: t };
+    }
   }
   return { ...current, until: null };
 }

@@ -21,7 +21,7 @@ export interface FakeRepo {
   gated?: boolean;
   pipelineTag?: string;
   /** Hub tags, e.g. "task_categories:question-answering" on datasets. */
-  tags?: string[];
+  tags?: Array<string>;
   /** Hub `safetensors` metadata for models: element count per dtype. */
   safetensors?: Record<string, number>;
 }
@@ -93,36 +93,45 @@ export class FakeHub {
 
     if (path === "/api/models") {
       const q = (url.searchParams.get("search") ?? "").toLowerCase();
-      const items = [...this.repos.entries()]
-        .filter(([id]) => !isDataset(id) && id.toLowerCase().includes(q))
-        .map(([id, r]) => ({
-          id,
-          downloads: 10,
-          likes: 1,
-          lastModified: "2026-01-01T00:00:00.000Z",
-          pipeline_tag: r.pipelineTag,
-          gated: r.gated ? "manual" : false,
-          private: false,
-        }));
+      const items = [...this.repos.entries()].flatMap(([id, r]) =>
+        !isDataset(id) && id.toLowerCase().includes(q)
+          ? [
+              {
+                id,
+                downloads: 10,
+                likes: 1,
+                lastModified: "2026-01-01T00:00:00.000Z",
+                pipeline_tag: r.pipelineTag,
+                gated: r.gated ? "manual" : false,
+                private: false,
+              },
+            ]
+          : [],
+      );
       return json(res, 200, items);
     }
 
     if (path === "/api/datasets") {
       const q = (url.searchParams.get("search") ?? "").toLowerCase();
       const filters = url.searchParams.getAll("filter");
-      const items = [...this.repos.entries()]
-        .filter(([id]) => isDataset(id) && bare(id).toLowerCase().includes(q))
-        .filter(([, r]) => filters.every((f) => (r.tags ?? []).includes(f)))
-        .map(([id, r]) => ({
-          id: bare(id),
-          downloads: 20,
-          likes: 2,
-          lastModified: "2026-01-01T00:00:00.000Z",
-          gated: r.gated ? "manual" : false,
-          private: false,
-          tags: r.tags ?? [],
-          mainSize: Object.values(r.files).reduce((n, b) => n + b.length, 0),
-        }));
+      const items = [...this.repos.entries()].flatMap(([id, r]) =>
+        isDataset(id) &&
+        bare(id).toLowerCase().includes(q) &&
+        filters.every((f) => (r.tags ?? []).includes(f))
+          ? [
+              {
+                id: bare(id),
+                downloads: 20,
+                likes: 2,
+                lastModified: "2026-01-01T00:00:00.000Z",
+                gated: r.gated ? "manual" : false,
+                private: false,
+                tags: r.tags ?? [],
+                mainSize: Object.values(r.files).reduce((n, b) => n + b.length, 0),
+              },
+            ]
+          : [],
+      );
       return json(res, 200, items);
     }
 
@@ -143,7 +152,9 @@ export class FakeHub {
     const info = /^\/api\/(models|datasets)\/(.+)\/revision\/([^/]+)$/.exec(path);
     if (info) {
       const repo = this.repos.get(info[1] === "datasets" ? `${DATASET}${info[2]}` : info[2]!);
-      if (!repo) return json(res, 401, { error: "Repository not found" });
+      if (!repo) {
+        return json(res, 401, { error: "Repository not found" });
+      }
       const siblings = Object.entries(repo.files).map(([rfilename, data]) =>
         data.length >= LFS_THRESHOLD
           ? {
@@ -166,7 +177,9 @@ export class FakeHub {
     const detail = /^\/api\/models\/([^/]+\/[^/]+)$/.exec(path);
     if (detail) {
       const repo = this.repos.get(detail[1]!);
-      if (!repo) return json(res, 401, { error: "Repository not found" });
+      if (!repo) {
+        return json(res, 401, { error: "Repository not found" });
+      }
       return json(res, 200, {
         id: detail[1],
         author: detail[1]!.split("/")[0],
@@ -184,14 +197,16 @@ export class FakeHub {
                 total: Object.values(repo.safetensors).reduce((n, c) => n + c, 0),
               },
             }
-          : {}),
+          : null),
       });
     }
 
     const dsDetail = /^\/api\/datasets\/([^/]+\/[^/]+)$/.exec(path);
     if (dsDetail) {
       const repo = this.repos.get(`${DATASET}${dsDetail[1]}`);
-      if (!repo) return json(res, 401, { error: "Repository not found" });
+      if (!repo) {
+        return json(res, 401, { error: "Repository not found" });
+      }
       return json(res, 200, {
         id: dsDetail[1],
         author: dsDetail[1]!.split("/")[0],
@@ -207,14 +222,20 @@ export class FakeHub {
     let resolve = /^\/(.+?)\/resolve\/([^/]+)\/(.+)$/.exec(path);
     if (resolve && !this.repos.has(resolve[1]!)) {
       const greedy = /^\/(.+)\/resolve\/([^/]+)\/(.+)$/.exec(path);
-      if (greedy && this.repos.has(greedy[1]!)) resolve = greedy;
+      if (greedy && this.repos.has(greedy[1]!)) {
+        resolve = greedy;
+      }
     }
     if (resolve) {
       const repo = this.repos.get(resolve[1]!);
       const file = repo?.files[resolve[3]!];
       const revision = resolve[2] === "main" ? repo?.sha : resolve[2];
-      if (!repo || !file || revision !== repo.sha) return json(res, 404, { error: "not found" });
-      if (repo.gated && !this.#authorized(req)) return json(res, 401, { error: "gated" });
+      if (!repo || !file || revision !== repo.sha) {
+        return json(res, 404, { error: "not found" });
+      }
+      if (repo.gated && !this.#authorized(req)) {
+        return json(res, 401, { error: "gated" });
+      }
       if (file.length >= LFS_THRESHOLD) {
         res.writeHead(302, {
           Location: `${this.cdnUrl}/cdn/${encodeURIComponent(resolve[1]!)}/${encodeURIComponent(resolve[3]!)}`,
@@ -229,11 +250,15 @@ export class FakeHub {
 
   #cdn(req: IncomingMessage, res: ServerResponse) {
     this.cdnRequests++;
-    if (req.headers.authorization) this.authLeakedToCdn = true;
+    if (req.headers.authorization) {
+      this.authLeakedToCdn = true;
+    }
     const m = /^\/cdn\/([^/]+)\/([^/]+)$/.exec(new URL(req.url ?? "/", this.cdnUrl).pathname);
     const repo = m ? this.repos.get(decodeURIComponent(m[1]!)) : undefined;
     const file = m && repo ? repo.files[decodeURIComponent(m[2]!)] : undefined;
-    if (!file) return json(res, 404, { error: "not found" });
+    if (!file) {
+      return json(res, 404, { error: "not found" });
+    }
     if (this.faults.failNext && this.faults.failNext > 0) {
       this.faults.failNext--;
       return json(res, 500, { error: "injected failure" });
@@ -265,13 +290,12 @@ function sendRange(
     status = 206;
   }
   const body = file.subarray(start, end + 1);
-  const headers: Record<string, string | number> = {
+  res.writeHead(status, {
     "Content-Length": body.length,
     "Accept-Ranges": "bytes",
     "Content-Type": "application/octet-stream",
-  };
-  if (status === 206) headers["Content-Range"] = `bytes ${start}-${end}/${file.length}`;
-  res.writeHead(status, headers);
+    ...(status === 206 ? { "Content-Range": `bytes ${start}-${end}/${file.length}` } : null),
+  });
 
   let stallAt = Number.POSITIVE_INFINITY;
   if (faults.stallNext && faults.stallNext > 0 && faults.stallAfterBytes !== undefined) {
@@ -281,9 +305,13 @@ function sendRange(
   let offset = 0;
   const step = 64 * 1024;
   const pump = () => {
-    if (res.destroyed) return;
+    if (res.destroyed) {
+      return;
+    }
     while (offset < body.length) {
-      if (offset >= stallAt) return; // hang: never finish this response
+      if (offset >= stallAt) {
+        return;
+      } // hang: never finish this response
       const n = Math.min(step, body.length - offset, stallAt - offset);
       const ok = res.write(body.subarray(offset, offset + n));
       onSent(n);
@@ -313,9 +341,9 @@ const close = (s: Server) => new Promise<void>((r) => s.close(() => r()));
 /** Deterministic pseudo-random bytes. */
 export function bytes(n: number, seed = 1): Buffer {
   const b = Buffer.alloc(n);
-  let x = seed * 2654435761;
+  let x = seed * 2_654_435_761;
   for (let i = 0; i < n; i++) {
-    x = (x * 1103515245 + 12345) >>> 0;
+    x = (x * 1_103_515_245 + 12_345) >>> 0;
     b[i] = x >>> 24;
   }
   return b;

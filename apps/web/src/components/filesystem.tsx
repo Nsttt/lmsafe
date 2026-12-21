@@ -5,16 +5,23 @@ import { cn } from "@/lib/utils.ts";
 /** "NFS share", "SMB share", "FUSE mount (rclone)", "Local disk". */
 export function filesystemLabel(fs: Filesystem): string {
   const type = fs.type ?? "";
-  if (fs.kind === "local") return type ? `Local disk · ${type}` : "Local disk";
+  if (fs.kind === "local") {
+    return type ? `Local disk · ${type}` : "Local disk";
+  }
   if (fs.kind === "fuse") {
     const name = type.replace(/^fuse\.?/, "");
     return name ? `FUSE mount · ${name}` : "FUSE mount";
   }
   if (fs.kind === "network") {
-    if (type.startsWith("nfs")) return `NFS share · ${type}`;
-    if (/^(cifs|smb)/.test(type)) return `SMB share · ${type}`;
-    if (["virtiofs", "fakeowner", "osxfs", "grpcfuse"].includes(type))
+    if (type.startsWith("nfs")) {
+      return `NFS share · ${type}`;
+    }
+    if (/^(cifs|smb)/.test(type)) {
+      return `SMB share · ${type}`;
+    }
+    if (["virtiofs", "fakeowner", "osxfs", "grpcfuse"].includes(type)) {
       return `VM or Docker Desktop share · ${type}`;
+    }
     return `Network share · ${type}`;
   }
   return "Filesystem not detected";

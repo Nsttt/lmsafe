@@ -44,7 +44,7 @@ export const jobsQuery = queryOptions({
   queryKey: qk.jobs,
   queryFn: async () => (await api.jobs.list("all")).jobs,
   // The SSE stream keeps this fresh; poll slowly as a fallback when it's down.
-  staleTime: 5_000,
+  staleTime: 5000,
 });
 
 export const storesQuery = queryOptions({
@@ -145,25 +145,27 @@ export function isFinishedJob(job: Job): boolean {
   return FINISHED_STATUSES.has(job.status);
 }
 
-const STATUS_ORDER: Record<string, number> = { running: 0, queued: 1, paused: 2 };
+const STATUS_ORDER = new Map<JobStatus, number>([
+  ["running", 0],
+  ["queued", 1],
+  ["paused", 2],
+]);
 
 /** Active jobs in queue order: running, then queued (server order), then paused. */
-export function activeJobs(jobs: readonly Job[]): Job[] {
+export function activeJobs(jobs: ReadonlyArray<Job>): Array<Job> {
+  // The sort is stable, so jobs of the same status keep the server's order.
   return jobs
-    .map((job, index) => ({ job, index }))
-    .filter(({ job }) => isActiveJob(job))
-    .sort(
-      (a, b) =>
-        (STATUS_ORDER[a.job.status] ?? 9) - (STATUS_ORDER[b.job.status] ?? 9) || a.index - b.index,
-    )
-    .map(({ job }) => job);
+    .filter(isActiveJob)
+    .toSorted((a, b) => (STATUS_ORDER.get(a.status) ?? 9) - (STATUS_ORDER.get(b.status) ?? 9));
 }
 
 /** Apply a live jobs snapshot: replace the jobs list and patch the summary counters. */
-export function applyJobsSnapshot(queryClient: QueryClient, jobs: Job[]): void {
+export function applyJobsSnapshot(queryClient: QueryClient, jobs: Array<Job>): void {
   queryClient.setQueryData(qk.jobs, jobs);
   queryClient.setQueryData<Summary>(qk.summary, (prev) => {
-    if (!prev) return prev;
+    if (!prev) {
+      return prev;
+    }
     const running = jobs.filter((j) => j.status === "running");
     return {
       ...prev,

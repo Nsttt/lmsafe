@@ -5,7 +5,7 @@ import { Lock, Scale } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
 import {
   formatLabel,
-  modalityIcon,
+  ModalityIcon,
   modalityLabel,
   sizeCategoryLabel,
   taskLabel,
@@ -27,15 +27,12 @@ function DatasetPage() {
 function DatasetBadges(d: HubDatasetDetail) {
   return (
     <>
-      {d.modalities.map((m) => {
-        const Icon = modalityIcon(m);
-        return (
-          <Badge key={m}>
-            <Icon />
-            {modalityLabel(m)}
-          </Badge>
-        );
-      })}
+      {d.modalities.map((m) => (
+        <Badge key={m}>
+          <ModalityIcon modality={m} />
+          {modalityLabel(m)}
+        </Badge>
+      ))}
       {d.tasks.slice(0, 3).map((t) => (
         <Badge key={t} tone="outline">
           {taskLabel(t)}
@@ -58,11 +55,19 @@ function DatasetBadges(d: HubDatasetDetail) {
 }
 
 function DatasetSide(d: HubDatasetDetail) {
-  const rows: [string, string][] = [];
-  if (d.prettyName) rows.push(["Name", d.prettyName]);
-  if (d.sizeCategory) rows.push(["Rows", sizeCategoryLabel(d.sizeCategory)]);
-  if (d.formats.length) rows.push(["Format", d.formats.map(formatLabel).join(", ")]);
-  if (d.tasks.length) rows.push(["Tasks", d.tasks.map(taskLabel).join(", ")]);
+  const rows: Array<[string, string]> = [];
+  if (d.prettyName) {
+    rows.push(["Name", d.prettyName]);
+  }
+  if (d.sizeCategory) {
+    rows.push(["Rows", sizeCategoryLabel(d.sizeCategory)]);
+  }
+  if (d.formats.length) {
+    rows.push(["Format", d.formats.map(formatLabel).join(", ")]);
+  }
+  if (d.tasks.length) {
+    rows.push(["Tasks", d.tasks.map(taskLabel).join(", ")]);
+  }
   const tags = d.tags.filter((t) => !t.includes(":"));
   return (
     <>

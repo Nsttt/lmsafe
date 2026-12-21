@@ -90,8 +90,8 @@ function HfTokenCard({ settings }: { settings: Settings }) {
             : "Token saved"
           : "Token cleared",
       );
-    } catch (e) {
-      toast.error("Couldn't update the token", { description: errorMessage(e) });
+    } catch (error) {
+      toast.error("Couldn't update the token", { description: errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -99,7 +99,9 @@ function HfTokenCard({ settings }: { settings: Settings }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (token.trim()) void save(token.trim());
+    if (token.trim()) {
+      void save(token.trim());
+    }
   };
 
   return (
@@ -214,7 +216,9 @@ function PasswordCard({ settings }: { settings: Settings }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (settings.password === "none") return null;
+  if (settings.password === "none") {
+    return null;
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -230,8 +234,8 @@ function PasswordCard({ settings }: { settings: Settings }) {
       setCurrent("");
       setNext("");
       setConfirm("");
-    } catch (err) {
-      setError(errorMessage(err));
+    } catch (error_) {
+      setError(errorMessage(error_));
     } finally {
       setBusy(false);
     }
@@ -337,14 +341,14 @@ function NewTokenNotice({ created, onDone }: { created: ApiTokenCreated; onDone:
     <div className="grid gap-3 rounded-lg border border-primary/30 bg-primary-soft/40 p-4">
       <p className="text-sm">
         <span className="font-medium">{created.token.name}</span> is ready. Copy the token now:
-        LMSafe keeps only a hash of it and can't show it again.
+        LMSafe keeps only a hash of it and can’t show it again.
       </p>
       <CopyField label="Token" value={created.secret} />
       <CopyField label="Claude Code" value={command} />
       <CopyField label="Hub mirror" value={mirrorCommand} />
       <div>
         <Button variant="secondary" size="sm" onClick={onDone}>
-          I've saved it
+          I’ve saved it
         </Button>
       </div>
     </div>
@@ -397,7 +401,9 @@ function McpCard() {
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      return;
+    }
     setBusy(true);
     try {
       const result = await api.tokens.create({ name: name.trim(), readOnly });
@@ -405,24 +411,28 @@ function McpCard() {
       setName("");
       setReadOnly(false);
       await queryClient.invalidateQueries({ queryKey: qk.tokens });
-    } catch (err) {
-      toast.error("Couldn't create the token", { description: errorMessage(err) });
+    } catch (error) {
+      toast.error("Couldn't create the token", { description: errorMessage(error) });
     } finally {
       setBusy(false);
     }
   };
 
   const revoke = async () => {
-    if (!revoking) return;
+    if (!revoking) {
+      return;
+    }
     setRevokeBusy(true);
     try {
       await api.tokens.revoke(revoking.id);
-      if (created?.token.id === revoking.id) setCreated(null);
+      if (created?.token.id === revoking.id) {
+        setCreated(null);
+      }
       toast.success(`Revoked ${revoking.name}`);
       setRevoking(null);
       await queryClient.invalidateQueries({ queryKey: qk.tokens });
-    } catch (err) {
-      toast.error("Couldn't revoke the token", { description: errorMessage(err) });
+    } catch (error) {
+      toast.error("Couldn't revoke the token", { description: errorMessage(error) });
     } finally {
       setRevokeBusy(false);
     }
@@ -437,10 +447,10 @@ function McpCard() {
             MCP access
           </CardTitle>
           <CardDescription>
-            Agents can do everything the web app does through LMSafe's Model Context Protocol
+            Agents can do everything the web app does through LMSafe’s Model Context Protocol
             endpoint. Add it to Claude Code, Claude, Cursor or another MCP client: the client opens
             LMSafe in your browser, and you sign in and choose full or read-only access. Scripts
-            that can't sign in, and tools pulling from the read-only Hub mirror below, use a token
+            that can’t sign in, and tools pulling from the read-only Hub mirror below, use a token
             instead.
           </CardDescription>
         </div>
@@ -489,7 +499,9 @@ function McpCard() {
       <ConfirmDialog
         open={revoking !== null}
         onOpenChange={(open) => {
-          if (!open) setRevoking(null);
+          if (!open) {
+            setRevoking(null);
+          }
         }}
         title={`Revoke ${revoking?.name ?? "this access"}?`}
         description={
@@ -583,7 +595,7 @@ interface HeaderRow {
 }
 
 let headerKey = 0;
-const rowsFrom = (n: NotificationSettings): HeaderRow[] =>
+const rowsFrom = (n: NotificationSettings): Array<HeaderRow> =>
   n.headers.map((h) => ({ key: headerKey++, name: h.name, value: "", saved: h.preview }));
 
 /**
@@ -595,8 +607,8 @@ function NotificationsForm({ initial }: { initial: NotificationSettings }) {
   const [enabled, setEnabled] = useState(initial.enabled);
   const [transport, setTransport] = useState(initial.transport);
   const [url, setUrl] = useState("");
-  const [headers, setHeaders] = useState<HeaderRow[]>(() => rowsFrom(initial));
-  const [events, setEvents] = useState<NotificationEvent[]>(initial.events);
+  const [headers, setHeaders] = useState<Array<HeaderRow>>(() => rowsFrom(initial));
+  const [events, setEvents] = useState<Array<NotificationEvent>>(initial.events);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -622,19 +634,19 @@ function NotificationsForm({ initial }: { initial: NotificationSettings }) {
       const updated = await api.settings.notifications.update({
         enabled,
         transport,
-        ...(url.trim() ? { url: url.trim() } : {}),
+        ...(url.trim() ? { url: url.trim() } : null),
         headers: headers
           .filter((h) => h.name.trim())
           .map((h) => ({
             name: h.name.trim(),
-            ...(h.value !== "" || h.saved === null ? { value: h.value } : {}),
+            ...(h.value !== "" || h.saved === null ? { value: h.value } : null),
           })),
         events,
       });
       queryClient.setQueryData(qk.notifications, updated);
       toast.success("Notification settings saved");
-    } catch (err) {
-      setError(errorMessage(err));
+    } catch (error_) {
+      setError(errorMessage(error_));
     } finally {
       setBusy(false);
     }
@@ -647,8 +659,8 @@ function NotificationsForm({ initial }: { initial: NotificationSettings }) {
       toast.success("Test notification sent", {
         description: `The destination answered ${r.status}.`,
       });
-    } catch (err) {
-      toast.error("Test notification failed", { description: errorMessage(err) });
+    } catch (error_) {
+      toast.error("Test notification failed", { description: errorMessage(error_) });
     } finally {
       setTesting(false);
     }
@@ -667,7 +679,7 @@ function NotificationsForm({ initial }: { initial: NotificationSettings }) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(Object.keys(TRANSPORTS) as NotificationTransport[]).map((t) => (
+              {(Object.keys(TRANSPORTS) as Array<NotificationTransport>).map((t) => (
                 <SelectItem key={t} value={t}>
                   {TRANSPORTS[t].label}
                 </SelectItem>
@@ -866,10 +878,12 @@ function GpuMemoryCard({ settings }: { settings: Settings }) {
     try {
       const updated = await api.settings.setVram(next);
       queryClient.setQueryData(qk.settings, updated);
-      if (next == null) setValue("");
+      if (next == null) {
+        setValue("");
+      }
       toast.success(next ? `GPU memory set to ${formatBytes(next)}` : "GPU memory cleared");
-    } catch (e) {
-      toast.error("Couldn't save the GPU memory", { description: errorMessage(e) });
+    } catch (error) {
+      toast.error("Couldn't save the GPU memory", { description: errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -877,7 +891,9 @@ function GpuMemoryCard({ settings }: { settings: Settings }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) void save(bytes);
+    if (valid) {
+      void save(bytes);
+    }
   };
 
   return (

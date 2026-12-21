@@ -8,6 +8,7 @@ import type {
   ApiTokenCreated,
   Archive,
   Job,
+  JsonObject,
   StoreImportResult,
 } from "@lmsafe/shared";
 import {
@@ -28,7 +29,7 @@ const weights = bytes(1024 * 1024 + 3, 7);
 
 let h: Harness;
 let base: string;
-const clients: Client[] = [];
+const clients: Array<Client> = [];
 
 beforeAll(async () => {
   await hub.start();
@@ -53,7 +54,9 @@ beforeEach(async () => {
   await h.login();
 });
 afterEach(async () => {
-  for (const c of clients.splice(0)) await c.close().catch(() => {});
+  for (const c of clients.splice(0)) {
+    await c.close().catch(() => {});
+  }
   await h.close();
 });
 
@@ -77,15 +80,17 @@ async function connectWith(
 }
 
 /** Call a tool and parse its JSON text result. */
-async function call<T = Record<string, unknown>>(
+async function call<T = JsonObject>(
   client: Client,
   name: string,
-  args: Record<string, unknown> = {},
+  args: JsonObject = {},
 ): Promise<T> {
   const res = await client.callTool({ name, arguments: args });
   const first = res.content[0];
   const text = first?.type === "text" ? first.text : "";
-  if (res.isError) throw new Error(`tool ${name} failed: ${text}`);
+  if (res.isError) {
+    throw new Error(`tool ${name} failed: ${text}`);
+  }
   return JSON.parse(text) as T;
 }
 
@@ -107,7 +112,7 @@ describe("API tokens", () => {
     expect(created.secret).toMatch(/^lmsafe_[A-Za-z0-9_-]{43}$/);
     expect(created.token).toMatchObject({ kind: "token", createdBy: "Admin", expiresAt: null });
     expect(created.secret.startsWith(created.token.prefix ?? "-")).toBe(true);
-    const list = await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens");
+    const list = await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens");
     expect(list.body.tokens).toEqual([created.token]);
     expect(JSON.stringify(list.body)).not.toContain(created.secret);
   });
@@ -145,7 +150,7 @@ describe("API tokens", () => {
     const created = await createToken("agent");
     expect(created.token.lastUsedAt).toBeNull();
     await rawMcp({ authorization: `Bearer ${created.secret}` });
-    const list = await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens");
+    const list = await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens");
     expect(list.body.tokens[0]?.lastUsedAt).not.toBeNull();
   });
 });
@@ -156,7 +161,7 @@ describe("MCP tools", () => {
     const tools = (await client.listTools()).tools.map((t) => t.name);
     expect(tools).toEqual(expect.arrayContaining(["search_models", "archive_repo", "get_job"]));
 
-    const page = await call<{ models: { id: string }[] }>(client, "search_models", {
+    const page = await call<{ models: Array<{ id: string }> }>(client, "search_models", {
       q: "model",
     });
     expect(page.models.map((m) => m.id)).toContain(REPO);
@@ -187,13 +192,13 @@ describe("MCP tools", () => {
     const done = await call<{ job: Job }>(client, "get_job", { jobId: job.id });
     expect(done.job.status).toBe("done");
 
-    const { archives } = await call<{ archives: Archive[] }>(client, "list_archives");
+    const { archives } = await call<{ archives: Array<Archive> }>(client, "list_archives");
     expect(archives).toHaveLength(1);
     expect(archives[0]).toMatchObject({ repoId: REPO, complete: true, badFiles: [] });
     const archived = join(h.home, "archives", "org", "model", "model.safetensors");
     expect((await readFile(archived)).equals(weights)).toBe(true);
 
-    const files = await call<{ files: { path: string; downloaded: boolean }[] }>(
+    const files = await call<{ files: Array<{ path: string; downloaded: boolean }> }>(
       client,
       "list_files",
       { repoId: REPO, match: "config" },
@@ -203,7 +208,9 @@ describe("MCP tools", () => {
     ]);
 
     await call(client, "delete_archive", { repoId: REPO });
-    expect((await call<{ archives: Archive[] }>(client, "list_archives")).archives).toEqual([]);
+    expect((await call<{ archives: Array<Archive> }>(client, "list_archives")).archives).toEqual(
+      [],
+    );
   });
 
   it("gives a read-only token only the tools that look", async () => {
@@ -273,7 +280,7 @@ async function register(redirectUris = [REDIRECT], name = "Test Agent") {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_name: name, redirect_uris: redirectUris }),
   });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  return { status: res.status, body: (await res.json()) as JsonObject };
 }
 
 /** GET /oauth/authorize without following the redirect; returns the Location. */
@@ -304,7 +311,7 @@ async function signIn(opts: { readOnly?: boolean; scope?: string; redirect?: str
     code_challenge: challenge,
     code_challenge_method: "S256",
     state: "st4te",
-    ...(opts.scope ? { scope: opts.scope } : {}),
+    ...(opts.scope ? { scope: opts.scope } : null),
   });
   expect(consent.pathname).toBe("/connect");
   const id = consent.searchParams.get("request") ?? "";
@@ -323,11 +330,11 @@ describe("MCP sign-in (OAuth)", () => {
     const challenge = res.headers.get("www-authenticate") ?? "";
     const metaUrl = /resource_metadata="([^"]+)"/.exec(challenge)?.[1];
     expect(metaUrl).toBe(`${base}/.well-known/oauth-protected-resource/mcp`);
-    const prm = (await (await fetch(metaUrl ?? "")).json()) as Record<string, unknown>;
+    const prm = (await (await fetch(metaUrl ?? "")).json()) as JsonObject;
     expect(prm).toMatchObject({ resource: `${base}/mcp`, authorization_servers: [base] });
     const as = (await (
       await fetch(`${base}/.well-known/oauth-authorization-server`)
-    ).json()) as Record<string, unknown>;
+    ).json()) as JsonObject;
     expect(as).toMatchObject({
       issuer: base,
       authorization_endpoint: `${base}/oauth/authorize`,
@@ -404,7 +411,7 @@ describe("MCP sign-in (OAuth)", () => {
     const client = await connectWith({ authProvider: provider });
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("archive_repo");
-    const list = await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens");
+    const list = await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens");
     expect(list.body.tokens).toEqual([
       expect.objectContaining({
         name: "SDK Agent",
@@ -473,7 +480,7 @@ describe("MCP sign-in (OAuth)", () => {
     });
     expect(stolen.body.error).toBe("invalid_grant");
     // ...and revoking in Settings ends the grant.
-    const [grant] = (await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens;
+    const [grant] = (await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens")).body.tokens;
     expect((await h.api("DELETE", `/api/tokens/${grant?.id}`)).status).toBe(200);
     expect((await rawMcp({ authorization: `Bearer ${refreshed.body.access_token}` })).status).toBe(
       401,
@@ -504,7 +511,9 @@ describe("MCP sign-in (OAuth)", () => {
       401,
     );
     expect((await refresh(thief2.body.refresh_token ?? "")).body.error).toBe("invalid_grant");
-    expect((await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens).toEqual([]);
+    expect((await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens")).body.tokens).toEqual(
+      [],
+    );
   });
 
   it("expires access tokens and honours RFC 7009 revocation", async () => {
@@ -525,7 +534,9 @@ describe("MCP sign-in (OAuth)", () => {
       body: new URLSearchParams({ token: ok.body.refresh_token ?? "" }),
     });
     expect(res.status).toBe(200);
-    expect((await h.api<{ tokens: ApiToken[] }>("GET", "/api/tokens")).body.tokens).toEqual([]);
+    expect((await h.api<{ tokens: Array<ApiToken> }>("GET", "/api/tokens")).body.tokens).toEqual(
+      [],
+    );
   });
 
   it("grants read-only access when asked, by the user or by the client's scope", async () => {
@@ -651,7 +662,9 @@ describe("OAuth client registration limits", () => {
     const insert = h.ctx.db.prepare(
       "insert into oauth_clients (id, name, redirect_uris, client_uri, created_at) values (?, 'junk', '[]', null, ?)",
     );
-    for (let i = 0; i < 1000; i++) insert.run(`junk_${i}`, new Date().toISOString());
+    for (let i = 0; i < 1000; i++) {
+      insert.run(`junk_${i}`, new Date().toISOString());
+    }
 
     const fresh = await register();
     expect(fresh.status).toBe(201);
@@ -676,15 +689,18 @@ describe("OAuth client registration limits", () => {
     const victim = (await register()).body.client_id as string;
     const victimRequest = (await ask(victim)).searchParams.get("request") ?? "";
     const noisy = (await register()).body.client_id as string;
-    const noisyIds: string[] = [];
-    for (let i = 0; i < 25; i++)
+    const noisyIds: Array<string> = [];
+    for (let i = 0; i < 25; i++) {
       noisyIds.push((await ask(noisy)).searchParams.get("request") ?? "");
+    }
     // A client only displaces its own older requests.
     expect(h.ctx.oauth.request(noisyIds[0] ?? "")).toBeNull();
     expect(h.ctx.oauth.request(noisyIds[24] ?? "")).not.toBeNull();
     expect(h.ctx.oauth.request(victimRequest)).not.toBeNull();
     // One address can only start so many (30 per window; 26 so far).
-    for (let i = 0; i < 4; i++) await ask(noisy);
+    for (let i = 0; i < 4; i++) {
+      await ask(noisy);
+    }
     expect((await ask(noisy)).searchParams.get("error")).toBe("temporarily_unavailable");
 
     // A full queue (from many clients and addresses) turns new requests away
@@ -705,8 +721,8 @@ describe("OAuth client registration limits", () => {
         for (let k = 0; k < 5; k++, n++) {
           h.ctx.oauth.begin(params, client, REDIRECT, base, resource, `10.1.${c}.${k}`);
         }
-      } catch (err) {
-        expect((err as Error).message).toMatch(/Too many sign-ins in progress/);
+      } catch (error) {
+        expect((error as Error).message).toMatch(/Too many sign-ins in progress/);
         break;
       }
     }
@@ -715,8 +731,10 @@ describe("OAuth client registration limits", () => {
   });
 
   it("limits registrations per address", async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 21; i++) statuses.push((await register()).status);
+    const statuses: Array<number> = [];
+    for (let i = 0; i < 21; i++) {
+      statuses.push((await register()).status);
+    }
     expect(statuses.slice(0, 20).every((s) => s === 201)).toBe(true);
     expect(statuses[20]).toBe(429);
   });
@@ -725,7 +743,7 @@ describe("OAuth client registration limits", () => {
 describe("MCP tools for the rest of the app", () => {
   it("manages stores, settings and job history", async () => {
     const client = await connect((await createToken("agent")).secret);
-    const facets = await call<{ models: { libraries: string[] } }>(client, "list_facets");
+    const facets = await call<{ models: { libraries: Array<string> } }>(client, "list_facets");
     expect(facets.models.libraries).toContain("gguf");
     const settings = await call<{ hfToken: { source: string; preview: string } }>(
       client,
@@ -741,7 +759,7 @@ describe("MCP tools for the rest of the app", () => {
     expect(store.name).toBe("Second");
     await call(client, "set_default_store", { storeId: store.id });
     const stores = (
-      await call<{ stores: { id: string; isDefault: boolean }[] }>(client, "list_stores")
+      await call<{ stores: Array<{ id: string; isDefault: boolean }> }>(client, "list_stores")
     ).stores;
     expect(stores.find((s) => s.id === store.id)?.isDefault).toBe(true);
     const refused = await client.callTool({
@@ -758,7 +776,7 @@ describe("MCP tools for the rest of the app", () => {
 
   it("discovers and adopts untracked folders through MCP", async () => {
     const client = await connect((await createToken("agent")).secret);
-    const { stores } = await call<{ stores: { id: string; path: string }[] }>(
+    const { stores } = await call<{ stores: Array<{ id: string; path: string }> }>(
       client,
       "list_stores",
     );
@@ -799,7 +817,7 @@ describe("MCP tools for the rest of the app", () => {
 
     await h.waitFor(settled(REPO, "verify"));
     expect(hub.cdnBytesSent - sentBefore).toBe(0);
-    const { archives } = await call<{ archives: Archive[] }>(client, "list_archives");
+    const { archives } = await call<{ archives: Array<Archive> }>(client, "list_archives");
     expect(archives).toEqual([
       expect.objectContaining({ repoId: REPO, complete: true, fullSnapshot: true, badFiles: [] }),
     ]);
@@ -813,7 +831,7 @@ describe("MCP tools for the rest of the app", () => {
     await h.login();
 
     const client = await connect((await createToken("agent")).secret);
-    const { stores } = await call<{ stores: { id: string; path: string }[] }>(
+    const { stores } = await call<{ stores: Array<{ id: string; path: string }> }>(
       client,
       "list_stores",
     );
@@ -839,7 +857,7 @@ describe("MCP tools for the rest of the app", () => {
       effective: { limit: "unlimited" },
     });
     const night = { days: [5], start: "22:00", end: "06:00", limit: "unlimited" };
-    const set = await call<{ source: string; schedule: { windows: unknown[] } }>(
+    const set = await call<{ source: string; schedule: { windows: Array<unknown> } }>(
       client,
       "set_bandwidth",
       { schedule: { defaultLimit: 4 * 1024 * 1024, windows: [night] } },

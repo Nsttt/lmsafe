@@ -17,7 +17,9 @@ import { cn } from "@/lib/utils.ts";
  */
 export function parseRepoInput(raw: string, type: RepoType = "model"): string | null {
   const text = raw.trim();
-  if (!text) return null;
+  if (!text) {
+    return null;
+  }
   if (
     /^https?:\/\//i.test(text) ||
     text.startsWith("huggingface.co/") ||
@@ -25,13 +27,17 @@ export function parseRepoInput(raw: string, type: RepoType = "model"): string | 
   ) {
     try {
       const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
-      if (!/(^|\.)(huggingface\.co|hf\.co)$/i.test(url.hostname)) return null;
+      if (!/(^|\.)(huggingface\.co|hf\.co)$/i.test(url.hostname)) {
+        return null;
+      }
       return repoIdFromHubPath(url.pathname);
     } catch {
       return null;
     }
   }
-  if (!text.includes("/") || /\s/.test(text)) return null;
+  if (!text.includes("/") || /\s/.test(text)) {
+    return null;
+  }
   const id = text.startsWith("datasets/") ? text : toRepoId(type, text);
   return isValidRepoId(id) && bareRepoId(id).includes("/") ? id : null;
 }
@@ -60,13 +66,21 @@ export function RepoSearchBox({
   className?: string;
 }) {
   const [value, setValue] = useState(initial);
-
-  useEffect(() => setValue(initial), [initial]);
+  // Reset the text when the caller's initial value changes (e.g. navigating to another query).
+  const [lastInitial, setLastInitial] = useState(initial);
+  if (initial !== lastInitial) {
+    setLastInitial(initial);
+    setValue(initial);
+  }
 
   useEffect(() => {
-    if (!live) return;
+    if (!live) {
+      return;
+    }
     const t = setTimeout(() => {
-      if (!parseRepoInput(value, type)) onQuery(value.trim());
+      if (!parseRepoInput(value, type)) {
+        onQuery(value.trim());
+      }
     }, 300);
     return () => clearTimeout(t);
   }, [value, live, onQuery, type]);
@@ -74,8 +88,11 @@ export function RepoSearchBox({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const repo = parseRepoInput(value, type);
-    if (repo && onRepo) onRepo(repo);
-    else onQuery(value.trim());
+    if (repo && onRepo) {
+      onRepo(repo);
+    } else {
+      onQuery(value.trim());
+    }
   };
 
   const repo = parseRepoInput(value, type);

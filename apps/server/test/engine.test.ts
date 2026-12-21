@@ -73,7 +73,7 @@ function setup(token: string | null = hub.token) {
     stallMs: 500,
     maxRetries: 4,
   };
-  const files = (repo: string, paths: [string, Buffer][]): TransferFile[] =>
+  const files = (repo: string, paths: Array<[string, Buffer]>): Array<TransferFile> =>
     paths.map(([rel, data]) => ({
       rel,
       size: data.length,
@@ -85,13 +85,13 @@ function setup(token: string | null = hub.token) {
   return { opts, files };
 }
 
-const all: [string, Buffer][] = [
+const all: Array<[string, Buffer]> = [
   ["model.safetensors", big],
   ["sub/weights.bin", medium],
   ["config.json", small],
 ];
 
-async function expectContents(entries: [string, Buffer][]) {
+async function expectContents(entries: Array<[string, Buffer]>) {
   for (const [rel, data] of entries) {
     const got = await readFile(join(dir, rel));
     expect(got.equals(data), `${rel} content`).toBe(true);
@@ -101,7 +101,7 @@ async function expectContents(entries: [string, Buffer][]) {
 describe("transferFiles", () => {
   it("downloads chunked files via the CDN without leaking the token", async () => {
     const { opts, files } = setup();
-    const done: string[] = [];
+    const done: Array<string> = [];
     let bytesSeen = 0;
     await transferFiles(files("org/model", all), opts, new AbortController().signal, {
       onBytes: (_r, n) => {
@@ -125,7 +125,9 @@ describe("transferFiles", () => {
     const run = transferFiles(files("org/model", all), opts, ctrl.signal, {
       onBytes: (_r, n) => {
         received += n;
-        if (received > 2 * 1024 * 1024 && !ctrl.signal.aborted) ctrl.abort();
+        if (received > 2 * 1024 * 1024 && !ctrl.signal.aborted) {
+          ctrl.abort();
+        }
       },
     });
     await expect(run).rejects.toThrow();
@@ -147,7 +149,7 @@ describe("transferFiles", () => {
   it("retries transient CDN failures", async () => {
     const { opts, files } = setup();
     hub.faults = { failNext: 3 };
-    const retries: string[] = [];
+    const retries: Array<string> = [];
     await transferFiles(files("org/model", all), opts, new AbortController().signal, {
       onRetry: (_r, e) => retries.push(e),
     });
@@ -158,7 +160,7 @@ describe("transferFiles", () => {
   it("recovers from a stalled connection", async () => {
     const { opts, files } = setup();
     hub.faults = { stallAfterBytes: 200_000, stallNext: 2 };
-    const retries: string[] = [];
+    const retries: Array<string> = [];
     await transferFiles(files("org/model", all), opts, new AbortController().signal, {
       onRetry: (_r, e) => retries.push(e),
     });
@@ -192,9 +194,10 @@ describe("transferFiles", () => {
   });
 });
 
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 describe("transferFiles with a bandwidth limit", () => {
   const KB = 1024;
-  const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   it("caps the combined rate of all connections without tripping the stall timer", async () => {
     const { opts, files } = setup();

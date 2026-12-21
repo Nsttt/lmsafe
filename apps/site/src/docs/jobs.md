@@ -1,5 +1,4 @@
 ---
-
 title: Downloads and updates
 description: Resume a transfer, check the files you have and decide what to fetch when a repository changes.
 section: Managing archives

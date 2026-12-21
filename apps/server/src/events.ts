@@ -11,7 +11,7 @@ export type Log = Pick<FastifyBaseLogger, "info" | "warn" | "error" | "debug">;
 const JOBS_THROTTLE_MS = 250;
 const INVALIDATE_DEBOUNCE_MS = 100;
 
-export class Events extends EventEmitter<{ jobs: []; invalidate: [InvalidateKey[]] }> {
+export class Events extends EventEmitter<{ jobs: []; invalidate: [Array<InvalidateKey>] }> {
   #jobsTimer: NodeJS.Timeout | null = null;
   #jobsLast = 0;
   #pending = new Set<InvalidateKey>();
@@ -23,7 +23,9 @@ export class Events extends EventEmitter<{ jobs: []; invalidate: [InvalidateKey[
   }
 
   jobsChanged(): void {
-    if (this.#jobsTimer) return;
+    if (this.#jobsTimer) {
+      return;
+    }
     const wait = Math.max(0, JOBS_THROTTLE_MS - (Date.now() - this.#jobsLast));
     this.#jobsTimer = setTimeout(() => {
       this.#jobsTimer = null;
@@ -32,9 +34,13 @@ export class Events extends EventEmitter<{ jobs: []; invalidate: [InvalidateKey[
     }, wait);
   }
 
-  invalidate(...keys: InvalidateKey[]): void {
-    for (const k of keys) this.#pending.add(k);
-    if (this.#invalidateTimer) return;
+  invalidate(...keys: Array<InvalidateKey>): void {
+    for (const k of keys) {
+      this.#pending.add(k);
+    }
+    if (this.#invalidateTimer) {
+      return;
+    }
     this.#invalidateTimer = setTimeout(() => {
       this.#invalidateTimer = null;
       const batch = [...this.#pending];
@@ -44,8 +50,12 @@ export class Events extends EventEmitter<{ jobs: []; invalidate: [InvalidateKey[
   }
 
   close(): void {
-    if (this.#jobsTimer) clearTimeout(this.#jobsTimer);
-    if (this.#invalidateTimer) clearTimeout(this.#invalidateTimer);
+    if (this.#jobsTimer) {
+      clearTimeout(this.#jobsTimer);
+    }
+    if (this.#invalidateTimer) {
+      clearTimeout(this.#invalidateTimer);
+    }
     this.removeAllListeners();
   }
 }

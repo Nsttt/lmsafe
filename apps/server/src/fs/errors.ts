@@ -16,9 +16,13 @@ function whoAmI(): string {
  * rewritten; network errors from downloads keep their own wording.
  */
 export function describeError(err: unknown): string {
-  if (!(err instanceof Error)) return String(err);
+  if (!(err instanceof Error)) {
+    return String(err);
+  }
   const e = err as NodeJS.ErrnoException;
-  if (typeof e.path !== "string" || !e.code) return e.message;
+  if (typeof e.path !== "string" || !e.code) {
+    return e.message;
+  }
   const at = ` (${e.path})`;
   switch (e.code) {
     case "EACCES":
@@ -45,7 +49,7 @@ export function describeError(err: unknown): string {
       if (["open", "mkdir", "rename", "copyfile"].includes(e.syscall ?? "")) {
         return (
           `The filesystem rejected this file name${at}. SMB and exFAT shares don't allow ` +
-          '\\ : * ? " < > | or names ending in a dot or space.'
+          String.raw`\ : * ? " < > | or names ending in a dot or space.`
         );
       }
       return e.message;

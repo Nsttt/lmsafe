@@ -59,12 +59,14 @@ function ArchivesPage() {
   const jobByRepo = useMemo(() => {
     const m = new Map<string, Job>();
     for (const j of jobs.data ?? []) {
-      if (isActiveJob(j) && !m.has(j.repoId)) m.set(j.repoId, j);
+      if (isActiveJob(j) && !m.has(j.repoId)) {
+        m.set(j.repoId, j);
+      }
     }
     return m;
   }, [jobs.data]);
 
-  const all = archives.data ?? [];
+  const all = useMemo(() => archives.data ?? [], [archives.data]);
   const counts = useMemo(
     () => ({
       all: all.length,
