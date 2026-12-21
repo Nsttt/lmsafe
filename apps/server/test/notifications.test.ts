@@ -315,6 +315,8 @@ describe("test notification", () => {
     // Percent-encoded, as a receiver would decode it.
     const encoded = [...hub.token].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
     expect((await put({ url: `${receiver.url}/?t=${encoded}` })).status).toBe(400);
+    // A malformed escape elsewhere in the URL doesn't switch the check off.
+    expect((await put({ url: `${receiver.url}/?bad=%E0%A4&t=${encoded}` })).status).toBe(400);
     const basic = Buffer.from(`user:${hub.token}`).toString("base64");
     expect(
       (await put({ headers: [{ name: "Authorization", value: `Basic ${basic}` }] })).status,
