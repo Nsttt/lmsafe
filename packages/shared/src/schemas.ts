@@ -4,7 +4,12 @@
  * shapes and clients rely on them. Fields are camelCase throughout.
  */
 import { z } from "zod";
-import { MIN_PASSWORD_LENGTH } from "./limits.ts";
+import {
+  MAX_BANDWIDTH_LIMIT,
+  MAX_BANDWIDTH_WINDOWS,
+  MIN_BANDWIDTH_LIMIT,
+  MIN_PASSWORD_LENGTH,
+} from "./limits.ts";
 
 export const JOB_TYPES = ["download", "move", "verify"] as const;
 export const JobType = z.enum(JOB_TYPES);
@@ -424,6 +429,64 @@ export const Settings = z.object({
 });
 export type Settings = z.infer<typeof Settings>;
 
+// ---------------------------------------------------------------------------
+// Bandwidth
+
+/**
+ * A download speed cap in bytes per second, "unlimited", or "paused" (no new
+ * bytes at all; running downloads hold their place and continue when it lifts).
+ */
+export const BandwidthLimit = z.union([
+  z.literal("unlimited"),
+  z.literal("paused"),
+  z.number().int().min(MIN_BANDWIDTH_LIMIT).max(MAX_BANDWIDTH_LIMIT),
+]);
+export type BandwidthLimit = z.infer<typeof BandwidthLimit>;
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected "HH:MM" (24-hour)');
+
+/**
+ * A weekly window, in the server's local time. It starts at `start` on each of
+ * `days` (0 = Sunday … 6 = Saturday) and ends at `end`; an `end` at or before
+ * `start` runs past midnight into the next day, and `end` equal to `start`
+ * covers 24 hours. Where windows overlap, the most restrictive limit applies.
+ */
+export const BandwidthWindow = z.object({
+  days: z
+    .array(z.number().int().min(0).max(6))
+    .min(1)
+    .max(7)
+    .refine((days) => new Set(days).size === days.length, "list each day once"),
+  start: clockTime,
+  end: clockTime,
+  limit: BandwidthLimit,
+});
+export type BandwidthWindow = z.infer<typeof BandwidthWindow>;
+
+export const BandwidthSchedule = z.object({
+  /** Applies whenever no window does. */
+  defaultLimit: BandwidthLimit,
+  windows: z.array(BandwidthWindow).max(MAX_BANDWIDTH_WINDOWS),
+});
+export type BandwidthSchedule = z.infer<typeof BandwidthSchedule>;
+
+export const Bandwidth = z.object({
+  schedule: BandwidthSchedule,
+  /** Saved in the UI, from LMSAFE_BANDWIDTH_LIMIT, or neither (unlimited). */
+  source: z.enum(["ui", "env", "none"]),
+  /** The server's IANA time zone: windows are read in it. */
+  timeZone: z.string(),
+  /** What applies right now, shared by every running download. */
+  effective: z.object({
+    limit: BandwidthLimit,
+    /** Index into `schedule.windows` of the window in force, or null for the default. */
+    window: z.number().int().nullable(),
+    /** When the limit next changes (ISO time), or null if it never does. */
+    until: z.string().nullable(),
+  }),
+});
+export type Bandwidth = z.infer<typeof Bandwidth>;
+
 /**
  * Access to the MCP endpoint at `/mcp`. Either a token created in Settings (for
  * scripts; the secret is shown once) or the grant an MCP client received by
@@ -559,6 +622,10 @@ export type ApiTokenCreateRequest = z.input<typeof ApiTokenCreateRequest>;
 export const HfTokenRequest = z.object({ token: z.string().trim().max(512).nullable() });
 export type HfTokenRequest = z.infer<typeof HfTokenRequest>;
 
+/** Save a schedule, or null to drop the saved one (back to LMSAFE_BANDWIDTH_LIMIT or unlimited). */
+export const BandwidthRequest = z.object({ schedule: BandwidthSchedule.nullable() });
+export type BandwidthRequest = z.infer<typeof BandwidthRequest>;
+
 // ---------------------------------------------------------------------------
 // Outgoing notifications
 
@@ -663,7 +730,7 @@ export type NotificationPayload = z.infer<typeof NotificationPayload>;
 export const JobsEvent = z.object({ jobs: z.array(Job) });
 export type JobsEvent = z.infer<typeof JobsEvent>;
 
-export const INVALIDATE_KEYS = ["archives", "stores", "settings"] as const;
+export const INVALIDATE_KEYS = ["archives", "stores", "settings", "bandwidth"] as const;
 export const InvalidateEvent = z.object({ keys: z.array(z.enum(INVALIDATE_KEYS)) });
 export type InvalidateEvent = z.infer<typeof InvalidateEvent>;
 

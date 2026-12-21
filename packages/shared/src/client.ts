@@ -14,6 +14,8 @@ import type {
   Archive,
   ArchiveRequest,
   ArchiveStatus,
+  Bandwidth,
+  BandwidthSchedule,
   FilesResponse,
   HubDatasetDetail,
   HubDatasetsPage,
@@ -205,6 +207,14 @@ export function createApiClient(options: ClientOptions = {}) {
       /** Approve or deny it; the browser then goes to `redirectTo` (back to the client). */
       decide: (id: string, decision: OAuthDecisionRequest) =>
         post<{ redirectTo: string }>(`/api/oauth/requests/${encodeURIComponent(id)}`, decision),
+    },
+
+    bandwidth: {
+      /** The schedule and the limit in force right now. */
+      get: () => get<Bandwidth>("/api/bandwidth"),
+      /** Save a schedule (applied to running downloads at once), or null to drop the saved one. */
+      set: (schedule: BandwidthSchedule | null) =>
+        request<Bandwidth>("PUT", "/api/bandwidth", { body: { schedule } }),
     },
 
     settings: {

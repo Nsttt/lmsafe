@@ -14,6 +14,7 @@ import getFileHash from "../db/queries/get_file_hash.sql";
 import setFileHash from "../db/queries/set_file_hash.sql";
 import setVerification from "../db/queries/set_verification.sql";
 import { type EngineOptions, type TransferFile, transferFiles } from "../download/engine.ts";
+import type { RateLimiter } from "../download/rate-limiter.ts";
 import type { Events, Log } from "../events.ts";
 import {
   type ArchiveMeta,
@@ -58,6 +59,8 @@ export interface RunnerDeps {
   events: Events;
   log: Log;
   engine: { connections: number; chunkBytes: number; stallMs: number };
+  /** Shared by every download's connections, so the bandwidth cap is global. */
+  limiter?: RateLimiter;
   manager: () => JobManager;
   /** Queue a re-download of `paths` (used by verify's auto-repair). */
   repair: (repoId: string, paths: string[], opts: { auto: boolean }) => Promise<unknown>;
@@ -90,6 +93,7 @@ export function createRunners(deps: RunnerDeps): Runners {
     connections: deps.engine.connections,
     chunkBytes: deps.engine.chunkBytes,
     stallMs: deps.engine.stallMs,
+    limiter: deps.limiter,
   });
 
   // ----------------------------------------------------------------- download

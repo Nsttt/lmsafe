@@ -11,6 +11,7 @@ import fastifyStatic from "@fastify/static";
 import {
   ApiTokenCreateRequest,
   ArchiveRequest,
+  BandwidthRequest,
   CSRF_HEADER,
   FilesChangeRequest,
   HF_TOKEN_REQUIRED,
@@ -631,6 +632,18 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
     return view;
   });
   app.post("/api/settings/notifications/test", async () => ctx.notifier.test());
+
+  // Bandwidth: applied to running downloads as soon as it is saved.
+  app.get("/api/bandwidth", async () => ctx.bandwidth.state());
+  app.put("/api/bandwidth", async (req) => {
+    const { schedule } = parse(BandwidthRequest, req.body);
+    const state = ctx.bandwidth.set(schedule);
+    req.log.info(
+      { cleared: schedule === null, windows: schedule?.windows.length ?? 0 },
+      "bandwidth schedule changed",
+    );
+    return state;
+  });
 
   app.put("/api/settings/password", async (req, reply) => {
     const { current, password } = parse(PasswordChangeRequest, req.body);

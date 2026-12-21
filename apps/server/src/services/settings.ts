@@ -1,4 +1,4 @@
-import type { Settings } from "@lmsafe/shared";
+import { BandwidthSchedule, type Settings } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import deleteSetting from "../db/queries/delete_setting.sql";
 import getSetting from "../db/queries/get_setting.sql";
@@ -6,6 +6,7 @@ import setSetting from "../db/queries/set_setting.sql";
 
 const HF_TOKEN_KEY = "hf_token";
 const NOTIFICATIONS_KEY = "notifications";
+const BANDWIDTH_KEY = "bandwidth_schedule";
 
 export function maskToken(token: string): string {
   return token.length <= 10 ? "••••" : `${token.slice(0, 3)}…${token.slice(-4)}`;
@@ -42,5 +43,24 @@ export class SettingsService {
 
   setNotificationsJson(json: string): void {
     setSetting.runSync(this.#db, { key: NOTIFICATIONS_KEY, value: json });
+  }
+
+  /** The bandwidth schedule saved in the UI, or null when none is (or it no longer parses). */
+  bandwidthSchedule(): BandwidthSchedule | null {
+    const raw = getSetting.runSync(this.#db, { key: BANDWIDTH_KEY })?.value;
+    if (!raw) return null;
+    try {
+      return BandwidthSchedule.parse(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  setBandwidthSchedule(schedule: BandwidthSchedule | null): void {
+    if (schedule) {
+      setSetting.runSync(this.#db, { key: BANDWIDTH_KEY, value: JSON.stringify(schedule) });
+    } else {
+      deleteSetting.runSync(this.#db, { key: BANDWIDTH_KEY });
+    }
   }
 }
