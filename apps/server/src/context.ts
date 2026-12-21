@@ -17,6 +17,7 @@ import type { Config } from "./config.ts";
 import { type Db, type DbStorage, openDatabase } from "./db/index.ts";
 import { Events, type Log } from "./events.ts";
 import { fsLabel } from "./fs/mounts.ts";
+import { withTimeout } from "./fs/util.ts";
 import { TtlCache } from "./hub/cache.ts";
 import { HubClient } from "./hub/client.ts";
 import { JobManager } from "./jobs/manager.ts";
@@ -124,8 +125,14 @@ export async function createContext(
     maxVerify: config.engine.maxVerify,
     runners,
     onDone: (job) => archives.onJobDone(job),
+    onCancelled: (job) => archives.onJobCancelled(job),
   });
   const jobManager = manager;
+  // Finish update commits a crash cut short. In the background: a slow or dead
+  // share must not hold up startup.
+  const recovering = archives
+    .recoverInterrupted()
+    .catch((err: Error) => log.warn({ err: err.message }, "update recovery failed"));
 
   return {
     config,
@@ -153,6 +160,7 @@ export async function createContext(
       avatars: new TtlCache(24 * 3_600_000, 5000),
     },
     async close() {
+      await withTimeout(recovering, 10_000);
       await jobManager.shutdown();
       events.close();
       db.close();
@@ -177,6 +185,14 @@ export function startMaintenance(ctx: AppContext): () => void {
   };
   housekeeping();
   timers.push(setInterval(housekeeping, 6 * 3_600_000));
+
+  // Commits interrupted while their store was unreachable: retry once it answers.
+  const recover = () => {
+    ctx.archives
+      .recoverInterrupted({ pendingOnly: true })
+      .catch((err: Error) => ctx.log.warn({ err: err.message }, "update recovery failed"));
+  };
+  timers.push(setInterval(recover, 5 * 60_000));
 
   if (updateCheckHours > 0) {
     const check = () => {

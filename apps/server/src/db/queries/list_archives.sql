@@ -20,7 +20,8 @@ select
   a.repair_attempted as "repairAttempted",
   a.verified_at as "verifiedAt",
   a.pipeline_tag as "pipelineTag",
-  a.library_name as "libraryName"
+  a.library_name as "libraryName",
+  a.pending_update as "pendingUpdate"
 from archives a
 left join stores s on s.id = a.store_id
 order by a.archived_at desc

@@ -3,7 +3,7 @@
  * resumable state on disk, so pause/preempt/restart continue where they left off.
  */
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -28,9 +28,25 @@ import {
   verifyStatePath,
   writeMeta,
 } from "../fs/archive-dir.ts";
+import {
+  fetchFiles,
+  readPlan,
+  removeEmptyStaging,
+  stagedFiles,
+  stagedPath,
+  syncStaged,
+  type UpdatePlan,
+  withPlanLock,
+  writePlan,
+} from "../fs/update-plan.ts";
 import { atomicWrite, exists, hashFile, pruneEmptyDirs, syncDir, walkFiles } from "../fs/util.ts";
 import type { HubClient } from "../hub/client.ts";
-import { findArchive, syncArchiveRow } from "../services/archive-rows.ts";
+import {
+  commitUpdate,
+  findArchive,
+  finishInterruptedCommit,
+  syncArchiveRow,
+} from "../services/archive-rows.ts";
 import type { StoreService } from "../services/stores.ts";
 import type { Job } from "./job.ts";
 import type { JobManager, Runners } from "./manager.ts";
@@ -53,14 +69,14 @@ const VerifyState = z.object({
   bad: z.array(z.string()),
 });
 
-/** Drop `.lmsafe/parts` (and `.lmsafe`) once nothing is staged there. */
-async function removeEmptyStaging(dir: string): Promise<void> {
-  for (const d of [join(dir, ".lmsafe", "parts"), join(dir, ".lmsafe")]) {
-    try {
-      await rmdir(d);
-    } catch {
-      return; // not empty (or gone): stop
-    }
+class StagedFileMismatch extends Error {
+  constructor(paths: string[]) {
+    const list = paths.slice(0, 3).join(", ") + (paths.length > 3 ? ", …" : "");
+    super(
+      `${paths.length} downloaded file(s) don't match the Hub's hash (${list}); the archive ` +
+        "stays at its current commit. Retry to download them again.",
+    );
+    this.name = "StagedFileMismatch";
   }
 }
 
@@ -80,6 +96,12 @@ export function createRunners(deps: RunnerDeps): Runners {
   async function download(job: Job, signal: AbortSignal): Promise<void> {
     const store = stores.require(job.storeId ?? "");
     const dir = modelDir(store.path, job.repoId);
+    if (job.reason === "update") {
+      await finishInterruptedCommit(db, store.id, dir);
+      const plan = await readPlan(dir);
+      if (plan) return applyUpdate(job, signal, store.id, dir, plan);
+      // No plan: it was committed or discarded; just top up the live archive.
+    }
     let meta = await readMeta(dir);
     if (!meta) {
       const info = await hub.repoInfo(job.repoId, job.sha ?? job.revision);
@@ -147,6 +169,119 @@ export function createRunners(deps: RunnerDeps): Runners {
     }
   }
 
+  /**
+   * Fetch an update's files into staging, check them against the Hub's hashes
+   * and commit. The live archive doesn't change until the commit.
+   */
+  async function applyUpdate(
+    job: Job,
+    signal: AbortSignal,
+    storeId: string,
+    dir: string,
+    initial: UpdatePlan,
+  ): Promise<void> {
+    let plan = initial;
+    const files = fetchFiles(plan);
+    const staged = await stagedFiles(dir, plan);
+    const todo = files.filter((f) => !staged.has(f.path));
+    // A file downloaded again must be hashed again.
+    if (todo.some((f) => plan.verified[f.path])) {
+      const verified = { ...plan.verified };
+      for (const f of todo) delete verified[f.path];
+      plan = { ...plan, verified };
+      const next = plan;
+      await withPlanLock(dir, () => writePlan(dir, next));
+    }
+    job.sha = plan.meta.sha;
+    job.totalBytes = totalSize(plan.meta);
+    job.doneBytes = job.totalBytes - todo.reduce((n, f) => n + f.size, 0);
+    const live = await readMeta(dir);
+    if (live) await syncArchiveRow(db, storeId, dir, live);
+    events.invalidate("archives");
+
+    const sizes = new Map(todo.map((f) => [f.path, f.size]));
+    const touch = (rel: string, n: number) => {
+      const a = job.activeFiles.get(rel) ?? { done: 0, total: sizes.get(rel) ?? 0 };
+      a.done += n;
+      job.activeFiles.set(rel, a);
+      job.doneBytes += n;
+    };
+    try {
+      await transferFiles(
+        todo.map((f) => ({
+          rel: f.path,
+          size: f.size,
+          identity: f.rhash ?? `${plan.meta.sha}:${f.path}:${f.size}`,
+          url: hub.resolveUrl(plan.meta.repoId, plan.meta.sha, f.path),
+          dest: stagedPath(dir, f.path),
+          part: partPath(dir, f.path),
+        })),
+        engineOptions(),
+        signal,
+        {
+          onResume: touch,
+          onBytes: touch,
+          onRetry: () => {
+            job.retries++;
+          },
+          onFileDone: (rel) => {
+            job.activeFiles.delete(rel);
+            events.jobsChanged();
+          },
+        },
+      );
+    } finally {
+      if (live) await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      events.invalidate("archives", "stores");
+    }
+
+    // Nothing goes live unless it matches the hash the Hub published.
+    const bad: string[] = [];
+    for (const f of files) {
+      if (!f.rhash || plan.verified[f.path] === f.rhash) continue;
+      signal.throwIfAborted();
+      const abs = stagedPath(dir, f.path);
+      job.activeFiles.set(f.path, { done: 0, total: f.size });
+      const digest = await hashFile(abs, f.lfs ? "sha256" : "gitblob", {
+        signal,
+        onBytes: (n) => {
+          const a = job.activeFiles.get(f.path);
+          if (a) a.done += n;
+        },
+      });
+      job.activeFiles.delete(f.path);
+      if (digest === f.rhash) {
+        await syncStaged(dir, [f.path]); // the digest must never outlive the file it vouches for
+        plan = { ...plan, verified: { ...plan.verified, [f.path]: digest } };
+        const next = plan;
+        await withPlanLock(dir, () => writePlan(dir, next));
+      } else {
+        bad.push(f.path);
+        await rm(abs, { force: true });
+      }
+    }
+    if (bad.length) {
+      if (live) await syncArchiveRow(db, storeId, dir, live).catch(() => {});
+      throw new StagedFileMismatch(bad);
+    }
+
+    // Past this point the job can't be paused or cancelled: a commit only goes
+    // forward. If the process dies part-way, startup recovery finishes it.
+    job.uninterruptible = true;
+    signal.throwIfAborted(); // a stop that landed before the flag still wins
+    const committed = plan;
+    try {
+      await withPlanLock(dir, () => commitUpdate(db, storeId, dir, committed));
+    } catch (err) {
+      // The plan says "committing" now; show that, and let a retry or restart finish it.
+      const meta = await readMeta(dir);
+      if (meta) await syncArchiveRow(db, storeId, dir, meta).catch(() => {});
+      throw err;
+    } finally {
+      events.invalidate("archives", "stores");
+    }
+  }
+
   // --------------------------------------------------------------------- move
   async function move(job: Job, signal: AbortSignal): Promise<void> {
     const rec = findArchive(db, job.repoId);
@@ -192,8 +327,11 @@ export function createRunners(deps: RunnerDeps): Runners {
     for (const f of files) {
       signal.throwIfAborted();
       const out = join(dst, ...f.rel.split("/"));
+      // LMSafe's own files (staged updates with recorded digests, journals) are
+      // always copied: a same-size leftover from an earlier move isn't proof.
+      const internal = f.rel.split("/")[0] === ".lmsafe";
       try {
-        if ((await stat(out)).size === f.size) {
+        if (!internal && (await stat(out)).size === f.size) {
           job.doneBytes += f.size;
           continue;
         }

@@ -45,6 +45,11 @@ export interface ManagerOptions {
   runners: Runners;
   /** Called after a job reaches `done` (e.g. to chain a verify after a download). */
   onDone?: (job: Job) => void | Promise<void>;
+  /**
+   * Called when a job is cancelled, before the cancellation is visible (e.g. to
+   * drop an update's staged files). Errors are logged, never fatal.
+   */
+  onCancelled?: (job: Job) => void | Promise<void>;
 }
 
 type Lane = "transfer" | "verify";
@@ -163,6 +168,7 @@ export class JobManager {
 
   pause(id: string): Job {
     const job = this.#require(id);
+    this.#assertStoppable(job);
     if (job.status === "running") this.#stop(job, "pause");
     else if (job.status === "queued") this.#setStatus(job, "paused");
     else throw new JobConflictError(`cannot pause a ${job.status} job`);
@@ -172,18 +178,22 @@ export class JobManager {
   resume(id: string): Job {
     const job = this.#require(id);
     if (job.status !== "paused") throw new JobConflictError(`cannot resume a ${job.status} job`);
+    this.#assertNotMoving(job);
     job.error = null;
     this.#setStatus(job, "queued");
     this.#schedule();
     return job;
   }
 
-  cancel(id: string): Job {
+  /** Resolves once the job has stopped and its cancellation hook has run. */
+  async cancel(id: string): Promise<Job> {
     const job = this.#require(id);
-    if (job.status === "running") this.#stop(job, "cancel");
-    else if (job.status === "queued" || job.status === "paused") {
-      job.finishedAt = nowIso();
-      this.#setStatus(job, "cancelled");
+    this.#assertStoppable(job);
+    if (job.status === "running") {
+      this.#stop(job, "cancel");
+      await job.running;
+    } else if (job.status === "queued" || job.status === "paused") {
+      await this.#cancelIdle(job);
     } else throw new JobConflictError(`cannot cancel a ${job.status} job`);
     return job;
   }
@@ -192,6 +202,7 @@ export class JobManager {
   runNow(id: string): Job {
     const job = this.#require(id);
     if (job.status === "paused") {
+      this.#assertNotMoving(job);
       job.error = null;
       job.status = "queued";
     }
@@ -203,9 +214,10 @@ export class JobManager {
     const running = [...this.#jobs.values()].filter(
       (j) => j.status === "running" && laneOf(j.type) === lane && !j.stopIntent,
     );
-    if (running.length >= this.#cap(lane)) {
+    const preemptible = running.filter((j) => !j.uninterruptible);
+    if (running.length >= this.#cap(lane) && preemptible.length > 0) {
       // Demote the job furthest from done: the least work to redo.
-      const victim = running.reduce((a, b) => (b.percent < a.percent ? b : a));
+      const victim = preemptible.reduce((a, b) => (b.percent < a.percent ? b : a));
       this.#stop(victim, "preempt");
     } else {
       this.#schedule();
@@ -255,14 +267,9 @@ export class JobManager {
   /** Cancel every active job for a repo and wait for running ones to stop. */
   async cancelAllFor(repoId: string): Promise<void> {
     const jobs = this.activeFor(repoId);
-    for (const j of jobs) {
-      if (j.status === "running") this.#stop(j, "cancel");
-      else {
-        j.finishedAt = nowIso();
-        this.#setStatus(j, "cancelled");
-      }
-    }
-    await Promise.all(jobs.map((j) => j.running ?? Promise.resolve()));
+    // An uninterruptible run (a commit) isn't stopped, only waited for.
+    for (const j of jobs) if (j.status === "running") this.#stop(j, "cancel");
+    await Promise.all(jobs.map((j) => (j.status === "running" ? j.running : this.#cancelIdle(j))));
   }
 
   /** Stop running jobs (they resume on next start) and stop scheduling. */
@@ -281,6 +288,38 @@ export class JobManager {
     const job = this.#jobs.get(id);
     if (!job) throw new JobConflictError("job not found or already finished");
     return job;
+  }
+
+  /** A paused download stays paused while its model is moved (it would race the copy). */
+  #assertNotMoving(job: Job): void {
+    if (job.type === "download" && this.activeFor(job.repoId, "move").length > 0) {
+      throw new JobConflictError("the model is being moved; resume this once the move is done");
+    }
+  }
+
+  #assertStoppable(job: Job): void {
+    if (job.uninterruptible) {
+      throw new JobConflictError(
+        "the update is being committed and can't be stopped; it finishes in a moment",
+      );
+    }
+  }
+
+  /** Cancel a job that isn't running. */
+  async #cancelIdle(job: Job): Promise<void> {
+    job.finishedAt = nowIso();
+    job.status = "cancelled";
+    await this.#runCancelled(job);
+    this.#persist(job);
+  }
+
+  async #runCancelled(job: Job): Promise<void> {
+    if (!this.#o.onCancelled) return;
+    try {
+      await this.#o.onCancelled(job);
+    } catch (err) {
+      this.#o.log.error({ err, job: job.id }, "post-cancel hook failed");
+    }
   }
 
   #cap(lane: Lane): number {
@@ -311,7 +350,7 @@ export class JobManager {
   }
 
   #stop(job: Job, intent: StopIntent): void {
-    if (!job.controller) return;
+    if (!job.controller || job.uninterruptible) return;
     // A cancel or shutdown overrides a softer intent already in flight.
     if (!job.stopIntent || intent === "cancel" || intent === "shutdown") job.stopIntent = intent;
     job.controller.abort(new DOMException(`job ${intent}`, "AbortError"));
@@ -369,8 +408,10 @@ export class JobManager {
       }
       job.controller = null;
       job.stopIntent = null;
+      job.uninterruptible = false;
       job.rate = 0;
       job.activeFiles.clear();
+      if (job.status === "cancelled") await this.#runCancelled(job);
       this.#persist(job);
       if (ok && this.#o.onDone && !this.#shuttingDown) {
         try {

@@ -58,6 +58,8 @@ export class Job {
   readonly activeFiles = new Map<string, { done: number; total: number }>();
   controller: AbortController | null = null;
   stopIntent: StopIntent | null = null;
+  /** Set while the run can't be stopped (an update's commit); pause/cancel are refused. */
+  uninterruptible = false;
   /** Resolves when the current run (if any) has fully stopped. */
   running: Promise<void> | null = null;
   #sample = { t: 0, bytes: 0 };

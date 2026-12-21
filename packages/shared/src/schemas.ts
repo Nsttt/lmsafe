@@ -112,6 +112,32 @@ export const Store = z.object({
 });
 export type Store = z.infer<typeof Store>;
 
+/**
+ * An update that has started but not yet been committed. Until the commit the
+ * archive stays exactly at `Archive.sha`: new files wait in staging and nothing
+ * live changes, so a model loaded mid-update never sees two commits mixed.
+ */
+export const PendingUpdate = z.object({
+  /** The commit the archive is moving to. */
+  sha: z.string(),
+  /**
+   * staging: new files are downloading beside the live ones (cancel drops them);
+   * committing: they are being swapped in, and the swap always runs to the end.
+   */
+  state: z.enum(["staging", "committing"]),
+  /** Files to fetch (new, changed or missing) and their total size. */
+  nFiles: z.number(),
+  totalBytes: z.number(),
+  /**
+   * Bytes of those files downloaded so far: complete staged files plus the
+   * recorded progress of partial ones (as of the last pause or checkpoint).
+   */
+  stagedBytes: z.number(),
+  /** Files that will be deleted at commit because they are gone upstream. */
+  nRemoved: z.number(),
+});
+export type PendingUpdate = z.infer<typeof PendingUpdate>;
+
 export const Archive = z.object({
   repoId: z.string(),
   revision: z.string(),
@@ -138,6 +164,8 @@ export const Archive = z.object({
   verifiedAt: z.string().nullable(),
   pipelineTag: z.string().nullable(),
   libraryName: z.string().nullable(),
+  /** An update in progress (`sha` above is still the committed commit), or null. */
+  pendingUpdate: PendingUpdate.nullable(),
 });
 export type Archive = z.infer<typeof Archive>;
 
@@ -296,6 +324,7 @@ export const ArchiveStatus = z.object({
   sizeBytes: z.number(),
   totalBytes: z.number(),
   storeName: z.string().nullable(),
+  pendingUpdate: PendingUpdate.nullable(),
   job: Job.nullable(),
 });
 export type ArchiveStatus = z.infer<typeof ArchiveStatus>;

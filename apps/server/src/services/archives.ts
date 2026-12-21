@@ -36,11 +36,30 @@ import {
   totalSize,
   writeMeta,
 } from "../fs/archive-dir.ts";
-import { pruneEmptyDirs, walkFiles } from "../fs/util.ts";
+import {
+  buildPlan,
+  clearStaged,
+  discardPlan,
+  dropStaged,
+  fetchFiles,
+  readPlan,
+  stagedFiles,
+  type UpdatePlan,
+  withPlanLock,
+  writePlan,
+} from "../fs/update-plan.ts";
+import { pruneEmptyDirs, TIMED_OUT, walkFiles, withTimeout } from "../fs/util.ts";
 import type { HubClient, RepoInfo } from "../hub/client.ts";
 import type { Job } from "../jobs/job.ts";
 import type { JobManager } from "../jobs/manager.ts";
-import { allArchives, findArchive, syncArchiveRow, toApiArchive } from "./archive-rows.ts";
+import {
+  allArchives,
+  commitUpdate,
+  findArchive,
+  finishInterruptedCommit,
+  syncArchiveRow,
+  toApiArchive,
+} from "./archive-rows.ts";
 import { AppError } from "./errors.ts";
 import type { StoreRecord, StoreService } from "./stores.ts";
 
@@ -54,6 +73,9 @@ export interface ArchiveServiceDeps {
 }
 
 const unique = (xs: Iterable<string>) => [...new Set(xs)];
+
+/** How long startup recovery waits on one archive before moving on. */
+const RECOVERY_MS = 60_000;
 
 export class ArchiveService {
   readonly #d: ArchiveServiceDeps;
@@ -97,6 +119,17 @@ export class ArchiveService {
     }
   }
 
+  /** Refuse changes to the live archive while an update is staged next to it. */
+  async #assertNoPendingUpdate(dir: string): Promise<void> {
+    if (await readPlan(dir)) {
+      throw new AppError(
+        409,
+        "An update of this archive is in progress; let it finish, or cancel or discard it first",
+        "update_pending",
+      );
+    }
+  }
+
   #activeDownload(repoId: string): Job | undefined {
     return this.#m.activeFor(repoId, "download")[0];
   }
@@ -124,6 +157,7 @@ export class ArchiveService {
       sizeBytes: rec?.sizeBytes ?? 0,
       totalBytes: rec?.totalBytes ?? 0,
       storeName: rec?.storeName ?? null,
+      pendingUpdate: rec?.pendingUpdate ?? null,
       job: job?.toApi() ?? null,
     };
   }
@@ -224,21 +258,25 @@ export class ArchiveService {
     meta: ArchiveMeta,
     reason: "archive" | "update" | "repair" | "add-files",
   ): Promise<Job> {
-    const state = await dirState(dir, meta);
-    const total = totalSize(meta);
-    await this.#ensureSpace(store, Math.max(0, total - state.downloadedBytes));
-    await writeMeta(dir, meta);
-    await syncArchiveRow(this.#d.db, store.id, dir, meta);
-    this.#d.events.invalidate("archives", "stores");
-    return this.#m.enqueue({
-      type: "download",
-      reason,
-      repoId: meta.repoId,
-      revision: meta.revision,
-      sha: meta.sha,
-      storeId: store.id,
-      totalBytes: total,
-      doneBytes: state.downloadedBytes,
+    // Under the plan lock, so an update can't be planned between check and write.
+    return withPlanLock(dir, async () => {
+      await this.#assertNoPendingUpdate(dir);
+      const state = await dirState(dir, meta);
+      const total = totalSize(meta);
+      await this.#ensureSpace(store, Math.max(0, total - state.downloadedBytes));
+      await writeMeta(dir, meta);
+      await syncArchiveRow(this.#d.db, store.id, dir, meta);
+      this.#d.events.invalidate("archives", "stores");
+      return this.#m.enqueue({
+        type: "download",
+        reason,
+        repoId: meta.repoId,
+        revision: meta.revision,
+        sha: meta.sha,
+        storeId: store.id,
+        totalBytes: total,
+        doneBytes: state.downloadedBytes,
+      });
     });
   }
 
@@ -253,6 +291,17 @@ export class ArchiveService {
     if (dl && dl.status !== "paused") {
       throw new AppError(409, "Pause or cancel the running download before removing files");
     }
+    await withPlanLock(rec.path, () => this.#removeFilesLocked(rec, dl, paths));
+    this.#d.events.invalidate("archives", "stores");
+    return this.get(rec.repoId);
+  }
+
+  async #removeFilesLocked(
+    rec: NonNullable<ReturnType<typeof findArchive>>,
+    dl: Job | undefined,
+    paths: string[],
+  ): Promise<void> {
+    await this.#assertNoPendingUpdate(rec.path);
     const meta = await this.#requireMeta(rec.path);
     const drop = new Set(paths);
     for (const rel of drop) {
@@ -280,8 +329,6 @@ export class ArchiveService {
       const state = await dirState(rec.path, meta);
       this.#m.update(dl, { totalBytes: state.totalBytes, doneBytes: state.downloadedBytes });
     }
-    this.#d.events.invalidate("archives", "stores");
-    return this.get(rec.repoId);
   }
 
   async remove(repoId: string): Promise<void> {
@@ -368,55 +415,247 @@ export class ArchiveService {
   }
 
   /**
-   * Move the archive to the latest revision. Changed files are refetched into
-   * staging and swapped in atomically, so the old copy stays usable until then.
+   * Move the archive to the latest revision, all at once. New and changed files
+   * download into staging while the archive stays at its current commit; once
+   * every file is in and matches the Hub's hash, they are swapped in, files gone
+   * upstream are deleted and `.lmsafe.json` moves to the new commit (see
+   * fs/update-plan.ts). Cancelling before that leaves the archive as it was.
    */
   async update(repoId: string, mode: "changed" | "all"): Promise<Job> {
     const rec = this.#require(repoId);
-    if (this.#activeDownload(rec.repoId)) {
+    this.#assertNoActiveDownload(rec.repoId);
+    const store = this.#d.stores.require(rec.storeId);
+    await finishInterruptedCommit(this.#d.db, store.id, rec.path);
+    const current = await this.#requireMeta(rec.path);
+    const info = await this.#d.hub.repoInfo(rec.repoId, rec.revision);
+    const remotePaths = new Set(info.files.map((f) => f.path));
+    const selection =
+      mode === "all" ? null : current.files.map((f) => f.path).filter((p) => remotePaths.has(p));
+    const target = buildMeta(info, current.revision, selection, current);
+
+    return withPlanLock(rec.path, async () => {
+      this.#assertNoActiveDownload(rec.repoId);
+      // Another update may have committed while the Hub was answering.
+      const now = await this.#requireMeta(rec.path);
+      if (now.sha !== current.sha || now.updatedAt !== current.updatedAt) {
+        throw new AppError(
+          409,
+          "The archive changed while the update was being planned; try again",
+        );
+      }
+      const previous = await readPlan(rec.path);
+      if (previous?.state === "committing") {
+        // Never replace a journal: finish that commit, then plan again.
+        await commitUpdate(this.#d.db, store.id, rec.path, previous);
+        throw new AppError(
+          409,
+          "An earlier update was still committing; it is done now, try again",
+        );
+      }
+      const { plan, stale } = await buildPlan(rec.path, current, target, previous);
+      // Staging needs room for every fetched file while the old copies still exist.
+      // Without a plan, nothing vouches for leftover staged files: they don't count.
+      const staged = previous ? await stagedFiles(rec.path, plan) : new Set<string>();
+      for (const p of stale) staged.delete(p);
+      const remaining = fetchFiles(plan)
+        .filter((f) => !staged.has(f.path))
+        .reduce((n, f) => n + f.size, 0);
+      await this.#ensureSpace(store, remaining);
+      // Only now does anything change on disk.
+      await dropStaged(rec.path, stale);
+      if (!previous) await clearStaged(rec.path);
+      await writePlan(rec.path, plan);
+      await syncArchiveRow(this.#d.db, store.id, rec.path, current);
+      setUpdateStatus.runSync(this.#d.db, {
+        repoId: rec.repoId,
+        now: nowIso(),
+        remoteSha: info.sha,
+        updateAvailable: info.sha === current.sha ? 0 : 1,
+      });
+      this.#d.events.invalidate("archives", "stores");
+      return this.#enqueueUpdate(store, plan, remaining);
+    });
+  }
+
+  #assertNoActiveDownload(repoId: string): void {
+    if (this.#m.activeFor(repoId, "move").length > 0) {
+      throw new AppError(409, "This model is being moved; update it once the move is done");
+    }
+    if (this.#activeDownload(repoId)) {
       throw new AppError(
         409,
         "A download for this model is already queued; finish or cancel it first",
       );
     }
-    const prev = await this.#requireMeta(rec.path);
-    const info = await this.#d.hub.repoInfo(rec.repoId, rec.revision);
-    const remotePaths = new Set(info.files.map((f) => f.path));
-    const selection =
-      mode === "all" ? null : prev.files.map((f) => f.path).filter((p) => remotePaths.has(p));
-    const meta = buildMeta(info, prev.revision, selection, prev);
-    const before = new Map(prev.files.map((f) => [f.path, f]));
-    const refetch = meta.files
-      .filter((f) => {
-        const old = before.get(f.path);
-        return old && (old.rhash !== f.rhash || old.size !== f.size);
-      })
-      .map((f) => f.path);
-    meta.refetch = unique([...meta.refetch, ...refetch]);
+  }
 
-    // Check space before touching anything: a refused update must leave the
-    // archive exactly as it was.
-    const store = this.#d.stores.require(rec.storeId);
-    const state = await dirState(rec.path, meta);
-    await this.#ensureSpace(store, Math.max(0, totalSize(meta) - state.downloadedBytes));
-
-    // Files gone upstream are no longer part of the snapshot.
-    for (const old of prev.files) {
-      if (remotePaths.has(old.path)) continue;
-      const abs = filePath(rec.path, old.path);
-      await rm(abs, { force: true });
-      await pruneEmptyDirs(abs, rec.path);
-      deleteFileHash.runSync(this.#d.db, { repoId: rec.repoId, path: old.path });
-    }
-
-    const job = await this.#startDownload(store, rec.path, meta, "update");
-    setUpdateStatus.runSync(this.#d.db, {
-      repoId: rec.repoId,
-      now: nowIso(),
-      remoteSha: info.sha,
-      updateAvailable: 0,
+  #enqueueUpdate(store: StoreRecord, plan: UpdatePlan, remaining: number): Job {
+    const total = totalSize(plan.meta);
+    return this.#m.enqueue({
+      type: "download",
+      reason: "update",
+      repoId: plan.meta.repoId,
+      revision: plan.meta.revision,
+      sha: plan.meta.sha,
+      storeId: store.id,
+      totalBytes: total,
+      doneBytes: Math.max(0, total - remaining),
     });
-    return job;
+  }
+
+  /** Resume a stopped update from its plan, or start over when there is none. */
+  async #retryUpdate(repoId: string): Promise<Job> {
+    const rec = this.#require(repoId);
+    const active = this.#activeDownload(rec.repoId);
+    if (active) return active;
+    const store = this.#d.stores.require(rec.storeId);
+    // The interrupted update only had its commit left: finishing it completes
+    // that update (at its own commit, not whatever the Hub has now).
+    if (await finishInterruptedCommit(this.#d.db, store.id, rec.path)) {
+      return this.verify(rec.repoId, true);
+    }
+    const resumed = await withPlanLock(rec.path, async () => {
+      const plan = await readPlan(rec.path);
+      if (!plan || this.#activeDownload(rec.repoId)) return this.#activeDownload(rec.repoId);
+      this.#assertNoActiveDownload(rec.repoId); // refuses during a move
+      const staged = await stagedFiles(rec.path, plan);
+      const remaining = fetchFiles(plan)
+        .filter((f) => !staged.has(f.path))
+        .reduce((n, f) => n + f.size, 0);
+      await this.#ensureSpace(store, remaining);
+      return this.#enqueueUpdate(store, plan, remaining);
+    });
+    if (resumed) return resumed;
+    const meta = await this.#requireMeta(rec.path);
+    return this.update(rec.repoId, meta.fullSnapshot ? "all" : "changed");
+  }
+
+  /**
+   * Drop an update that hasn't been committed: its staged files go, the archive
+   * stays at its commit. An update caught mid-commit can only go forward, so it
+   * is finished instead.
+   */
+  async discardUpdate(repoId: string): Promise<Archive> {
+    const rec = this.#require(repoId);
+    if (this.#activeDownload(rec.repoId)) {
+      throw new AppError(409, "The update is still queued or running; cancel its job instead");
+    }
+    let recovered = false;
+    await withPlanLock(rec.path, async () => {
+      // Checked under the lock that move admission takes too.
+      if (this.#m.activeFor(rec.repoId, "move").length > 0) {
+        throw new AppError(
+          409,
+          "This model is being moved; discard the update once the move is done",
+        );
+      }
+      const plan = await readPlan(rec.path);
+      if (!plan) throw new AppError(404, "No update is pending for this archive");
+      if (plan.state === "committing") {
+        await commitUpdate(this.#d.db, rec.storeId, rec.path, plan);
+        recovered = true;
+      } else {
+        await discardPlan(rec.path, plan);
+      }
+      const meta = await this.#requireMeta(rec.path);
+      await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
+    });
+    this.#d.events.invalidate("archives", "stores");
+    if (recovered) this.verify(rec.repoId, true);
+    return this.get(rec.repoId);
+  }
+
+  /** A cancelled update rolls back: its staging goes, the archive keeps its commit. */
+  async onJobCancelled(job: Job): Promise<void> {
+    if (job.type !== "download" || job.reason !== "update") return;
+    const rec = findArchive(this.#d.db, job.repoId);
+    if (!rec) return;
+    let recovered = false;
+    const touched = await withPlanLock(rec.path, async () => {
+      // During a move the directory (and its catalog row) is the move's: the
+      // update stays behind as a stopped one, to resume or discard afterwards.
+      if (this.#m.activeFor(rec.repoId, "move").length > 0) return false;
+      // A newer update already took the plan over.
+      if (this.#m.activeFor(rec.repoId, "download").some((j) => j.id !== job.id)) return false;
+      const plan = await readPlan(rec.path);
+      if (!plan) return false;
+      if (plan.state === "committing") {
+        await commitUpdate(this.#d.db, rec.storeId, rec.path, plan);
+        recovered = true;
+      } else {
+        await discardPlan(rec.path, plan);
+      }
+      const meta = await readMeta(rec.path);
+      if (meta) await syncArchiveRow(this.#d.db, rec.storeId, rec.path, meta);
+      return true;
+    });
+    if (!touched) return;
+    this.#d.events.invalidate("archives", "stores");
+    if (recovered) this.verify(rec.repoId, true);
+  }
+
+  /**
+   * The catalog still shows an update whose plan is gone: the process died
+   * between finishing a commit (or discard) and refreshing the row. Resync it
+   * from `.lmsafe.json` and verify, since a commit may have just gone live.
+   */
+  async #refreshStalePending(storeId: string, repoId: string, dir: string): Promise<void> {
+    const stale = await withPlanLock(dir, async () => {
+      if (!findArchive(this.#d.db, repoId)?.pendingUpdate || (await readPlan(dir))) return false;
+      const meta = await readMeta(dir);
+      if (!meta) return false;
+      await syncArchiveRow(this.#d.db, storeId, dir, meta);
+      return true;
+    });
+    if (!stale) return;
+    this.#d.events.invalidate("archives", "stores");
+    this.verify(repoId, true);
+  }
+
+  /**
+   * Finish commits that a crash or restart interrupted, so no archive is left
+   * with a mix of two commits. Runs in the background at startup over every
+   * archive, then periodically over those with a pending update (`pendingOnly`),
+   * so a store that was unreachable at startup recovers once it answers again.
+   */
+  async recoverInterrupted({ pendingOnly = false }: { pendingOnly?: boolean } = {}): Promise<void> {
+    const byStore = new Map<string, ReturnType<typeof allArchives>>();
+    for (const rec of allArchives(this.#d.db)) {
+      if (pendingOnly && !rec.pendingUpdate) continue;
+      byStore.set(rec.storeId, [...(byStore.get(rec.storeId) ?? []), rec]);
+    }
+    for (const [storeId, recs] of byStore) {
+      const store = this.#d.stores.get(storeId);
+      if (!store) continue;
+      try {
+        await this.#d.stores.space(store); // fails fast when the share is gone
+      } catch {
+        this.#d.log.warn({ store: store.name }, "store unreachable; skipped update recovery");
+        continue;
+      }
+      for (const rec of recs) {
+        try {
+          const r = await withTimeout(
+            finishInterruptedCommit(this.#d.db, storeId, rec.path),
+            RECOVERY_MS,
+          );
+          if (r === TIMED_OUT) {
+            this.#d.log.warn({ repo: rec.repoId }, "update recovery timed out");
+          } else if (r) {
+            this.#d.log.info({ repo: rec.repoId }, "finished an interrupted update commit");
+            this.#d.events.invalidate("archives", "stores");
+            this.verify(rec.repoId, true); // prove what was swapped in before the crash
+          } else if (rec.pendingUpdate) {
+            await this.#refreshStalePending(storeId, rec.repoId, rec.path);
+          }
+        } catch (err) {
+          this.#d.log.warn(
+            { repo: rec.repoId, err: (err as Error).message },
+            "update recovery failed",
+          );
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------- verification/repair
@@ -439,13 +678,17 @@ export class ArchiveService {
   /** Re-download `paths` (default: the files that failed verification). */
   async repair(repoId: string, paths?: string[], opts: { auto: boolean } = { auto: false }) {
     const rec = this.#require(repoId);
-    const meta = await this.#requireMeta(rec.path);
-    const selected = new Set(meta.files.map((f) => f.path));
-    const targets = (paths ?? rec.badFiles).filter((p) => selected.has(p));
-    if (targets.length === 0) throw new AppError(400, "Nothing to repair");
-    meta.refetch = unique([...meta.refetch, ...targets]);
-    meta.updatedAt = nowIso();
-    await writeMeta(rec.path, meta);
+    const { meta, targets } = await withPlanLock(rec.path, async () => {
+      await this.#assertNoPendingUpdate(rec.path);
+      const meta = await this.#requireMeta(rec.path);
+      const selected = new Set(meta.files.map((f) => f.path));
+      const targets = (paths ?? rec.badFiles).filter((p) => selected.has(p));
+      if (targets.length === 0) throw new AppError(400, "Nothing to repair");
+      meta.refetch = unique([...meta.refetch, ...targets]);
+      meta.updatedAt = nowIso();
+      await writeMeta(rec.path, meta);
+      return { meta, targets };
+    });
     const attempted = opts.auto
       ? unique([...rec.repairAttempted, ...targets])
       : rec.repairAttempted.filter((p) => !targets.includes(p)); // manual repair resets auto history
@@ -477,17 +720,44 @@ export class ArchiveService {
     }
     const dest = this.#d.stores.require(storeId);
     await this.#d.stores.assertWritable(dest);
-    const size = (await walkFiles(rec.path)).reduce((n, f) => n + f.size, 0);
-    await this.#ensureSpace(dest, size);
-    return this.#m.enqueue({
-      type: "move",
-      repoId: rec.repoId,
-      revision: rec.revision,
-      sha: rec.sha,
-      storeId: dest.id,
-      srcStoreId: rec.storeId,
-      totalBytes: size,
+    // Admitted under the plan lock: an update can't be planned and queued
+    // against this directory while the move is being set up.
+    const job = await withPlanLock(rec.path, async () => {
+      // A commit left half-done must finish here first: recovery must never
+      // rename or delete files while the move copies them.
+      const plan = await readPlan(rec.path);
+      if (plan?.state === "committing") {
+        await commitUpdate(this.#d.db, rec.storeId, rec.path, plan);
+        return null;
+      }
+      const size = (await walkFiles(rec.path)).reduce((n, f) => n + f.size, 0);
+      await this.#ensureSpace(dest, size);
+      // Checked after the last await, so nothing can resume in between: from
+      // the enqueue on, the manager keeps paused downloads paused.
+      for (const j of this.#m.activeFor(rec.repoId)) {
+        if (j.type !== "download" || j.status !== "paused") {
+          throw new AppError(409, "Another job started for this model; try the move again");
+        }
+      }
+      return this.#m.enqueue({
+        type: "move",
+        repoId: rec.repoId,
+        revision: rec.revision,
+        sha: rec.sha,
+        storeId: dest.id,
+        srcStoreId: rec.storeId,
+        totalBytes: size,
+      });
     });
+    if (!job) {
+      this.#d.events.invalidate("archives", "stores");
+      this.verify(rec.repoId, true);
+      throw new AppError(
+        409,
+        "An interrupted update had to be finished first and is being verified; move the model once that is done",
+      );
+    }
+    return job;
   }
 
   // ------------------------------------------------------------------- jobs
@@ -504,7 +774,9 @@ export class ArchiveService {
     let job: Job;
     if (old.type === "move") job = await this.move(old.repoId, old.storeId ?? "");
     else if (old.type === "verify") job = this.verify(old.repoId, false);
-    else {
+    else if (old.reason === "update" && findArchive(this.#d.db, old.repoId)) {
+      job = await this.#retryUpdate(old.repoId);
+    } else {
       const rec = findArchive(this.#d.db, old.repoId);
       const meta = rec ? await readMeta(rec.path) : null;
       if (rec && meta) {
@@ -533,6 +805,9 @@ export class ArchiveService {
     const job = this.#m.get(jobId);
     if (job?.type !== "download" || job.status !== "paused") {
       throw new AppError(409, "Only a paused download's files can be edited");
+    }
+    if (job.reason === "update") {
+      throw new AppError(409, "An update's files can't be edited; cancel it and update again");
     }
     const store = this.#d.stores.require(job.storeId ?? "");
     const dir = modelDir(store.path, job.repoId);
@@ -566,7 +841,7 @@ export class ArchiveService {
     let imported = 0;
     let skipped = 0;
     for (const dir of await findArchiveDirs(store.path)) {
-      const meta = await readMeta(dir);
+      let meta = await readMeta(dir);
       if (!meta || dir !== modelDir(store.path, meta.repoId)) {
         skipped++;
         continue;
@@ -576,7 +851,12 @@ export class ArchiveService {
         skipped++; // the same model is already tracked in another store
         continue;
       }
+      // An update caught mid-commit is finished first; one still staging is
+      // imported at the committed commit, with the update shown as pending.
+      const recovered = await finishInterruptedCommit(this.#d.db, store.id, dir);
+      if (recovered) meta = (await readMeta(dir)) ?? meta;
       await syncArchiveRow(this.#d.db, store.id, dir, meta);
+      if (recovered) this.verify(meta.repoId, true);
       imported++;
     }
     if (imported) this.#d.events.invalidate("archives", "stores");
