@@ -11,12 +11,12 @@
  * update parks its files in `.lmsafe/staged/` behind a plan (`.lmsafe/update.json`)
  * and swaps them in together at commit (see update-plan.ts).
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { DATASET_PREFIX, isSafeRepoPath, isValidRepoId, type UntrackedRepo } from "@lmsafe/shared";
 import { z } from "zod";
 import type { RepoFile, RepoInfo } from "../hub/client.ts";
-import { atomicWrite, exists, isFilesystemNoise, walkFiles } from "./util.ts";
+import { atomicWrite, exists, isFilesystemNoise } from "./util.ts";
 
 export const META_NAME = ".lmsafe.json";
 export const INTERNAL_DIR = ".lmsafe";
@@ -197,35 +197,123 @@ export async function findArchiveDirs(storePath: string, maxDepth = 3): Promise<
   return found;
 }
 
-async function listChildDirs(dir: string): Promise<string[]> {
+/** Maximum regular files inspected per untracked candidate during a store rescan. */
+export const MAX_UNTRACKED_SCAN_FILES = 1000;
+
+interface DirEntries {
+  dirs: string[];
+  hasMeta: boolean;
+  hasDirectFile: boolean;
+}
+
+async function inspectDirEntries(dir: string, signal?: AbortSignal): Promise<DirEntries> {
+  if (signal?.aborted) return { dirs: [], hasMeta: false, hasDirectFile: false };
+  let entries: import("node:fs").Dirent[];
   try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    return entries
-      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !isFilesystemNoise(e.name))
-      .map((e) => e.name);
+    entries = await readdir(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return { dirs: [], hasMeta: false, hasDirectFile: false };
   }
+  const dirs: string[] = [];
+  let hasMeta = false;
+  let hasDirectFile = false;
+  for (const e of entries) {
+    if (e.name === META_NAME) {
+      hasMeta = true;
+      continue;
+    }
+    if (e.name.startsWith(".") || isFilesystemNoise(e.name)) continue;
+    if (e.isDirectory()) dirs.push(e.name);
+    else if (e.isFile() && !isIgnoredUntrackedEntry(e.name, e.name)) hasDirectFile = true;
+  }
+  return { dirs, hasMeta, hasDirectFile };
+}
+
+/**
+ * Count non-hidden, non-symlink regular files inside a candidate directory up
+ * to `maxFiles`. Stops early once the cap is exceeded or `signal` aborts, so a
+ * giant unrelated tree or a slow NAS share never stalls rescan.
+ */
+async function scanCandidateDir(
+  dir: string,
+  maxFiles: number,
+  signal?: AbortSignal,
+): Promise<{ fileCount: number; sizeBytes: number; truncated: boolean }> {
+  let fileCount = 0;
+  let sizeBytes = 0;
+  let truncated = false;
+
+  async function visit(abs: string, rel: string): Promise<void> {
+    if (truncated || signal?.aborted) return;
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (truncated || signal?.aborted) return;
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (isFilesystemNoise(e.name) || isIgnoredUntrackedEntry(e.name, childRel)) continue;
+      const childAbs = join(abs, e.name);
+      if (e.isDirectory()) {
+        await visit(childAbs, childRel);
+      } else if (e.isFile()) {
+        if (fileCount >= maxFiles) {
+          truncated = true;
+          return;
+        }
+        try {
+          const st = await lstat(childAbs);
+          if (!st.isFile()) continue;
+          sizeBytes += st.size;
+          fileCount++;
+        } catch {
+          // vanished mid-walk
+        }
+      }
+    }
+  }
+
+  await visit(dir, "");
+  return { fileCount, sizeBytes, truncated };
+}
+
+export interface FindUntrackedOptions {
+  maxFilesPerDir?: number;
+  signal?: AbortSignal;
 }
 
 /**
  * Candidate Hugging Face repo folders inside a store that have no `.lmsafe.json`
  * yet: `<owner>/<name>` for models and `datasets/<owner>/<name>` for datasets.
- * Never recurses into existing archives, hidden folders or NAS noise, and skips
- * empty directories.
+ * Never recurses into existing archives, hidden folders, NAS noise, or first-level
+ * folders that hold files directly (such as legacy single-segment repos), and caps
+ * per-folder inspection so large unrelated trees stay fast on network shares.
  */
-export async function findUntrackedDirs(storePath: string): Promise<UntrackedRepo[]> {
+export async function findUntrackedDirs(
+  storePath: string,
+  opts: FindUntrackedOptions = {},
+): Promise<UntrackedRepo[]> {
+  const maxFiles = opts.maxFilesPerDir ?? MAX_UNTRACKED_SCAN_FILES;
+  const { signal } = opts;
   const candidates: { repoId: string; dir: string }[] = [];
 
-  for (const first of await listChildDirs(storePath)) {
+  const root = await inspectDirEntries(storePath, signal);
+  for (const first of root.dirs) {
+    if (signal?.aborted) break;
     const firstDir = join(storePath, first);
-    if (await exists(join(firstDir, META_NAME))) continue;
+    const firstInfo = await inspectDirEntries(firstDir, signal);
+    if (firstInfo.hasMeta) continue;
 
     if (first === "datasets") {
-      for (const owner of await listChildDirs(firstDir)) {
+      for (const owner of firstInfo.dirs) {
+        if (signal?.aborted) break;
         const ownerDir = join(firstDir, owner);
-        if (await exists(join(ownerDir, META_NAME))) continue;
-        for (const name of await listChildDirs(ownerDir)) {
+        const ownerInfo = await inspectDirEntries(ownerDir, signal);
+        if (ownerInfo.hasMeta || ownerInfo.hasDirectFile) continue;
+        for (const name of ownerInfo.dirs) {
+          if (signal?.aborted) break;
           const repoId = `${DATASET_PREFIX}${owner}/${name}`;
           if (!isValidRepoId(repoId)) continue;
           const dir = join(ownerDir, name);
@@ -236,7 +324,12 @@ export async function findUntrackedDirs(storePath: string): Promise<UntrackedRep
       continue;
     }
 
-    for (const name of await listChildDirs(firstDir)) {
+    // A first-level folder with files directly inside it (e.g. a legacy single-segment
+    // repo with an `onnx/` subfolder) is not an owner directory.
+    if (firstInfo.hasDirectFile) continue;
+
+    for (const name of firstInfo.dirs) {
+      if (signal?.aborted) break;
       const repoId = `${first}/${name}`;
       if (!isValidRepoId(repoId)) continue;
       const dir = join(firstDir, name);
@@ -247,13 +340,10 @@ export async function findUntrackedDirs(storePath: string): Promise<UntrackedRep
 
   const found: UntrackedRepo[] = [];
   for (const { repoId, dir } of candidates) {
-    const files = await walkFiles(dir, isIgnoredUntrackedEntry);
-    if (files.length === 0) continue;
-    found.push({
-      repoId,
-      fileCount: files.length,
-      sizeBytes: files.reduce((n, f) => n + f.size, 0),
-    });
+    if (signal?.aborted) break;
+    const { fileCount, sizeBytes, truncated } = await scanCandidateDir(dir, maxFiles, signal);
+    if (fileCount === 0) continue;
+    found.push({ repoId, fileCount, sizeBytes, truncated });
   }
   found.sort((a, b) => (a.repoId < b.repoId ? -1 : a.repoId > b.repoId ? 1 : 0));
   return found;

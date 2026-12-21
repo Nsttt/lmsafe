@@ -1,6 +1,6 @@
 import { formatBytes, type UntrackedRepo } from "@lmsafe/shared";
 import { TriangleExclamationPoint, X } from "lucide-react";
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button.tsx";
 import { Checkbox } from "@/components/ui/misc.tsx";
@@ -13,7 +13,8 @@ interface UntrackedFoldersPanelProps {
   storeName: string;
   writable: boolean;
   folders: UntrackedRepo[];
-  onChange: (next: UntrackedRepo[]) => void;
+  onChange: Dispatch<SetStateAction<UntrackedRepo[]>>;
+  onPendingChange?: (pending: boolean) => void;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -29,6 +30,7 @@ export function UntrackedFoldersPanel({
   writable,
   folders,
   onChange,
+  onPendingChange,
 }: UntrackedFoldersPanelProps) {
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(folders.map((f) => f.repoId)),
@@ -61,15 +63,23 @@ export function UntrackedFoldersPanel({
         for (const id of adoptedIds) next.delete(id);
         return next;
       });
-      onChange(folders.filter((f) => !adoptedIds.has(f.repoId)));
+      onChange((prev) => prev.filter((f) => !adoptedIds.has(f.repoId)));
+
+      const skippedMismatches = res.adopted.reduce((n, a) => n + a.sizeMismatches.length, 0);
+      const mismatchNote =
+        skippedMismatches > 0
+          ? `Skipped ${plural(skippedMismatches, "file")} whose size differed from the Hub.`
+          : undefined;
 
       if (res.adopted.length > 0 && res.failed.length === 0) {
         toast.success(
           `Adopted ${plural(res.adopted.length, "folder")} in ${storeName}; verifying in the background`,
+          mismatchNote ? { description: mismatchNote } : undefined,
         );
       } else if (res.adopted.length > 0) {
         toast.warning(
           `Adopted ${plural(res.adopted.length, "folder")} in ${storeName}; ${res.failed.length} failed`,
+          mismatchNote ? { description: mismatchNote } : undefined,
         );
       } else if (res.failed.length === 1) {
         toast.error(`Couldn't adopt ${res.failed[0]!.repoId}`, {
@@ -82,6 +92,11 @@ export function UntrackedFoldersPanel({
       }
     },
   });
+
+  useEffect(() => {
+    onPendingChange?.(adopt.isPending);
+    return () => onPendingChange?.(false);
+  }, [adopt.isPending, onPendingChange]);
 
   if (folders.length === 0) return null;
 
@@ -164,7 +179,9 @@ export function UntrackedFoldersPanel({
                     {folder.repoId}
                   </span>
                   <span className="num shrink-0 text-xs text-muted-foreground">
-                    {plural(folder.fileCount, "file")} · {formatBytes(folder.sizeBytes)}
+                    {folder.truncated
+                      ? `${folder.fileCount}+ files · ≥${formatBytes(folder.sizeBytes)}`
+                      : `${plural(folder.fileCount, "file")} · ${formatBytes(folder.sizeBytes)}`}
                   </span>
                 </label>
                 {err ? (

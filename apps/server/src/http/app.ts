@@ -594,9 +594,6 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/api/stores/:id/adopt", async (req) => {
     const { id } = parse(IdParams, req.params);
     const body = parse(AdoptRequest, req.body);
-    for (const repoId of body.repoIds) {
-      if (!isValidRepoId(repoId)) throw new AppError(400, `Not a valid repo id: ${repoId}`);
-    }
     return archives.adoptUntracked(id, body.repoIds, body.revision);
   });
   app.post("/api/stores/:id/default", async (req) => {

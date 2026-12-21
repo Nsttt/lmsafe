@@ -259,11 +259,28 @@ describe("store filesystems", () => {
     await put("bad owner/name/file.bin", "x");
     await put("stray-root-file.txt", "x");
 
+    // Untracked legacy single-segment repo holding files directly + a subfolder:
+    // must NOT falsely offer bert-base-uncased/onnx as an untracked <owner>/<name>.
+    await put("bert-base-uncased/config.json", "{}");
+    await put("bert-base-uncased/onnx/model.onnx", "weights");
+
     const untracked = await findUntrackedDirs(dir);
     expect(untracked).toEqual([
-      { repoId: "datasets/acme/corpus", fileCount: 1, sizeBytes: 10 },
-      { repoId: "org/model-a", fileCount: 2, sizeBytes: 10 },
+      { repoId: "datasets/acme/corpus", fileCount: 1, sizeBytes: 10, truncated: false },
+      { repoId: "org/model-a", fileCount: 2, sizeBytes: 10, truncated: false },
     ]);
+
+    // Per-folder entry cap marks truncated: true without walking the whole tree.
+    const capped = await findUntrackedDirs(dir, { maxFilesPerDir: 1 });
+    expect(capped).toEqual([
+      { repoId: "datasets/acme/corpus", fileCount: 1, sizeBytes: 10, truncated: false },
+      { repoId: "org/model-a", fileCount: 1, sizeBytes: expect.any(Number), truncated: true },
+    ]);
+
+    // Pre-aborted signal returns immediately without walking.
+    const ac = new AbortController();
+    ac.abort();
+    expect(await findUntrackedDirs(dir, { signal: ac.signal })).toEqual([]);
   });
 
   it("reports where the database and each store live", async () => {

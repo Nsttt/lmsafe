@@ -1493,12 +1493,14 @@ describe("discover and adopt untracked folders", () => {
           repoId: "acme/untracked-model",
           fileCount: 2,
           sizeBytes: config.length + extra.length,
+          truncated: false,
         },
         {
           repoId: DATASET,
           fileCount: 2,
           sizeBytes:
             shard.length + Buffer.byteLength("---\npretty_name: Test Corpus\n---\n# Corpus\n"),
+          truncated: false,
         },
       ],
     });
@@ -1520,7 +1522,7 @@ describe("discover and adopt untracked folders", () => {
       const scan = await noToken.api<StoreImportResult>("POST", `/api/stores/${store.id}/import`);
       expect(scan.status).toBe(200);
       expect(scan.body.untracked).toEqual([
-        { repoId: REPO, fileCount: 1, sizeBytes: config.length },
+        { repoId: REPO, fileCount: 1, sizeBytes: config.length, truncated: false },
       ]);
 
       // Adopt requires CSRF (403), session auth (401), and HF token (428).
@@ -1815,6 +1817,106 @@ describe("discover and adopt untracked folders", () => {
       expect(await exists(join(outside, ".lmsafe.json"))).toBe(false);
     } finally {
       await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("checks file sizes on adopt, reports size mismatches, and refuses symlinked files and stale metadata", async () => {
+    await h.login();
+    const store = await defaultStore();
+
+    // 1. Folder with one size-matching file and one truncated file:
+    // adopts only the matching file, reports the mismatch, and never overwrites the truncated file.
+    const truncated = weights.subarray(0, 128);
+    await seedFiles(join(store.path, "org", "model"), {
+      "config.json": config,
+      "model.safetensors": truncated,
+    });
+    const partial = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+      repoIds: [REPO],
+    });
+    expect(partial.status).toBe(200);
+    expect(partial.body.failed).toEqual([]);
+    expect(partial.body.adopted).toEqual([
+      expect.objectContaining({
+        repoId: REPO,
+        matchedFiles: 1,
+        totalRepoFiles: 4,
+        sizeMismatches: ["model.safetensors"],
+      }),
+    ]);
+    await h.waitFor(settled(REPO, "verify"));
+    expect((await archiveRecord()).complete).toBe(true);
+    expect((await archiveRecord()).badFiles).toEqual([]);
+    expect((await readFile(join(modelDir(), "model.safetensors"))).equals(truncated)).toBe(true);
+
+    // 2. Folder where every matching path has the wrong size fails clearly and writes no metadata.
+    const mismatchRepo = "acme/all-truncated";
+    hub.setRepo(mismatchRepo, { sha: SHA1, files: { "model.safetensors": weights } });
+    await seedFiles(join(store.path, "acme", "all-truncated"), {
+      "model.safetensors": truncated,
+    });
+
+    // 3. Folder containing a symlinked Hub file (e.g. huggingface-cli cache symlink) is refused.
+    const symlinkRepo = "acme/with-symlink";
+    hub.setRepo(symlinkRepo, {
+      sha: SHA1,
+      files: { "config.json": config, "model.safetensors": weights },
+    });
+    const blobCache = await mkdtemp(join(tmpdir(), "lmsafe-hf-cache-"));
+    await writeFile(join(blobCache, "blob-weights"), weights);
+    await seedFiles(join(store.path, "acme", "with-symlink"), { "config.json": config });
+    await symlink(
+      join(blobCache, "blob-weights"),
+      join(store.path, "acme", "with-symlink", "model.safetensors"),
+    );
+
+    // 4. Folder with a stale .lmsafe.json naming a different repo tells the user to remove it.
+    const staleRepo = "acme/stale-meta";
+    hub.setRepo(staleRepo, { sha: SHA1, files: { "config.json": config } });
+    await seedFiles(join(store.path, "acme", "stale-meta"), {
+      "config.json": config,
+      ".lmsafe.json": JSON.stringify({
+        version: 1,
+        repoId: "other/repo",
+        revision: "main",
+        sha: SHA1,
+        archivedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        fullSnapshot: true,
+        pipelineTag: null,
+        libraryName: null,
+        files: [],
+        refetch: [],
+      }),
+    });
+
+    try {
+      const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [mismatchRepo, symlinkRepo, staleRepo],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.adopted).toEqual([]);
+      expect(res.body.failed).toEqual([
+        {
+          repoId: mismatchRepo,
+          error: expect.stringMatching(/size mismatch.*model\.safetensors/i),
+        },
+        {
+          repoId: symlinkRepo,
+          error: expect.stringMatching(/symlinked file.*model\.safetensors/i),
+        },
+        {
+          repoId: staleRepo,
+          error: expect.stringMatching(/stale \.lmsafe\.json.*other\/repo.*remove/i),
+        },
+      ]);
+      expect(await exists(join(store.path, "acme", "all-truncated", ".lmsafe.json"))).toBe(false);
+      expect(await exists(join(store.path, "acme", "with-symlink", ".lmsafe.json"))).toBe(false);
+    } finally {
+      hub.repos.delete(mismatchRepo);
+      hub.repos.delete(symlinkRepo);
+      hub.repos.delete(staleRepo);
+      await rm(blobCache, { recursive: true, force: true });
     }
   });
 });
