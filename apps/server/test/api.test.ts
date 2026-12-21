@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1985,57 +1985,89 @@ describe("discover and adopt untracked folders", () => {
     }
   });
 
-  it("refuses same-store symlinked folders, checks the Hub before walking disk, and bounds adoption scans", async () => {
+  it("refuses same-store and dangling symlinks, checks the Hub before walking disk, and uses per-operation stall timeouts", async () => {
     await h.login();
     const store = await defaultStore();
 
-    // 1. Symlinked repo dir and symlinked owner dir pointing inside the same store are refused.
+    // 1. Symlinked repo dir, symlinked owner dir, and dangling symlink are all refused as symlinks.
     const realTarget = join(store.path, "real-owner", "real-model");
     await seedFiles(realTarget, { "config.json": config });
     await mkdir(join(store.path, "org"), { recursive: true });
     await symlink(realTarget, join(store.path, "org", "model"));
     await symlink(join(store.path, "real-owner"), join(store.path, "link-owner"));
+    await mkdir(join(store.path, "acme"), { recursive: true });
+    await symlink(join(h.home, "does-not-exist"), join(store.path, "acme", "broken-link"));
     hub.setRepo("link-owner/real-model", { sha: SHA1, files: { "config.json": config } });
+    hub.setRepo("acme/broken-link", { sha: SHA1, files: { "config.json": config } });
 
     // 2. Folder absent on the Hub should fail before scanAdoptDir ever walks it.
     await seedFiles(join(store.path, "ghost", "unrelated"), { "huge.bin": "nope" });
 
-    // 3. Valid Hub folder whose scanAdoptDir hangs hits the timeout and aborts cleanly.
-    const slowRepo = "acme/slow-adopt";
+    // 3. Valid Hub folder whose readdir stalls hits the per-operation timeout cleanly.
+    const slowRepo = "acme/stalled-adopt";
     hub.setRepo(slowRepo, { sha: SHA1, files: { "config.json": config } });
-    await seedFiles(join(store.path, "acme", "slow-adopt"), { "config.json": config });
+    await seedFiles(join(store.path, "acme", "stalled-adopt"), { "config.json": config });
 
-    const scannedDirs: Array<string> = [];
-    let abortSignal: AbortSignal | undefined;
-    importHooks.adoptTimeoutMs = 20;
-    importHooks.scanAdopt = (dir, signal) => {
-      scannedDirs.push(dir);
-      abortSignal = signal;
-      return new Promise(() => {});
+    // 4. Slow-but-healthy multi-directory folder whose total walk exceeds adoptOpTimeoutMs
+    // still adopts as long as each individual readdir completes within the stall timeout.
+    const steadyRepo = "acme/steady-adopt";
+    hub.setRepo(steadyRepo, {
+      sha: SHA1,
+      files: {
+        "config.json": config,
+        "a/b/c/extra.bin": extra,
+      },
+    });
+    await seedFiles(join(store.path, "acme", "steady-adopt"), {
+      "config.json": config,
+      "a/b/c/extra.bin": extra,
+    });
+
+    const walkedDirs: Array<string> = [];
+    importHooks.adoptOpTimeoutMs = 40;
+    importHooks.adoptReaddir = async (dir) => {
+      walkedDirs.push(dir);
+      if (dir.endsWith("stalled-adopt")) {
+        return new Promise(() => {}); // simulates hung NFS mount
+      }
+      await new Promise((r) => setTimeout(r, 18)); // 4 nested dirs * 18ms = 72ms > 40ms op timeout
+      return readdir(dir, { withFileTypes: true });
     };
 
     try {
       const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
-        repoIds: [REPO, "link-owner/real-model", "ghost/unrelated", slowRepo],
+        repoIds: [
+          REPO,
+          "link-owner/real-model",
+          "acme/broken-link",
+          "ghost/unrelated",
+          slowRepo,
+          steadyRepo,
+        ],
       });
       expect(res.status).toBe(200);
-      expect(res.body.adopted).toEqual([]);
+      expect(res.body.adopted).toEqual([
+        expect.objectContaining({ repoId: steadyRepo, matchedFiles: 2, totalRepoFiles: 2 }),
+      ]);
       expect(res.body.failed).toEqual([
         { repoId: REPO, error: expect.stringMatching(/is a symlink/i) },
         { repoId: "link-owner/real-model", error: expect.stringMatching(/is a symlink/i) },
+        { repoId: "acme/broken-link", error: expect.stringMatching(/is a symlink/i) },
         { repoId: "ghost/unrelated", error: expect.stringMatching(/not found/i) },
         { repoId: slowRepo, error: expect.stringMatching(/timed out scanning folder/i) },
       ]);
 
       // Neither symlink target got metadata, and ghost/unrelated was never walked.
       expect(await exists(join(realTarget, ".lmsafe.json"))).toBe(false);
-      expect(scannedDirs).toEqual([join(store.path, "acme", "slow-adopt")]);
-      expect(abortSignal?.aborted).toBe(true);
+      expect(walkedDirs.some((d) => d.includes("ghost"))).toBe(false);
+      await h.waitFor(settled(steadyRepo, "verify"));
     } finally {
-      importHooks.scanAdopt = null;
-      importHooks.adoptTimeoutMs = null;
+      importHooks.adoptOpTimeoutMs = null;
+      importHooks.adoptReaddir = null;
       hub.repos.delete("link-owner/real-model");
+      hub.repos.delete("acme/broken-link");
       hub.repos.delete(slowRepo);
+      hub.repos.delete(steadyRepo);
     }
   });
 });
