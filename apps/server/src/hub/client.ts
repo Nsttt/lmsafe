@@ -17,7 +17,17 @@ import type {
   HubModelsPage,
   HubSort,
 } from "@lmsafe/shared";
-import { bareRepoId, DATASET_SIZES, isSafeRepoPath, repoType, toRepoId } from "@lmsafe/shared";
+import {
+  type Architecture,
+  bareRepoId,
+  DATASET_SIZES,
+  estimateMemory,
+  isSafeRepoPath,
+  isValidRepoId,
+  parseArchitecture,
+  repoType,
+  toRepoId,
+} from "@lmsafe/shared";
 import { z } from "zod";
 
 export class HubError extends Error {
@@ -65,11 +75,22 @@ const ListItem = z.object({
   library_name: z.string().optional(),
   gated: Gated,
   private: z.boolean().optional(),
-  safetensors: z.object({ total: z.number().optional() }).optional(),
+  safetensors: z
+    .object({
+      total: z.number().optional(),
+      /** Element count per dtype, e.g. { BF16: 8030261248 }. */
+      parameters: z.record(z.string(), z.number()).optional(),
+    })
+    .optional(),
 });
 
 const DetailItem = ListItem.extend({
   sha: z.string(),
+  /** GGUF metadata the Hub reads from a repo's .gguf files. */
+  gguf: z
+    .object({ total: z.number().optional(), context_length: z.number().optional() })
+    .passthrough()
+    .optional(),
   tags: z.array(z.string()).default([]),
   cardData: z
     .object({
@@ -175,6 +196,8 @@ function toHubDataset(d: z.infer<typeof DatasetListItem>): HubDataset {
 }
 
 const MAX_CARD_BYTES = 512 * 1024;
+/** config.json is a few KB; anything far larger is not one we should parse. */
+const MAX_CONFIG_BYTES = 256 * 1024;
 
 function toHubModel(m: z.infer<typeof ListItem>): HubModel {
   return {
@@ -356,17 +379,22 @@ export class HubClient {
   /** Everything a model page shows: metadata, files and the model card. */
   async model(repoId: string): Promise<HubModelDetail> {
     const params = new URLSearchParams();
-    for (const field of [...LIST_FIELDS, "sha", "tags", "cardData"])
+    for (const field of [...LIST_FIELDS, "sha", "tags", "cardData", "gguf"])
       params.append("expand[]", field);
     const [detail, info] = await Promise.all([
       this.#json(`/api/models/${repoId}?${params}`).then((d) => DetailItem.parse(d)),
       this.repoInfo(repoId, "main"),
     ]);
     const hasReadme = info.files.some((f) => f.path === "README.md");
-    const card = hasReadme ? await this.#card(info.id, info.sha).catch(() => null) : null;
+    const [card, architecture] = await Promise.all([
+      hasReadme ? this.#card(info.id, info.sha).catch(() => null) : null,
+      this.#architecture(info, detail.tags),
+    ]);
     const tags = detail.tags.filter((t) => !t.startsWith("region:") && !t.startsWith("deploy:"));
+    const hub = toHubModel(detail);
     return {
-      ...toHubModel(detail),
+      ...hub,
+      parameters: hub.parameters ?? detail.gguf?.total ?? null,
       id: info.id,
       sha: info.sha,
       tags,
@@ -380,7 +408,70 @@ export class HubClient {
       card,
       cardBaseUrl: `${this.endpoint}/${info.id}/resolve/${info.sha}/`,
       hubUrl: `${this.endpoint}/${info.id}`,
+      memory: estimateMemory({
+        parametersByDtype: detail.safetensors?.parameters ?? null,
+        files: info.files,
+        architecture,
+        ggufContextTokens: detail.gguf?.context_length ?? null,
+      }),
     };
+  }
+
+  /**
+   * Layer and head counts for the KV cache estimate: this repo's config.json,
+   * or, for a quantization without one (most GGUF repos), the config of the
+   * model it was quantized from, which shares its architecture. Null when
+   * neither is readable; the estimate then reports the KV cache as unknown.
+   */
+  async #architecture(
+    info: RepoInfo,
+    tags: string[],
+  ): Promise<(Architecture & { source: "repo" | "base-model"; repoId: string }) | null> {
+    if (info.files.some((f) => f.path === "config.json")) {
+      const arch = parseArchitecture(await this.#smallJson(info.id, info.sha, "config.json"));
+      if (arch) return { ...arch, source: "repo", repoId: info.id };
+    }
+    const QUANTIZED = "base_model:quantized:";
+    const base = tags.find((t) => t.startsWith(QUANTIZED))?.slice(QUANTIZED.length);
+    if (!base || !isValidRepoId(base) || repoType(base) !== "model") return null;
+    const arch = parseArchitecture(await this.#smallJson(base, "main", "config.json"));
+    return arch ? { ...arch, source: "base-model", repoId: base } : null;
+  }
+
+  /**
+   * A small JSON file from a repo, or null when it is missing, too large or not
+   * JSON. Redirects are followed only within the Hub (a renamed repo), so the
+   * token never reaches another origin.
+   */
+  async #smallJson(repoId: string, revision: string, path: string): Promise<unknown> {
+    try {
+      let url = this.resolveUrl(repoId, revision, path);
+      let res: Response | null = null;
+      for (let hop = 0; hop < 3; hop++) {
+        res = await this.#fetch(url, {
+          headers: this.authHeaders(),
+          redirect: "manual",
+          signal: AbortSignal.timeout(15_000),
+        });
+        const location = res.status >= 300 && res.status < 400 && res.headers.get("location");
+        if (!location) break;
+        await res.body?.cancel();
+        const next = new URL(location, url);
+        if (next.origin !== new URL(this.endpoint).origin) return null;
+        url = next.href;
+        res = null;
+      }
+      if (!res?.ok) return null;
+      const declared = Number(res.headers.get("content-length"));
+      if (declared > MAX_CONFIG_BYTES) {
+        await res.body?.cancel();
+        return null;
+      }
+      const text = await res.text();
+      return text.length > MAX_CONFIG_BYTES ? null : JSON.parse(text);
+    } catch {
+      return null;
+    }
   }
 
   /** Browse/search datasets like huggingface.co/datasets. */

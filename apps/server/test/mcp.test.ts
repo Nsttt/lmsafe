@@ -159,6 +159,14 @@ describe("MCP tools", () => {
     });
     expect(detail).toMatchObject({ sha: SHA1, nFiles: 3 });
     expect(detail.card).toBeUndefined();
+    // The memory estimate rides along, judged against the GPU memory set in Settings.
+    h.ctx.settings.setVramBytes(1024 ** 3);
+    const { memory } = await call<{
+      memory: { vramBytes: number; model: { fit: string; kvCacheBytes: null } };
+    }>(client, "get_repo", { repoId: REPO });
+    expect(memory.vramBytes).toBe(1024 ** 3);
+    // The test config.json has no layer counts, so the KV cache (and the verdict) is uncertain.
+    expect(memory.model).toMatchObject({ kvCacheBytes: null, fit: "uncertain" });
     const withCard = await call<{ card: string }>(client, "get_repo", {
       repoId: REPO,
       includeCard: true,

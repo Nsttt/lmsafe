@@ -7,6 +7,7 @@ import setSetting from "../db/queries/set_setting.sql";
 const HF_TOKEN_KEY = "hf_token";
 const NOTIFICATIONS_KEY = "notifications";
 const BANDWIDTH_KEY = "bandwidth_schedule";
+const VRAM_KEY = "vram_bytes";
 
 export function maskToken(token: string): string {
   return token.length <= 10 ? "••••" : `${token.slice(0, 3)}…${token.slice(-4)}`;
@@ -62,5 +63,16 @@ export class SettingsService {
     } else {
       deleteSetting.runSync(this.#db, { key: BANDWIDTH_KEY });
     }
+  }
+
+  /** GPU memory the operator runs models on, for the fit marks; null when not set. */
+  vramBytes(): number | null {
+    const n = Number(getSetting.runSync(this.#db, { key: VRAM_KEY })?.value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  setVramBytes(bytes: number | null): void {
+    if (bytes) setSetting.runSync(this.#db, { key: VRAM_KEY, value: String(bytes) });
+    else deleteSetting.runSync(this.#db, { key: VRAM_KEY });
   }
 }

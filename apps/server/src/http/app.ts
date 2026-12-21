@@ -31,6 +31,7 @@ import {
   repoType,
   StoreCreateRequest,
   UpdateRequest,
+  VramRequest,
 } from "@lmsafe/shared";
 import Fastify, {
   type FastifyBaseLogger,
@@ -52,7 +53,7 @@ import { HubError } from "../hub/client.ts";
 import { JobConflictError } from "../jobs/manager.ts";
 import { MCP_PATH, registerMcp } from "../mcp/endpoint.ts";
 import { AppError } from "../services/errors.ts";
-import { settingsView, updateHfToken } from "../services/settings-view.ts";
+import { settingsView, updateHfToken, updateVram } from "../services/settings-view.ts";
 import { VERSION } from "../version.ts";
 import { publicBase, registerOAuthRoutes, resourceMetadataUrl } from "./oauth-routes.ts";
 
@@ -619,6 +620,9 @@ function registerApiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get("/api/settings", async () => settingsView(ctx));
   app.put("/api/settings/hf-token", async (req) =>
     updateHfToken(ctx, parse(HfTokenRequest, req.body).token),
+  );
+  app.put("/api/settings/vram", async (req) =>
+    updateVram(ctx, parse(VramRequest, req.body).vramBytes),
   );
 
   // Notifications: kept off MCP on purpose (an agent must not redirect where LMSafe posts).

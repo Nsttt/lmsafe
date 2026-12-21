@@ -10,6 +10,7 @@ import {
   MIN_BANDWIDTH_LIMIT,
   MIN_PASSWORD_LENGTH,
 } from "./limits.ts";
+import { MemoryEstimate } from "./memory.ts";
 
 export const JOB_TYPES = ["download", "move", "verify"] as const;
 export const JobType = z.enum(JOB_TYPES);
@@ -229,6 +230,8 @@ export const HubModelDetail = HubModel.extend({
   cardBaseUrl: z.string(),
   /** The model's page on the Hub. */
   hubUrl: z.string(),
+  /** Estimated memory to run it (see memory.ts); figures stay null when unknown. */
+  memory: MemoryEstimate,
 });
 export type HubModelDetail = z.infer<typeof HubModelDetail>;
 
@@ -426,6 +429,8 @@ export const Settings = z.object({
     /** Held exclusively by this process (no other process can open it). */
     exclusive: z.boolean(),
   }),
+  /** GPU memory the operator has for inference, to mark what fits; null when not set. */
+  vramBytes: z.number().nullable(),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -625,6 +630,13 @@ export type HfTokenRequest = z.infer<typeof HfTokenRequest>;
 /** Save a schedule, or null to drop the saved one (back to LMSAFE_BANDWIDTH_LIMIT or unlimited). */
 export const BandwidthRequest = z.object({ schedule: BandwidthSchedule.nullable() });
 export type BandwidthRequest = z.infer<typeof BandwidthRequest>;
+
+/** Largest GPU memory LMSafe accepts: 64 TiB covers any multi-GPU box. */
+export const MAX_VRAM_BYTES = 64 * 1024 ** 4;
+export const VramRequest = z.object({
+  vramBytes: z.number().int().positive().max(MAX_VRAM_BYTES).nullable(),
+});
+export type VramRequest = z.infer<typeof VramRequest>;
 
 // ---------------------------------------------------------------------------
 // Outgoing notifications

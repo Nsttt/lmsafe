@@ -32,7 +32,15 @@ export async function settingsView(ctx: AppContext): Promise<Settings> {
       journal: ctx.dbStorage.journal,
       exclusive: ctx.dbStorage.exclusive,
     },
+    vramBytes: ctx.settings.vramBytes(),
   };
+}
+
+/** Set or clear the GPU memory used to mark which models fit. */
+export async function updateVram(ctx: AppContext, vramBytes: number | null): Promise<Settings> {
+  ctx.settings.setVramBytes(vramBytes);
+  ctx.events.invalidate("settings");
+  return settingsView(ctx);
 }
 
 /** Save (after checking it with the Hub) or clear the token set from the UI. */
