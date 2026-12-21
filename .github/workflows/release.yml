@@ -46,8 +46,12 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match the release manifest"
             exit 1
           fi
-          if ! awk -v header="## [$version]" 'index($0, header) == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no '## [${version}]' section"
+          # GitHub-generated notes use "## X.Y.Z (date)"; older sections use "## [X.Y.Z]".
+          if ! awk -v version="$version" '
+            index($0, "## " version " ") == 1 || index($0, "## [" version "]") == 1 { found = 1 }
+            END { exit !found }
+          ' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for ${version}"
             exit 1
           fi
       - run: pnpm lint
@@ -116,9 +120,10 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
-          awk -v header="## [$version]" '
-            index($0, header) == 1 { on = 1; next }
-            on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+          # Stop at the next version only: generated notes have their own "##" headings.
+          awk -v version="$version" '
+            index($0, "## " version " ") == 1 || index($0, "## [" version "]") == 1 { on = 1; next }
+            on && (/^## \[?[0-9]+\./ || /^\[[^]]+\]: /) { exit }
             on { print }
           ' CHANGELOG.md > notes.md
           {

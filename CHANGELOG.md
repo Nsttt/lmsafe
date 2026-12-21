@@ -1,6 +1,6 @@
 # Changelog
 
-Release Please collects notable changes from Conventional Commits. Versions follow
+Release Please adds GitHub's generated release notes for each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
 ## [0.3.0](https://github.com/Nsttt/lmsafe/compare/v0.2.0...v0.3.0) (2026-12-20)
