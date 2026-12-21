@@ -1,4 +1,4 @@
-import type { Archive } from "@lmsafe/shared";
+import { type Archive, shortSha } from "@lmsafe/shared";
 import { CircleCheck, RefreshCw, TriangleExclamationPoint } from "lucide-react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Tooltip } from "@/components/ui/misc.tsx";
@@ -6,7 +6,15 @@ import { Tooltip } from "@/components/ui/misc.tsx";
 export function ArchiveBadges({ archive }: { archive: Archive }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
-      {archive.updateAvailable ? (
+      {archive.pendingUpdate ? (
+        <Tooltip
+          content={`Moving to ${shortSha(archive.pendingUpdate.sha)}. Files stay at ${shortSha(archive.sha)} until the update is complete.`}
+        >
+          <Badge tone="info">
+            <RefreshCw /> updating
+          </Badge>
+        </Tooltip>
+      ) : archive.updateAvailable ? (
         <Badge tone="warning">
           <RefreshCw /> update
         </Badge>
