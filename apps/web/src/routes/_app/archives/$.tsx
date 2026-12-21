@@ -22,6 +22,7 @@ import { ArchiveDialog } from "@/features/archive/archive-dialog.tsx";
 import { ArchiveMenu, useArchiveOps } from "@/features/archives/archive-actions.tsx";
 import { ArchiveBadges } from "@/features/archives/archive-badges.tsx";
 import { ManageFiles } from "@/features/archives/manage-files.tsx";
+import { PendingUpdateCallout } from "@/features/archives/pending-update.tsx";
 import { UpdateDialog } from "@/features/archives/update-dialog.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
 import { errorMessage } from "@/lib/api.ts";
@@ -96,6 +97,13 @@ function ArchiveDetail() {
       <DetailHeader archive={archive} onUpdate={() => setUpdateOpen(true)} />
 
       {archive.badFiles.length > 0 ? <BadFilesCallout archive={archive} /> : null}
+
+      {archive.pendingUpdate ? (
+        <PendingUpdateCallout
+          archive={archive}
+          stopped={!repoJobs.some((j) => j.type === "download")}
+        />
+      ) : null}
 
       {repoJobs.length > 0 ? (
         <section className="grid gap-3 lg:grid-cols-2">

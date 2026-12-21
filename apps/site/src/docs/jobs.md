@@ -29,4 +29,11 @@ LMSafe checks the Hub every 12 hours by default. To check now, open the archive 
 
 > **Review removed files.** An update can delete files the author removed upstream. Copy anything you want to keep outside the archive before you confirm.
 
-Select **Update** and follow the job. Each replacement stays in staging until it's complete.
+Select **Update** and follow the job. The update is all or nothing:
+
+- New and changed files download into `.lmsafe/staged`, and each one is checked against the Hub's hash. Until every file is in, the archive stays exactly at its current commit, and so does anything loading the model from it. The archive shows as **updating** in the meantime.
+- Once everything is in, LMSafe swaps the new files in, deletes the files removed upstream and moves the archive to the new commit. If the server stops during this short step, it finishes the step when it starts again.
+- Cancelling before that discards the staged files and leaves the archive as it was. Pausing keeps them, and resuming doesn't download them again.
+- Staging needs free space for the new files while the old ones are still there. LMSafe refuses an update that doesn't fit, and leaves the archive untouched.
+
+If an update fails, for example because a file doesn't match its hash, the archive keeps its current commit. Open the archive to resume the update or discard it.
