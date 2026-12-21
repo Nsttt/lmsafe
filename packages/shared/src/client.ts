@@ -23,6 +23,9 @@ import type {
   HubModelsQuery,
   Job,
   Me,
+  NotificationSettings,
+  NotificationSettingsRequest,
+  NotificationTestResult,
   OAuthDecisionRequest,
   OAuthRequest,
   Settings,
@@ -211,6 +214,13 @@ export function createApiClient(options: ClientOptions = {}) {
       /** Change the admin password created on first run (not one set in the environment). */
       changePassword: (current: string, password: string) =>
         request<{ ok: true }>("PUT", "/api/settings/password", { body: { current, password } }),
+      notifications: {
+        get: () => get<NotificationSettings>("/api/settings/notifications"),
+        update: (req: NotificationSettingsRequest) =>
+          request<NotificationSettings>("PUT", "/api/settings/notifications", { body: req }),
+        /** Send a test message with the saved settings (even when notifications are off). */
+        test: () => post<NotificationTestResult>("/api/settings/notifications/test"),
+      },
     },
   };
 }

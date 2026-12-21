@@ -560,6 +560,104 @@ export const HfTokenRequest = z.object({ token: z.string().trim().max(512).nulla
 export type HfTokenRequest = z.infer<typeof HfTokenRequest>;
 
 // ---------------------------------------------------------------------------
+// Outgoing notifications
+
+/**
+ * updates_available    a scheduled update check found at least one new upstream revision
+ *                      (one message per check, listing every archive with an update)
+ * download_finished    a download job completed (verification follows on its own)
+ * job_failed           a download, move or verify job ended in an error
+ * verification_failed  files still fail their hash check and nothing more will happen on its
+ *                      own: auto-repair already re-downloaded them once, or the check was manual
+ */
+export const NOTIFICATION_EVENTS = [
+  "updates_available",
+  "download_finished",
+  "job_failed",
+  "verification_failed",
+] as const;
+export const NotificationEvent = z.enum(NOTIFICATION_EVENTS);
+export type NotificationEvent = z.infer<typeof NotificationEvent>;
+
+/**
+ * webhook  POST the JSON payload below to any URL
+ * ntfy     publish to an ntfy topic URL (https://ntfy.sh/my-topic or self-hosted)
+ * apprise  POST to an Apprise API notify URL (http://apprise:8000/notify/<key>), which fans
+ *          out to Telegram, Discord, Matrix, email and the rest of Apprise's services
+ */
+export const NotificationTransport = z.enum(["webhook", "ntfy", "apprise"]);
+export type NotificationTransport = z.infer<typeof NotificationTransport>;
+
+export const NotificationSeverity = z.enum(["info", "success", "warning", "error"]);
+export type NotificationSeverity = z.infer<typeof NotificationSeverity>;
+
+/** The notification settings as read back: the URL and header values are masked. */
+export const NotificationSettings = z.object({
+  enabled: z.boolean(),
+  transport: NotificationTransport,
+  /** Masked: scheme and host stay readable, the rest (path, query, credentials) does not. */
+  url: z.string().nullable(),
+  /** Header names in clear, values masked like the Hugging Face token. */
+  headers: z.array(z.object({ name: z.string(), preview: z.string() })),
+  events: z.array(NotificationEvent),
+});
+export type NotificationSettings = z.infer<typeof NotificationSettings>;
+
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+const NO_CONTROL_CHARS = /^[^\r\n\0]*$/;
+
+export const NotificationSettingsRequest = z.object({
+  enabled: z.boolean(),
+  transport: NotificationTransport,
+  /** Omitted: keep the saved URL. null: clear it. */
+  url: z
+    .url({ protocol: /^https?$/, error: "use an http:// or https:// URL" })
+    .max(2048)
+    .nullable()
+    .optional(),
+  /**
+   * The full list of headers to send. A header given without `value` keeps the value saved
+   * under the same name, so the masked values never need to be sent back.
+   */
+  headers: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(100).regex(HEADER_NAME, "not a valid header name"),
+        value: z.string().max(4096).regex(NO_CONTROL_CHARS, "no line breaks").optional(),
+      }),
+    )
+    .max(20),
+  events: z.array(NotificationEvent),
+});
+export type NotificationSettingsRequest = z.infer<typeof NotificationSettingsRequest>;
+
+export const NotificationTestResult = z.object({
+  ok: z.literal(true),
+  /** HTTP status the destination answered with. */
+  status: z.number(),
+});
+export type NotificationTestResult = z.infer<typeof NotificationTestResult>;
+
+/**
+ * The JSON body the generic webhook receives (version 1). New fields may be added; existing
+ * ones keep their meaning. `data` depends on `event`; see the notifications docs.
+ */
+export const NotificationPayload = z.object({
+  version: z.literal(1),
+  /** Unique per notification; a retry of the same notification reuses it. */
+  id: z.string(),
+  event: z.union([NotificationEvent, z.literal("test")]),
+  timestamp: z.string(),
+  severity: NotificationSeverity,
+  title: z.string(),
+  message: z.string(),
+  /** A link into LMSafe when LMSAFE_PUBLIC_URL is set. */
+  url: z.string().nullable(),
+  data: z.record(z.string(), z.unknown()),
+});
+export type NotificationPayload = z.infer<typeof NotificationPayload>;
+
+// ---------------------------------------------------------------------------
 // Live events (Server-Sent Events on /api/events)
 
 export const JobsEvent = z.object({ jobs: z.array(Job) });
