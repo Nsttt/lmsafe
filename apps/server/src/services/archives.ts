@@ -394,6 +394,12 @@ export class ArchiveService {
       .map((f) => f.path);
     meta.refetch = unique([...meta.refetch, ...refetch]);
 
+    // Check space before touching anything: a refused update must leave the
+    // archive exactly as it was.
+    const store = this.#d.stores.require(rec.storeId);
+    const state = await dirState(rec.path, meta);
+    await this.#ensureSpace(store, Math.max(0, totalSize(meta) - state.downloadedBytes));
+
     // Files gone upstream are no longer part of the snapshot.
     for (const old of prev.files) {
       if (remotePaths.has(old.path)) continue;
@@ -403,7 +409,6 @@ export class ArchiveService {
       deleteFileHash.runSync(this.#d.db, { repoId: rec.repoId, path: old.path });
     }
 
-    const store = this.#d.stores.require(rec.storeId);
     const job = await this.#startDownload(store, rec.path, meta, "update");
     setUpdateStatus.runSync(this.#d.db, {
       repoId: rec.repoId,
