@@ -11,8 +11,7 @@
  * and `/hf/*`.
  */
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { type FileHandle, open, realpath, stat } from "node:fs/promises";
 import { sep } from "node:path";
 import { bareRepoId, isValidRepoId, type RepoType, repoType, toRepoId } from "@lmsafe/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -26,6 +25,11 @@ export const HF_PREFIX = "/hf";
 const LFS_POINTER_SIZE = 134;
 const STAT_CONCURRENCY = 16;
 const SAFE_HEADER_TOKEN = /^[A-Za-z0-9._-]+$/;
+
+/** Test seam: runs after `loadArchivedRepo` and before `open`/`stat` in `/resolve/`. */
+export const hfMirrorHooks: {
+  beforeOpen: ((rel: string) => Promise<void> | void) | null;
+} = { beforeOpen: null };
 
 type MetaFile = ArchiveMeta["files"][number];
 
@@ -69,10 +73,8 @@ function parseRepoId(type: RepoType, owner: string | undefined, name: string): s
 async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRepoResult> {
   const rec = findArchiveCaseInsensitive(ctx.db, repoId);
   if (!rec) return { kind: "not_found" };
-  // Read `.lmsafe.json` first, then check `.lmsafe/update.json`: `commitPlan` writes
-  // `state: "committing"` before touching any live file and removes the plan only after
-  // writing the new `.lmsafe.json`, so this ordering cannot pair old metadata with new bytes.
-  const meta = await readMeta(rec.path);
+  // Fast pre-check before touching live files. A commit can still start between
+  // here and `open`/`stat`, so handlers call `isSnapshotUnchanged` again afterward.
   let planState: "staging" | "committing" | null = null;
   try {
     planState = (await readPlan(rec.path))?.state ?? null;
@@ -83,6 +85,7 @@ async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRe
   if (planState === "committing" || rec.pendingUpdate?.state === "committing") {
     return { kind: "committing" };
   }
+  const meta = await readMeta(rec.path);
   if (!meta || meta.repoId.toLowerCase() !== repoId.toLowerCase()) return { kind: "not_found" };
   let rootReal: string;
   try {
@@ -101,6 +104,24 @@ async function loadArchivedRepo(ctx: AppContext, repoId: string): Promise<LoadRe
   };
 }
 
+/**
+ * Re-check `.lmsafe/update.json` and `.lmsafe.json` after opening or statting
+ * live files. `commitPlan` writes `state: "committing"` before any rename and
+ * deletes `update.json` only after atomically replacing `.lmsafe.json`. Reading
+ * the plan first and `.lmsafe.json` second means any commit that replaced a
+ * live file before `open`/`stat` is seen either as `committing` or as a changed
+ * `sha`/`updatedAt`.
+ */
+async function isSnapshotUnchanged(repo: ArchivedRepo): Promise<boolean> {
+  try {
+    if ((await readPlan(repo.dir))?.state === "committing") return false;
+  } catch {
+    return false;
+  }
+  const meta = await readMeta(repo.dir);
+  return meta !== null && meta.sha === repo.meta.sha && meta.updatedAt === repo.meta.updatedAt;
+}
+
 function revisionMatches(meta: ArchiveMeta, revision: string | undefined): boolean {
   // LMSafe holds one snapshot per repo: plain `hf download` asks for `main`, so
   // answer `main` even when the archive was pinned to a tag or commit SHA.
@@ -109,15 +130,10 @@ function revisionMatches(meta: ArchiveMeta, revision: string | undefined): boole
 }
 
 /**
- * Resolve one tracked file on disk only when it is complete (not queued for
- * refetch, not flagged damaged in `badFiles`, regular file matching `file.size`),
- * passes `filePath`, and its realpath stays confined inside the archive root
- * without targeting `.lmsafe*`.
+ * Resolve one tracked file path only when it is not excluded, passes `filePath`,
+ * and its realpath stays confined inside the archive root without targeting `.lmsafe*`.
  */
-async function resolveReadyFile(
-  repo: ArchivedRepo,
-  file: MetaFile,
-): Promise<{ abs: string; size: number } | null> {
+async function resolveConfinedPath(repo: ArchivedRepo, file: MetaFile): Promise<string | null> {
   if (repo.excluded.has(file.path)) return null;
   let abs: string;
   try {
@@ -132,10 +148,49 @@ async function resolveReadyFile(
     // Refuse symlinks pointing to `.lmsafe.json` or `.lmsafe/*` inside the same archive dir.
     const relReal = fileReal.slice(rootPrefix.length).split(sep).join("/");
     filePath(repo.rootReal, relReal);
+    return fileReal;
+  } catch {
+    return null;
+  }
+}
+
+/** Stat one confined tracked file, requiring a regular file matching `file.size`. */
+async function resolveReadyFile(
+  repo: ArchivedRepo,
+  file: MetaFile,
+): Promise<{ abs: string; size: number } | null> {
+  const fileReal = await resolveConfinedPath(repo, file);
+  if (!fileReal) return null;
+  try {
     const st = await stat(fileReal);
     if (!st.isFile() || st.size !== file.size) return null;
     return { abs: fileReal, size: st.size };
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Open one confined tracked file and verify its size via `fstat` on the open handle
+ * so any later rename cannot swap the bytes read from `fh`.
+ */
+async function openReadyFile(
+  repo: ArchivedRepo,
+  file: MetaFile,
+): Promise<{ fh: FileHandle; size: number } | null> {
+  const fileReal = await resolveConfinedPath(repo, file);
+  if (!fileReal) return null;
+  let fh: FileHandle | null = null;
+  try {
+    fh = await open(fileReal, "r");
+    const st = await fh.stat();
+    if (!st.isFile() || st.size !== file.size) {
+      await fh.close();
+      return null;
+    }
+    return { fh, size: st.size };
+  } catch {
+    await fh?.close().catch(() => {});
     return null;
   }
 }
@@ -290,6 +345,7 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     }
 
     const ready = await readyFilesFor(repo);
+    if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
     const bareId = bareRepoId(repo.meta.repoId);
     return {
       _id: bareId,
@@ -340,6 +396,7 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
       ? repo.meta.files.filter((f) => f.path.startsWith(prefix))
       : repo.meta.files;
     const ready = await readyFilesFor(repo, candidates);
+    if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
     if (subpath && ready.length === 0) {
       return hubNotFound(reply, "EntryNotFound", "Path not found");
     }
@@ -473,62 +530,83 @@ export function registerHfMirror(app: FastifyInstance, ctx: AppContext): void {
     const metaFile = repo.meta.files.find((f) => f.path === rel);
     if (!metaFile) return hubNotFound(reply, "EntryNotFound", "File not found");
 
-    const ready = await resolveReadyFile(repo, metaFile);
-    if (!ready) return hubNotFound(reply, "EntryNotFound", "File not found");
+    await hfMirrorHooks.beforeOpen?.(metaFile.path);
 
-    // Per-file unique ETag fallback when rhash is null, so same-size files in one
-    // commit never collide in huggingface_hub's ETag-keyed blob cache.
-    const rawTag =
-      metaFile.rhash && SAFE_HEADER_TOKEN.test(metaFile.rhash)
-        ? metaFile.rhash
-        : createHash("sha256")
-            .update(`${repo.meta.sha}\0${metaFile.path}\0${ready.size}`)
-            .digest("hex");
-    const etag = `"${rawTag}"`;
+    const setFileHeaders = (size: number) => {
+      // Per-file unique ETag fallback when rhash is null, so same-size files in one
+      // commit never collide in huggingface_hub's ETag-keyed blob cache.
+      const rawTag =
+        metaFile.rhash && SAFE_HEADER_TOKEN.test(metaFile.rhash)
+          ? metaFile.rhash
+          : createHash("sha256")
+              .update(`${repo.meta.sha}\0${metaFile.path}\0${size}`)
+              .digest("hex");
+      const etag = `"${rawTag}"`;
 
-    reply
-      .header("Accept-Ranges", "bytes")
-      .header("X-Repo-Commit", repo.meta.sha)
-      .header("ETag", etag)
-      .header("X-Linked-Etag", etag)
-      .header("X-Linked-Size", String(ready.size))
-      .header("Cache-Control", "private, no-store");
+      reply
+        .header("Accept-Ranges", "bytes")
+        .header("X-Repo-Commit", repo.meta.sha)
+        .header("ETag", etag)
+        .header("X-Linked-Etag", etag)
+        .header("X-Linked-Size", String(size))
+        .header("Cache-Control", "private, no-store");
+    };
 
     if (req.method === "HEAD") {
+      const ready = await resolveReadyFile(repo, metaFile);
+      if (!(await isSnapshotUnchanged(repo))) return hubCommitting(reply);
+      if (!ready) return hubNotFound(reply, "EntryNotFound", "File not found");
+
+      setFileHeaders(ready.size);
       reply
         .header("Content-Type", "application/octet-stream")
         .header("Content-Length", String(ready.size));
       return reply.code(200).send();
     }
 
-    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
-    const parsed = parseByteRange(rangeHeader, ready.size);
-    if (parsed.kind === "unsatisfiable") {
-      reply.header("Content-Range", `bytes */${ready.size}`);
-      return reply.code(416).send();
+    const opened = await openReadyFile(repo, metaFile);
+    if (!(await isSnapshotUnchanged(repo))) {
+      await opened?.fh.close().catch(() => {});
+      return hubCommitting(reply);
     }
+    if (!opened) return hubNotFound(reply, "EntryNotFound", "File not found");
 
-    reply.header("Content-Type", "application/octet-stream");
+    let handedOff = false;
+    try {
+      setFileHeaders(opened.size);
+      const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+      const parsed = parseByteRange(rangeHeader, opened.size);
+      if (parsed.kind === "unsatisfiable") {
+        reply.header("Content-Range", `bytes */${opened.size}`);
+        return reply.code(416).send();
+      }
 
-    if (parsed.kind === "none" && ready.size === 0) {
-      reply.header("Content-Length", "0");
-      return reply.code(200).send(Buffer.alloc(0));
+      reply.header("Content-Type", "application/octet-stream");
+
+      if (parsed.kind === "none" && opened.size === 0) {
+        reply.header("Content-Length", "0");
+        return reply.code(200).send(Buffer.alloc(0));
+      }
+
+      const start = parsed.kind === "range" ? parsed.start : 0;
+      const end = parsed.kind === "range" ? parsed.end : opened.size - 1;
+      const length = end - start + 1;
+      if (parsed.kind === "range") {
+        reply.header("Content-Range", `bytes ${start}-${end}/${opened.size}`);
+      }
+      reply.header("Content-Length", String(length));
+      // Stream from the already-opened handle so any concurrent rename cannot swap
+      // the bytes under the validated snapshot headers. Always pass an explicit `end`
+      // so Node's ReadStream emits EOF with the final bytes without an extra read().
+      const stream = opened.fh.createReadStream({ start, end, autoClose: true });
+      handedOff = true;
+      reply.raw.once("close", () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      return reply.code(parsed.kind === "range" ? 206 : 200).send(stream);
+    } finally {
+      if (!handedOff) await opened.fh.close().catch(() => {});
     }
-
-    const start = parsed.kind === "range" ? parsed.start : 0;
-    const end = parsed.kind === "range" ? parsed.end : ready.size - 1;
-    const length = end - start + 1;
-    if (parsed.kind === "range") {
-      reply.header("Content-Range", `bytes ${start}-${end}/${ready.size}`);
-    }
-    reply.header("Content-Length", String(length));
-    // Always pass an explicit `end` so Node's ReadStream emits EOF with the final
-    // bytes instead of issuing an extra read() syscall after Content-Length is sent.
-    const stream = createReadStream(ready.abs, { start, end });
-    reply.raw.once("close", () => {
-      if (!stream.destroyed) stream.destroy();
-    });
-    return reply.code(parsed.kind === "range" ? 206 : 200).send(stream);
   };
 
   for (const [url, type] of [
