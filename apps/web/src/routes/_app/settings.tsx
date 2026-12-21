@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.tsx";
+import { BandwidthCard } from "@/features/bandwidth/bandwidth-card.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { meQuery, notificationsQuery, qk, settingsQuery, tokensQuery } from "@/lib/queries.ts";
 
@@ -887,6 +888,7 @@ function SettingsPage() {
           <HfTokenCard settings={settings.data} />
           <PasswordCard settings={settings.data} />
           <NotificationsCard />
+          <BandwidthCard />
           <McpCard />
           <EngineCard settings={settings.data} />
           <DatabaseCard settings={settings.data} />

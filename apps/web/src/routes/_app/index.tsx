@@ -17,10 +17,17 @@ import { EmptyState, Page, SectionTitle } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Progress, placeholders, Skeleton } from "@/components/ui/misc.tsx";
+import { describeEffective, hasLimits } from "@/features/bandwidth/describe.ts";
 import { RepoSearchBox } from "@/features/discover/repo-search-box.tsx";
 import { TrendingStrip } from "@/features/discover/trending-strip.tsx";
 import { JobCard } from "@/features/jobs/job-card.tsx";
-import { activeJobs, archivesQuery, jobsQuery, summaryQuery } from "@/lib/queries.ts";
+import {
+  activeJobs,
+  archivesQuery,
+  bandwidthQuery,
+  jobsQuery,
+  summaryQuery,
+} from "@/lib/queries.ts";
 import { repoPage } from "@/lib/repo-links.ts";
 import { cn, pct } from "@/lib/utils.ts";
 
@@ -91,6 +98,7 @@ function Overview() {
   const summary = useQuery(summaryQuery);
   const jobs = useQuery(jobsQuery);
   const archives = useQuery(archivesQuery);
+  const bandwidth = useQuery(bandwidthQuery).data;
 
   const onQuery = useCallback(
     (q: string) => void navigate({ to: "/discover", search: q ? { q } : {} }),
@@ -145,9 +153,15 @@ function Overview() {
               label="Throughput"
               value={s.rate > 0 ? formatRate(s.rate) : "Idle"}
               sub={
-                s.updatesAvailable > 0
-                  ? `${s.updatesAvailable} update${s.updatesAvailable === 1 ? "" : "s"} available`
-                  : "Everything up to date"
+                bandwidth && hasLimits(bandwidth) ? (
+                  <Link to="/settings" hash="bandwidth" className="hover:text-foreground">
+                    {describeEffective(bandwidth)}
+                  </Link>
+                ) : s.updatesAvailable > 0 ? (
+                  `${s.updatesAvailable} update${s.updatesAvailable === 1 ? "" : "s"} available`
+                ) : (
+                  "Everything up to date"
+                )
               }
               accent={s.rate > 0}
             />
