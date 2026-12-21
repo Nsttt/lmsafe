@@ -1,4 +1,9 @@
-import { formatBytes, type Store } from "@lmsafe/shared";
+import {
+  formatBytes,
+  type Store,
+  type StoreImportResult,
+  type UntrackedRepo,
+} from "@lmsafe/shared";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -26,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import { AddStoreDialog } from "@/features/stores/add-store-dialog.tsx";
+import { UntrackedFoldersPanel } from "@/features/stores/untracked-folders-panel.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { useAction } from "@/lib/mutations.ts";
 import { qk, storesQuery } from "@/lib/queries.ts";
@@ -82,15 +88,29 @@ function DiskBar({ store }: { store: Store }) {
   );
 }
 
+function scanToastMessage(storeName: string, r: StoreImportResult): string {
+  const archives = `${r.imported} archive${r.imported === 1 ? "" : "s"}`;
+  const folders = `${r.untracked.length} untracked folder${r.untracked.length === 1 ? "" : "s"}`;
+  if (r.imported > 0 && r.untracked.length > 0) {
+    return `Imported ${archives} and found ${folders} in ${storeName}`;
+  }
+  if (r.imported > 0) return `Imported ${archives} from ${storeName}`;
+  if (r.untracked.length > 0) return `Found ${folders} in ${storeName}`;
+  return `No new archives found in ${storeName}`;
+}
+
 function StoreCard({ store }: { store: Store }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [untracked, setUntracked] = useState<UntrackedRepo[]>([]);
+  const [scanKey, setScanKey] = useState(0);
   const importScan = useAction(() => api.stores.importScan(store.id), {
-    success: (r) =>
-      r.imported > 0
-        ? `Imported ${r.imported} archive${r.imported === 1 ? "" : "s"} from ${store.name}`
-        : `No new archives found in ${store.name}`,
+    success: (r) => scanToastMessage(store.name, r),
     failure: "Couldn't scan store",
     invalidate: [qk.stores, qk.archives],
+    onSuccess: (r) => {
+      setUntracked(r.untracked);
+      setScanKey((k) => k + 1);
+    },
   });
   const makeDefault = useAction(() => api.stores.makeDefault(store.id), {
     success: `${store.name} is now the default store`,
@@ -202,6 +222,17 @@ function StoreCard({ store }: { store: Store }) {
           answers.
         </p>
       )}
+
+      {untracked.length > 0 ? (
+        <UntrackedFoldersPanel
+          key={scanKey}
+          storeId={store.id}
+          storeName={store.name}
+          writable={store.reachable && store.writable}
+          folders={untracked}
+          onChange={setUntracked}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmDelete}

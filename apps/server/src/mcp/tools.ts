@@ -683,7 +683,7 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
     {
       title: "Rescan a store",
       description:
-        "Rebuild the catalog from the .lmsafe.json files in a store, picking up archives made by another install or restored from backup.",
+        "Rebuild the catalog from the .lmsafe.json files in a store, picking up archives made by another install or restored from backup. Also reports untracked model and dataset folders that can be adopted with adopt_store_folders.",
       inputSchema: z.object({ storeId: z.string().min(1).max(64) }),
       annotations: {
         readOnlyHint: false,
@@ -693,6 +693,38 @@ export function createMcpServer(ctx: AppContext, principal: McpPrincipal): McpSe
       },
     },
     run(({ storeId }: { storeId: string }) => archives.importStore(storeId)),
+  );
+
+  server.registerTool(
+    "adopt_store_folders",
+    {
+      title: "Adopt untracked store folders",
+      description:
+        "Register existing untracked model or dataset folders in a store (reported by rescan_store) without re-downloading files already on disk. Matches local files against the Hub, writes .lmsafe.json, and queues a verification job for each adopted folder.",
+      inputSchema: z.object({
+        storeId: z.string().min(1).max(64),
+        repoIds: z
+          .array(repoId)
+          .min(1)
+          .max(100)
+          .describe(
+            'Untracked repo ids from rescan_store, e.g. "owner/name" or "datasets/owner/name"',
+          ),
+        revision: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Branch, tag or commit to match against (default main)"),
+      }),
+      annotations: START,
+    },
+    run(
+      ({ storeId, repoIds, revision }: { storeId: string; repoIds: string[]; revision?: string }) =>
+        archives.adoptUntracked(storeId, repoIds, revision),
+      { hub: true },
+    ),
   );
 
   server.registerTool(

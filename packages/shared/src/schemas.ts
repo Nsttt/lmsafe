@@ -118,6 +118,41 @@ export const Store = z.object({
 });
 export type Store = z.infer<typeof Store>;
 
+/** A candidate Hugging Face folder in a store that has no `.lmsafe.json` yet. */
+export const UntrackedRepo = z.object({
+  repoId: z.string(),
+  fileCount: z.number(),
+  sizeBytes: z.number(),
+});
+export type UntrackedRepo = z.infer<typeof UntrackedRepo>;
+
+export const StoreImportResult = z.object({
+  imported: z.number(),
+  skipped: z.number(),
+  untracked: z.array(UntrackedRepo),
+});
+export type StoreImportResult = z.infer<typeof StoreImportResult>;
+
+export const AdoptedRepo = z.object({
+  repoId: z.string(),
+  matchedFiles: z.number(),
+  totalRepoFiles: z.number(),
+  verifyJobId: z.string(),
+});
+export type AdoptedRepo = z.infer<typeof AdoptedRepo>;
+
+export const AdoptFailure = z.object({
+  repoId: z.string(),
+  error: z.string(),
+});
+export type AdoptFailure = z.infer<typeof AdoptFailure>;
+
+export const AdoptResult = z.object({
+  adopted: z.array(AdoptedRepo),
+  failed: z.array(AdoptFailure),
+});
+export type AdoptResult = z.infer<typeof AdoptResult>;
+
 /**
  * An update that has started but not yet been committed. Until the commit the
  * archive stays exactly at `Archive.sha`: new files wait in staging and nothing
@@ -594,6 +629,12 @@ export const StoreCreateRequest = z.object({
   path: z.string().trim().min(1).max(1024),
 });
 export type StoreCreateRequest = z.infer<typeof StoreCreateRequest>;
+
+export const AdoptRequest = z.object({
+  repoIds: z.array(repoIdField).min(1).max(100),
+  revision: z.string().trim().min(1).max(200).optional(),
+});
+export type AdoptRequest = z.infer<typeof AdoptRequest>;
 
 export const LoginRequest = z.object({ password: z.string().min(1).max(1024) });
 export type LoginRequest = z.infer<typeof LoginRequest>;

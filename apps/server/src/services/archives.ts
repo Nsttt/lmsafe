@@ -2,16 +2,22 @@
  * Archive operations behind the API: archiving, file selection, updates,
  * verification/repair, moves, deletion and store import.
  */
-import { rm } from "node:fs/promises";
-import type {
-  Job as ApiJob,
-  Archive,
-  ArchiveRequest,
-  ArchiveStatus,
-  FilesResponse,
-  Summary,
-  UpdateCheck,
-  UpdateDiff,
+import { realpath, rm, stat } from "node:fs/promises";
+import { join, sep } from "node:path";
+import {
+  type AdoptedRepo,
+  type AdoptFailure,
+  type AdoptResult,
+  type Job as ApiJob,
+  type Archive,
+  type ArchiveRequest,
+  type ArchiveStatus,
+  type FilesResponse,
+  isValidRepoId,
+  type StoreImportResult,
+  type Summary,
+  type UpdateCheck,
+  type UpdateDiff,
 } from "@lmsafe/shared";
 import type { Db } from "../db/index.ts";
 import { nowIso } from "../db/index.ts";
@@ -28,14 +34,19 @@ import {
   dirState,
   filePath,
   findArchiveDirs,
+  findUntrackedDirs,
   isFileDone,
   isFilePresent,
+  isIgnoredUntrackedEntry,
+  META_NAME,
   modelDir,
   partPath,
   readMeta,
   totalSize,
+  UnsafePathError,
   writeMeta,
 } from "../fs/archive-dir.ts";
+import { describeError } from "../fs/errors.ts";
 import {
   buildPlan,
   clearStaged,
@@ -48,8 +59,8 @@ import {
   withPlanLock,
   writePlan,
 } from "../fs/update-plan.ts";
-import { pruneEmptyDirs, TIMED_OUT, walkFiles, withTimeout } from "../fs/util.ts";
-import type { HubClient, RepoInfo } from "../hub/client.ts";
+import { exists, pruneEmptyDirs, TIMED_OUT, walkFiles, withTimeout } from "../fs/util.ts";
+import { type HubClient, HubError, type RepoInfo } from "../hub/client.ts";
 import type { Job } from "../jobs/job.ts";
 import type { JobManager } from "../jobs/manager.ts";
 import {
@@ -843,8 +854,8 @@ export class ArchiveService {
 
   // ----------------------------------------------------------------- import
 
-  /** Rebuild the archive cache for a store by scanning its `.lmsafe.json` files. */
-  async importStore(storeId: string): Promise<{ imported: number; skipped: number }> {
+  /** Rebuild the archive cache for a store and list any untracked candidate folders. */
+  async importStore(storeId: string): Promise<StoreImportResult> {
     const store = this.#d.stores.require(storeId);
     await this.#d.stores.space(store); // fails fast with a clear message if the share is gone
     let imported = 0;
@@ -868,7 +879,128 @@ export class ArchiveService {
       if (recovered) this.verify(meta.repoId, true);
       imported++;
     }
+    const untracked = (await findUntrackedDirs(store.path)).filter(
+      (c) => !findArchive(this.#d.db, c.repoId),
+    );
     if (imported) this.#d.events.invalidate("archives", "stores");
-    return { imported, skipped };
+    return { imported, skipped, untracked };
   }
+
+  /**
+   * Register existing untracked repo folders in a store without downloading files.
+   * Each folder is matched against the Hub, given a `.lmsafe.json` covering only
+   * the files already present on disk, and queued for a non-destructive verify.
+   */
+  async adoptUntracked(
+    storeId: string,
+    repoIds: string[],
+    revision = "main",
+  ): Promise<AdoptResult> {
+    const store = this.#d.stores.require(storeId);
+    await this.#d.stores.assertWritable(store);
+    const realStore = await realpath(store.path);
+
+    const adopted: AdoptedRepo[] = [];
+    const failed: AdoptFailure[] = [];
+
+    for (const repoId of unique(repoIds)) {
+      try {
+        adopted.push(await this.#adoptOne(store, realStore, repoId, revision));
+      } catch (err) {
+        failed.push({ repoId, error: adoptErrorMessage(err) });
+      }
+    }
+
+    if (adopted.length > 0) this.#d.events.invalidate("archives", "stores");
+    return { adopted, failed };
+  }
+
+  async #adoptOne(
+    store: StoreRecord,
+    realStore: string,
+    repoId: string,
+    revision: string,
+  ): Promise<AdoptedRepo> {
+    if (!isValidRepoId(repoId)) throw new AppError(400, `Not a valid repo id: ${repoId}`);
+    if (findArchive(this.#d.db, repoId)) throw new AppError(409, `${repoId} is already archived`);
+    if (this.#m.activeFor(repoId).length > 0) {
+      throw new AppError(409, `A job is already active for ${repoId}`);
+    }
+
+    const dir = modelDir(store.path, repoId);
+    let st: Awaited<ReturnType<typeof stat>>;
+    try {
+      st = await stat(dir);
+    } catch {
+      throw new AppError(404, `Folder ${repoId} not found in store "${store.name}"`);
+    }
+    if (!st.isDirectory()) throw new AppError(400, `${repoId} is not a directory`);
+    const realDir = await realpath(dir);
+    if (!realDir.startsWith(realStore + sep)) {
+      throw new UnsafePathError(`folder escapes store: ${repoId}`);
+    }
+    if ((await exists(join(dir, META_NAME))) || (await readMeta(dir))) {
+      throw new AppError(409, `${repoId} already has ${META_NAME}; rescan the store to import it`);
+    }
+
+    const localFiles = await walkFiles(dir, isIgnoredUntrackedEntry);
+    if (localFiles.length === 0) throw new AppError(400, `Folder ${repoId} contains no files`);
+    const localPaths = new Set(localFiles.map((f) => f.rel));
+
+    const info = await this.#d.hub.repoInfo(repoId, revision);
+    if (modelDir(store.path, info.id) !== dir) {
+      throw new AppError(
+        409,
+        `Folder "${repoId}" does not match canonical Hub repo "${info.id}"; rename the folder to match`,
+      );
+    }
+    if (findArchive(this.#d.db, info.id)) {
+      throw new AppError(409, `${info.id} is already archived`);
+    }
+
+    const matchedPaths: string[] = [];
+    for (const f of info.files) {
+      if (localPaths.has(f.path) || (await isFilePresent(dir, f.path))) {
+        matchedPaths.push(f.path);
+      }
+    }
+    if (matchedPaths.length === 0) {
+      throw new AppError(400, `No files in ${repoId} match ${info.id} on the Hub`);
+    }
+    const meta = buildMeta(info, revision, matchedPaths);
+
+    await withPlanLock(dir, async () => {
+      if ((await exists(join(dir, META_NAME))) || (await readMeta(dir))) {
+        throw new AppError(
+          409,
+          `${repoId} already has ${META_NAME}; rescan the store to import it`,
+        );
+      }
+      if (findArchive(this.#d.db, meta.repoId)) {
+        throw new AppError(409, `${meta.repoId} is already archived`);
+      }
+      if (this.#m.activeFor(meta.repoId).length > 0) {
+        throw new AppError(409, `A job is already active for ${meta.repoId}`);
+      }
+      await writeMeta(dir, meta);
+      await syncArchiveRow(this.#d.db, store.id, dir, meta);
+    });
+
+    const job = this.verify(meta.repoId, false);
+    return {
+      repoId: meta.repoId,
+      matchedFiles: matchedPaths.length,
+      totalRepoFiles: info.files.length,
+      verifyJobId: job.id,
+    };
+  }
+}
+
+function adoptErrorMessage(err: unknown): string {
+  if (err instanceof AppError || err instanceof HubError || err instanceof UnsafePathError) {
+    return err.message;
+  }
+  const e = err as { path?: unknown; code?: unknown };
+  if (typeof e?.path === "string" && typeof e?.code === "string") return describeError(err);
+  return err instanceof Error ? err.message : String(err);
 }

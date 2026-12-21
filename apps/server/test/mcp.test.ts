@@ -1,8 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { ApiToken, ApiTokenCreated, Archive, Job } from "@lmsafe/shared";
+import type {
+  AdoptResult,
+  ApiToken,
+  ApiTokenCreated,
+  Archive,
+  Job,
+  StoreImportResult,
+} from "@lmsafe/shared";
 import {
   Client,
   type OAuthClientProvider,
@@ -207,6 +214,7 @@ describe("MCP tools", () => {
     expect(names).toContain("get_bandwidth");
     for (const name of [
       "archive_repo",
+      "adopt_store_folders",
       "delete_archive",
       "control_job",
       "remove_files",
@@ -743,8 +751,83 @@ describe("MCP tools for the rest of the app", () => {
     expect(refused.isError).toBe(true); // the default store stays
     expect(await call(client, "rescan_store", { storeId: store.id })).toMatchObject({
       imported: 0,
+      untracked: [],
     });
     expect(await call(client, "clear_finished_jobs")).toMatchObject({ removed: 0 });
+  });
+
+  it("discovers and adopts untracked folders through MCP", async () => {
+    const client = await connect((await createToken("agent")).secret);
+    const { stores } = await call<{ stores: { id: string; path: string }[] }>(
+      client,
+      "list_stores",
+    );
+    const store = stores[0]!;
+    const dir = join(store.path, "org", "model");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "model.safetensors"), weights);
+    await writeFile(join(dir, "config.json"), '{"model_type":"test"}');
+    await writeFile(join(dir, "README.md"), "---\nlicense: mit\n---\n# Test model\n");
+
+    const scanned = await call<StoreImportResult>(client, "rescan_store", { storeId: store.id });
+    expect(scanned).toEqual({
+      imported: 0,
+      skipped: 0,
+      untracked: [
+        {
+          repoId: REPO,
+          fileCount: 3,
+          sizeBytes:
+            weights.length +
+            Buffer.byteLength('{"model_type":"test"}') +
+            Buffer.byteLength("---\nlicense: mit\n---\n# Test model\n"),
+        },
+      ],
+    });
+
+    const sentBefore = hub.cdnBytesSent;
+    const adopted = await call<AdoptResult>(client, "adopt_store_folders", {
+      storeId: store.id,
+      repoIds: [REPO],
+    });
+    expect(adopted.failed).toEqual([]);
+    expect(adopted.adopted).toEqual([
+      expect.objectContaining({ repoId: REPO, matchedFiles: 3, totalRepoFiles: 3 }),
+    ]);
+
+    await h.waitFor(settled(REPO, "verify"));
+    expect(hub.cdnBytesSent - sentBefore).toBe(0);
+    const { archives } = await call<{ archives: Archive[] }>(client, "list_archives");
+    expect(archives).toEqual([
+      expect.objectContaining({ repoId: REPO, complete: true, fullSnapshot: true, badFiles: [] }),
+    ]);
+  });
+
+  it("requires a Hugging Face token for adopt_store_folders but not rescan_store", async () => {
+    await h.close();
+    h = await createHarness({ HF_ENDPOINT: hub.hubUrl });
+    await h.app.listen({ port: 0, host: "127.0.0.1" });
+    base = `http://127.0.0.1:${(h.app.server.address() as AddressInfo).port}`;
+    await h.login();
+
+    const client = await connect((await createToken("agent")).secret);
+    const { stores } = await call<{ stores: { id: string; path: string }[] }>(
+      client,
+      "list_stores",
+    );
+    const store = stores[0]!;
+    await mkdir(join(store.path, "org", "model"), { recursive: true });
+    await writeFile(join(store.path, "org", "model", "config.json"), '{"model_type":"test"}');
+
+    const scanned = await call<StoreImportResult>(client, "rescan_store", { storeId: store.id });
+    expect(scanned.untracked).toHaveLength(1);
+
+    const blocked = await client.callTool({
+      name: "adopt_store_folders",
+      arguments: { storeId: store.id, repoIds: [REPO] },
+    });
+    expect(blocked.isError).toBe(true);
+    expect(JSON.stringify(blocked.content)).toContain("Hugging Face token");
   });
 
   it("reads and sets the bandwidth schedule", async () => {
