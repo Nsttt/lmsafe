@@ -38,6 +38,8 @@ After reinstalling LMSafe, add your original store directory. Choose **Rescan fo
 
 Include hidden files when copying a store. A rescan restores the archive catalogue. Back up the database separately to preserve jobs, sessions and saved credentials. Stop LMSafe before copying the database and protect the backup like a password.
 
+Rescan also lists untracked `owner/model` and `datasets/owner/dataset` folders that do not have a `.lmsafe.json` yet, such as models downloaded earlier with `hf download` or moved from another tool. Select the folders you want to adopt and LMSafe matches their files by path and size against the Hub, writes `.lmsafe.json` without re-downloading, and verifies checksums in the background. Symlinked folders or files are skipped; copy real files into the store first.
+
 ## Database on a share
 
 Check **Settings → Database** to see the journal mode. LMSafe normally uses WAL on local disks and a rollback journal with an exclusive lock on NFS, SMB and FUSE.

@@ -1966,6 +1966,60 @@ describe("discover and adopt untracked folders", () => {
       h.ctx.events.off("invalidate", onInvalidate);
     }
   });
+
+  it("refuses same-store symlinked folders, checks the Hub before walking disk, and bounds adoption scans", async () => {
+    await h.login();
+    const store = await defaultStore();
+
+    // 1. Symlinked repo dir and symlinked owner dir pointing inside the same store are refused.
+    const realTarget = join(store.path, "real-owner", "real-model");
+    await seedFiles(realTarget, { "config.json": config });
+    await mkdir(join(store.path, "org"), { recursive: true });
+    await symlink(realTarget, join(store.path, "org", "model"));
+    await symlink(join(store.path, "real-owner"), join(store.path, "link-owner"));
+    hub.setRepo("link-owner/real-model", { sha: SHA1, files: { "config.json": config } });
+
+    // 2. Folder absent on the Hub should fail before scanAdoptDir ever walks it.
+    await seedFiles(join(store.path, "ghost", "unrelated"), { "huge.bin": "nope" });
+
+    // 3. Valid Hub folder whose scanAdoptDir hangs hits the timeout and aborts cleanly.
+    const slowRepo = "acme/slow-adopt";
+    hub.setRepo(slowRepo, { sha: SHA1, files: { "config.json": config } });
+    await seedFiles(join(store.path, "acme", "slow-adopt"), { "config.json": config });
+
+    const scannedDirs: string[] = [];
+    let abortSignal: AbortSignal | undefined;
+    importHooks.adoptTimeoutMs = 20;
+    importHooks.scanAdopt = (dir, signal) => {
+      scannedDirs.push(dir);
+      abortSignal = signal;
+      return new Promise(() => {});
+    };
+
+    try {
+      const res = await h.api<AdoptResult>("POST", `/api/stores/${store.id}/adopt`, {
+        repoIds: [REPO, "link-owner/real-model", "ghost/unrelated", slowRepo],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.adopted).toEqual([]);
+      expect(res.body.failed).toEqual([
+        { repoId: REPO, error: expect.stringMatching(/is a symlink/i) },
+        { repoId: "link-owner/real-model", error: expect.stringMatching(/is a symlink/i) },
+        { repoId: "ghost/unrelated", error: expect.stringMatching(/not found/i) },
+        { repoId: slowRepo, error: expect.stringMatching(/timed out scanning folder/i) },
+      ]);
+
+      // Neither symlink target got metadata, and ghost/unrelated was never walked.
+      expect(await exists(join(realTarget, ".lmsafe.json"))).toBe(false);
+      expect(scannedDirs).toEqual([join(store.path, "acme", "slow-adopt")]);
+      expect(abortSignal?.aborted).toBe(true);
+    } finally {
+      importHooks.scanAdopt = null;
+      importHooks.adoptTimeoutMs = null;
+      hub.repos.delete("link-owner/real-model");
+      hub.repos.delete(slowRepo);
+    }
+  });
 });
 
 describe("OIDC", () => {
