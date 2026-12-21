@@ -375,6 +375,10 @@ LMSafe, including the changelog and all four package versions. A `fix:` bumps th
 version and a `feat:` bumps the minor version. Before 1.0, breaking changes bump the minor
 version too. Every push to `main` still publishes `edge`.
 
+The changelog uses GitHub's generated release notes: one line per merged PR with its title
+and author, plus new contributors. Give PRs titles that read well there. Commits pushed
+straight to `main` still count towards the version but aren't listed.
+
 Review and merge the release PR when you're ready to ship. Release Please tags the merge
 commit as `vX.Y.Z`, drafts a GitHub Release and starts the Release workflow on that tag.
 It checks the versions and changelog, runs the full gate, publishes the multi-arch image
