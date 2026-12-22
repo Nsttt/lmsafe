@@ -220,7 +220,7 @@ LMSafe keeps two kinds of data, and they can live in different places:
 - **Stores**: directories holding the archives themselves. Each archive carries a `.lmsafe.json`,
   so a store survives a lost database: add it again and press _Rescan_.
 
-At startup LMSafe reads the mount table and logs where the database landed; Settings → Database
+At startup LMSafe reads the mount table and logs where the database landed; Settings → Server
 and each store card show the same. What it does with that:
 
 | Where it lives                                                         | Database                                                                       | Stores                                                                                                     |

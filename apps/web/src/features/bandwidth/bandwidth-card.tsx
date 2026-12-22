@@ -7,19 +7,12 @@ import {
   MIN_BANDWIDTH_LIMIT,
 } from "@lmsafe/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gauge, Plus, Trash } from "lucide-react";
+import { Plus, Trash } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/page.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card.tsx";
 import { Input, Label } from "@/components/ui/input.tsx";
 import { Skeleton } from "@/components/ui/misc.tsx";
 import {
@@ -29,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.tsx";
+import { SettingsCard } from "@/features/settings/settings-card.tsx";
 import { api, errorMessage } from "@/lib/api.ts";
 import { bandwidthQuery, qk } from "@/lib/queries.ts";
 import { cn } from "@/lib/utils.ts";
@@ -379,7 +373,7 @@ function ScheduleEditor({ data }: { data: Bandwidth }) {
   const activeWindow = dirty ? null : data.effective.window;
 
   return (
-    <CardContent className="grid gap-5">
+    <div className="grid gap-5">
       <div
         className={cn(
           "flex flex-wrap items-center justify-between gap-2 rounded-md p-3 text-sm",
@@ -470,7 +464,7 @@ function ScheduleEditor({ data }: { data: Bandwidth }) {
           </p>
         ) : null}
       </div>
-    </CardContent>
+    </div>
   );
 }
 
@@ -484,36 +478,24 @@ const SOURCE_COPY: Record<Bandwidth["source"], string> = {
 export function BandwidthCard() {
   const q = useQuery(bandwidthQuery);
   return (
-    <Card id="bandwidth" className="scroll-mt-20">
-      <CardHeader>
-        <div className="grid gap-1">
-          <CardTitle className="flex items-center gap-2">
-            <Gauge className="size-4 text-muted-foreground" />
-            Bandwidth
-          </CardTitle>
-          <CardDescription>
-            One download speed cap shared by every running download, across all their connections.
-            Changes apply to downloads already in progress; moves between stores are never
-            throttled.
-          </CardDescription>
-        </div>
-        {q.data ? (
+    <SettingsCard
+      title="Bandwidth"
+      description="One speed cap shared by every running download. Changes apply right away, even to downloads in progress; moves between stores are never throttled."
+      badge={
+        q.data ? (
           <Badge tone={q.data.source === "none" ? "neutral" : "success"}>
             {SOURCE_COPY[q.data.source]}
           </Badge>
-        ) : null}
-      </CardHeader>
+        ) : null
+      }
+    >
       {q.isPending ? (
-        <CardContent>
-          <Skeleton className="h-40" />
-        </CardContent>
+        <Skeleton className="h-40" />
       ) : q.isError ? (
-        <CardContent>
-          <ErrorState error={errorMessage(q.error)} onRetry={() => q.refetch()} />
-        </CardContent>
+        <ErrorState error={errorMessage(q.error)} onRetry={() => q.refetch()} />
       ) : (
         <ScheduleEditor data={q.data} />
       )}
-    </Card>
+    </SettingsCard>
   );
 }

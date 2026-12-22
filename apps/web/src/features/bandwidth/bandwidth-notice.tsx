@@ -39,7 +39,7 @@ export function BandwidthNotice({ className }: { className?: string }) {
       ) : null}
       <Link
         to="/settings"
-        hash="bandwidth"
+        search={{ section: "bandwidth" }}
         className="ml-auto text-xs font-medium text-primary underline-offset-4 hover:underline"
       >
         Schedule
