@@ -3,6 +3,15 @@
 Release Please adds GitHub's generated release notes for each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.1 (2026-12-22)
+
+## What's Changed
+* fix: use per-op stall timeout on adopt, catch dangling symlinks, show scan badge by @jbroma in https://github.com/Nsttt/lmsafe/pull/17
+* refactor: split the Settings page into sections by @Nsttt in https://github.com/Nsttt/lmsafe/pull/18
+
+
+**Full Changelog**: https://github.com/Nsttt/lmsafe/compare/v0.4.0...v0.4.1
+
 ## 0.4.0 (2026-12-21)
 
 ## What's Changed
