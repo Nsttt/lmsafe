@@ -153,7 +153,11 @@ function Overview() {
               value={s.rate > 0 ? formatRate(s.rate) : "Idle"}
               sub={
                 bandwidth && hasLimits(bandwidth) ? (
-                  <Link to="/settings" hash="bandwidth" className="hover:text-foreground">
+                  <Link
+                    to="/settings"
+                    search={{ section: "bandwidth" }}
+                    className="hover:text-foreground"
+                  >
                     {describeEffective(bandwidth)}
                   </Link>
                 ) : s.updatesAvailable > 0 ? (

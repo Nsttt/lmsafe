@@ -41,6 +41,6 @@ Rescan also lists untracked `owner/model` and `datasets/owner/dataset` folders t
 
 ## Database on a share
 
-Check **Settings → Database** to see the journal mode. LMSafe normally uses WAL on local disks and a rollback journal with an exclusive lock on NFS, SMB and FUSE.
+Check **Settings → Server** to see the journal mode. LMSafe normally uses WAL on local disks and a rollback journal with an exclusive lock on NFS, SMB and FUSE.
 
 Run one instance per database. Use hard mounts and keep file locking enabled. A database on an unavailable hard mount can stall the entire app until the share returns. For rclone stores, enable a write cache with `--vfs-cache-mode writes` so partial downloads can resume.
